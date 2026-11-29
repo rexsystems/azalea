@@ -158,8 +158,7 @@ function bindOverlayScrollbar(container: HTMLElement, term: XTerm): () => void {
     const trackH = track.clientHeight || 1;
     const thumbH = Math.max(24, (clientHeight / scrollHeight) * trackH);
     const maxTop = Math.max(0, trackH - thumbH);
-    const top =
-      maxTop === 0 ? 0 : (scrollTop / Math.max(1, scrollHeight - clientHeight)) * maxTop;
+    const top = maxTop === 0 ? 0 : (scrollTop / Math.max(1, scrollHeight - clientHeight)) * maxTop;
     thumb.style.height = `${thumbH}px`;
     thumb.style.transform = `translateY(${top}px)`;
   };
@@ -328,9 +327,9 @@ function bindRightClickPaste(
 }
 
 function terminalBgColor(): string {
-  return getComputedStyle(document.documentElement)
-    .getPropertyValue("--terminal-bg")
-    .trim() || "#14171d";
+  return (
+    getComputedStyle(document.documentElement).getPropertyValue("--terminal-bg").trim() || "#14171d"
+  );
 }
 
 function xtermPalette() {
@@ -597,22 +596,72 @@ async function waitForTerminalLayout(term: XTerm, fitAddon: FitAddon, container:
   syncTerminalFit(term, fitAddon);
 }
 
+/**
+ * Resize settles this long after the last ResizeObserver tick before we refit
+ * and tell the PTY. Every SIGWINCH makes the remote shell (bash/zsh readline,
+ * tmux, vim…) redraw; a storm of intermediate sizes while a window or split is
+ * dragged means redraws computed for one width land on a terminal already
+ * reflowed to another, which leaves stray spaces / half-drawn prompts and can
+ * push the cursor line out of view.
+ */
+const RESIZE_DEBOUNCE_MS = 60;
+/** Upper bound so a slow continuous drag still updates periodically. */
+const RESIZE_MAX_WAIT_MS = 250;
+
+type PtySize = { cols: number; rows: number };
+
+/**
+ * Fit xterm to its container and keep the prompt visible: if the user was
+ * scrolled to the bottom before the resize, stay pinned to the bottom after
+ * (xterm can otherwise leave the viewport one or more rows short of the
+ * cursor line until the next output arrives).
+ */
+function fitPreservingBottom(term: XTerm, fitAddon: FitAddon) {
+  if (!term.element?.parentElement) return;
+  const buffer = term.buffer.active;
+  const wasAtBottom = buffer.viewportY >= buffer.baseY;
+  const prevCols = term.cols;
+  const prevRows = term.rows;
+
+  syncTerminalFit(term, fitAddon);
+
+  if (wasAtBottom && (term.cols !== prevCols || term.rows !== prevRows)) {
+    term.scrollToBottom();
+  }
+}
+
+/** Send the current xterm size to the backend PTY, skipping no-op repeats. */
+async function pushPtySize(
+  term: XTerm,
+  sessionId: string,
+  lastSent: { current: PtySize },
+  force = false,
+) {
+  const { cols, rows } = term;
+  if (cols <= 0 || rows <= 0) return;
+  if (!force && lastSent.current.cols === cols && lastSent.current.rows === rows) return;
+
+  lastSent.current = { cols, rows };
+  try {
+    await api.resizeTerminal(sessionId, cols, rows);
+  } catch {
+    // Session may have exited / not attached yet; allow a retry next time.
+    lastSent.current = { cols: 0, rows: 0 };
+  }
+}
+
 async function attachBackend(
   term: XTerm,
   fitAddon: FitAddon,
   sessionId: string,
   container: HTMLElement,
+  lastSent: { current: PtySize },
 ) {
   await waitForTerminalLayout(term, fitAddon, container);
-
-  const { cols, rows } = term;
-  if (cols <= 0 || rows <= 0) return;
-
-  try {
-    await api.resizeTerminal(sessionId, cols, rows);
-  } catch {
-    // Session may have exited before the UI attached.
-  }
+  fitPreservingBottom(term, fitAddon);
+  // Always (re)send on attach: the backend may have been started or
+  // reconnected with a different size than what the UI now shows.
+  await pushPtySize(term, sessionId, lastSent, true);
 }
 
 function terminalPropsEqual(prev: TerminalProps, next: TerminalProps) {
@@ -646,6 +695,7 @@ export const TerminalView = memo(function TerminalView({
   const bootstrapLocalRef = useRef(bootstrapLocal);
   const sizedRef = useRef(false);
   const bootstrappedRef = useRef(false);
+  const ptySizeRef = useRef<PtySize>({ cols: 0, rows: 0 });
 
   settingsRef.current = settings;
   onStatusChangeRef.current = onStatusChange;
@@ -748,12 +798,25 @@ export const TerminalView = memo(function TerminalView({
     window.addEventListener("blur", resetDrag);
     document.addEventListener("visibilitychange", resetDrag);
 
+    // Coalesce resize bursts: refit xterm and resize the PTY together, once
+    // the size settles, so the local grid and the remote shell agree.
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    let resizePendingSince = 0;
+    const flushResize = () => {
+      resizeTimer = undefined;
+      resizePendingSince = 0;
+      if (!activeRef.current) return;
+      fitPreservingBottom(term, fitAddon);
+      void pushPtySize(term, sessionId, ptySizeRef);
+    };
     const resizeObserver = new ResizeObserver(() => {
       if (!activeRef.current) return;
-      syncTerminalFit(term, fitAddon);
-      const { cols, rows } = term;
-      if (cols <= 0 || rows <= 0) return;
-      void api.resizeTerminal(sessionId, cols, rows).catch(() => undefined);
+      const now = performance.now();
+      if (!resizePendingSince) resizePendingSince = now;
+      if (resizeTimer) clearTimeout(resizeTimer);
+      const waited = now - resizePendingSince;
+      const delay = Math.max(0, Math.min(RESIZE_DEBOUNCE_MS, RESIZE_MAX_WAIT_MS - waited));
+      resizeTimer = setTimeout(flushResize, delay);
     });
     resizeObserver.observe(container);
 
@@ -806,12 +869,13 @@ export const TerminalView = memo(function TerminalView({
 
       if (!sizedRef.current) {
         sizedRef.current = true;
-        await attachBackend(term, fitAddon, sessionId, container);
+        await attachBackend(term, fitAddon, sessionId, container, ptySizeRef);
       }
     })();
 
     return () => {
       cancelled = true;
+      if (resizeTimer) clearTimeout(resizeTimer);
       dataDisposable.dispose();
       selectionDisposable.dispose();
       unlistenOutput?.();
@@ -829,6 +893,7 @@ export const TerminalView = memo(function TerminalView({
       searchRef.current = null;
       sizedRef.current = false;
       bootstrappedRef.current = false;
+      ptySizeRef.current = { cols: 0, rows: 0 };
     };
   }, [sessionId]);
 
@@ -854,9 +919,9 @@ export const TerminalView = memo(function TerminalView({
 
     if (term.options.fontSize !== settings.fontSize) {
       term.options.fontSize = settings.fontSize;
-      syncTerminalFit(term, fitAddon);
+      fitPreservingBottom(term, fitAddon);
       if (active) {
-        void api.resizeTerminal(sessionId, term.cols, term.rows).catch(() => undefined);
+        void pushPtySize(term, sessionId, ptySizeRef);
       }
     }
   }, [settings.fontSize, sessionId, active]);
@@ -867,8 +932,10 @@ export const TerminalView = memo(function TerminalView({
     const container = containerRef.current;
     if (!term || !fitAddon || !container || !active) return;
 
-    void attachBackend(term, fitAddon, sessionId, container).then(() => {
-      syncTerminalFit(term, fitAddon);
+    void attachBackend(term, fitAddon, sessionId, container, ptySizeRef).then(() => {
+      if (termRef.current !== term) return;
+      fitPreservingBottom(term, fitAddon);
+      void pushPtySize(term, sessionId, ptySizeRef);
       term.focus();
     });
   }, [active, sessionId]);
@@ -911,9 +978,7 @@ export const TerminalView = memo(function TerminalView({
   };
 
   return (
-    <div
-      className={`relative flex h-full w-full flex-col ${active ? "" : "hidden"}`}
-    >
+    <div className={`relative flex h-full w-full flex-col ${active ? "" : "hidden"}`}>
       <div className="relative min-h-0 min-w-0 flex-1">
         {searchOpen && (
           <div
@@ -931,8 +996,7 @@ export const TerminalView = memo(function TerminalView({
                 runSearch(e.target.value, "next", true);
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter")
-                  runSearch(searchQuery, e.shiftKey ? "previous" : "next");
+                if (e.key === "Enter") runSearch(searchQuery, e.shiftKey ? "previous" : "next");
                 if (e.key === "Escape") closeSearch();
               }}
               placeholder="Search..."
