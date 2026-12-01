@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use russh::client;
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh::{cipher, kex, mac, Channel, ChannelMsg, Disconnect, Preferred};
 use std::borrow::Cow;
 
@@ -97,7 +97,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::keys::{get_host_password, load_key_pair, public_key_identity};
+use crate::keys::public_key_identity;
 use crate::models::{
     ConnectionLogEvent, FileEntry, Host, HostKeyMismatchEvent, HostKeyUnknownEvent,
     HostOsUpdatedEvent, InstallPublicKeyResult, KnownHostRecord, PortForward, PortForwardStatus,
@@ -112,6 +112,100 @@ pub struct SshClientHandler {
     hostname: String,
     port: i64,
     key_mismatch: Arc<parking_lot::Mutex<bool>>,
+    /// Only the target of a chain with ForwardAgent on may open agent channels.
+    forward_agent: bool,
+}
+
+/// Bridges a server-opened agent channel to local keys: the Azalea Keychain
+/// when it has keys (desktop), otherwise the system agent.
+async fn bridge_agent_channel(app: AppHandle, channel: Channel<client::Msg>) {
+    let stream = channel.into_stream();
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        let has_keys = app
+            .state::<SharedDatabase>()
+            .lock()
+            .list_keys()
+            .map(|keys| !keys.is_empty())
+            .unwrap_or(false);
+        if has_keys {
+            let _ = crate::openssh::serve_agent_stream(app, stream).await;
+            return;
+        }
+    }
+    let _ = &app;
+    if let Some(agent) = super::connect::connect_system_agent().await {
+        let mut local = agent.into_inner();
+        let mut remote = stream;
+        let _ = tokio::io::copy_bidirectional(&mut remote, &mut local).await;
+    }
+}
+
+type AuthPromptAnswers = parking_lot::Mutex<HashMap<String, oneshot::Sender<Option<Vec<String>>>>>;
+
+fn auth_prompt_answers() -> &'static AuthPromptAnswers {
+    static ANSWERS: std::sync::OnceLock<AuthPromptAnswers> = std::sync::OnceLock::new();
+    ANSWERS.get_or_init(Default::default)
+}
+
+/// Delivers the user's answers to a waiting keyboard-interactive prompt.
+pub fn resolve_auth_prompt(session_id: &str, answers: Option<Vec<String>>) -> bool {
+    match auth_prompt_answers().lock().remove(session_id) {
+        Some(tx) => tx.send(answers).is_ok(),
+        None => false,
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+struct AuthPromptEvent {
+    session_id: String,
+    host_name: String,
+    name: String,
+    instructions: String,
+    prompts: Vec<super::connect::AuthPromptField>,
+}
+
+/// How long a 2FA prompt waits for the user before the sign-in fails.
+const AUTH_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+
+struct TerminalPrompter {
+    app: AppHandle,
+    session_id: String,
+}
+
+impl super::connect::AuthPrompter for TerminalPrompter {
+    fn ask(
+        &self,
+        request: super::connect::AuthPromptRequest,
+    ) -> futures_util::future::BoxFuture<'_, Option<Vec<String>>> {
+        Box::pin(async move {
+            let (tx, rx) = oneshot::channel();
+            auth_prompt_answers()
+                .lock()
+                .insert(self.session_id.clone(), tx);
+            let sent = self.app.emit(
+                "auth-prompt",
+                AuthPromptEvent {
+                    session_id: self.session_id.clone(),
+                    host_name: request.host_name,
+                    name: request.name,
+                    instructions: request.instructions,
+                    prompts: request.prompts,
+                },
+            );
+            if sent.is_err() {
+                auth_prompt_answers().lock().remove(&self.session_id);
+                return None;
+            }
+            let answer = tokio::time::timeout(AUTH_PROMPT_TIMEOUT, rx).await;
+            auth_prompt_answers().lock().remove(&self.session_id);
+            match answer {
+                Ok(Ok(answers)) => answers,
+                _ => None,
+            }
+        })
+    }
 }
 
 /// How long the handshake waits for the user to accept an unknown host key.
@@ -279,6 +373,23 @@ impl client::Handler for SshClientHandler {
             }
         }
     }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if !self.forward_agent {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
+        reply.accept().await;
+        tokio::spawn(bridge_agent_channel(self.app.clone(), channel));
+        Ok(())
+    }
 }
 
 struct ActiveSession {
@@ -441,9 +552,13 @@ impl SshSessionManager {
         let app_handle = app.clone();
         tokio::spawn(async move {
             let key_mismatch = Arc::new(parking_lot::Mutex::new(false));
+            let connected_at = Arc::new(std::sync::atomic::AtomicI64::new(0));
+            let log_host = host.clone();
+            let log_db = db.clone();
             let result = run_session(
                 app_handle.clone(),
                 db,
+                connected_at.clone(),
                 manager.clone(),
                 sid.clone(),
                 generation,
@@ -458,6 +573,35 @@ impl SshSessionManager {
             .await;
 
             manager.lock().await.on_session_ended(&sid, generation);
+
+            let started = connected_at.load(Ordering::SeqCst);
+            let entry = match (&result, started) {
+                (Err(err), 0) => crate::activity::entry(
+                    "connect_failed",
+                    &log_host,
+                    &sid,
+                    if *key_mismatch.lock() {
+                        "Server key changed".to_string()
+                    } else {
+                        err.to_string()
+                    },
+                ),
+                (result, started) => {
+                    let mut entry = crate::activity::entry(
+                        "disconnect",
+                        &log_host,
+                        &sid,
+                        match result {
+                            Ok(()) => "Session ended".to_string(),
+                            Err(err) => format!("Connection lost: {err}"),
+                        },
+                    );
+                    entry.status = Some(if result.is_ok() { "ok" } else { "error" }.into());
+                    entry.duration_secs = Some((chrono::Utc::now().timestamp() - started).max(0));
+                    entry
+                }
+            };
+            crate::activity::record(&log_db, entry);
 
             if let Err(err) = result {
                 let message = if *key_mismatch.lock() {
@@ -557,6 +701,10 @@ impl SshSessionManager {
         for id in ids {
             self.disconnect(&id);
         }
+    }
+
+    pub fn session_host(&self, session_id: &str) -> Option<Host> {
+        self.session_hosts.get(session_id).cloned()
     }
 
     pub fn session_handle(
@@ -1213,6 +1361,7 @@ pub async fn start_port_forward(
 async fn run_session(
     app: AppHandle,
     db: SharedDatabase,
+    connected_at: Arc<std::sync::atomic::AtomicI64>,
     manager: SharedSshSessionManager,
     session_id: String,
     generation: u64,
@@ -1230,53 +1379,58 @@ async fn run_session(
         ..Default::default()
     });
 
-    let addr = format!("{}:{}", host.hostname, host.port);
-    emit_log(
-        &app,
-        &session_id,
-        &format!("Connecting to {addr} as {}...", host.username),
-    );
-
-    let handler = SshClientHandler {
-        db: db.clone(),
+    let target_id = host.id.clone();
+    let make_handler = |hop: &Host, is_target: bool| {
+        Ok(SshClientHandler {
+            db: db.clone(),
+            app: app.clone(),
+            session_id: session_id.clone(),
+            hostname: hop.hostname.clone(),
+            port: hop.port,
+            key_mismatch: key_mismatch.clone(),
+            forward_agent: is_target && hop.id == target_id && hop.options.forward_agent,
+        })
+    };
+    let prompter = TerminalPrompter {
         app: app.clone(),
         session_id: session_id.clone(),
-        hostname: host.hostname.clone(),
-        port: host.port,
-        key_mismatch,
     };
-
-    let mut session = match client::connect(config, &addr, handler).await {
-        Ok(s) => {
-            emit_log(&app, &session_id, "TCP connection established");
-            s
-        }
+    let log_app = app.clone();
+    let log_session = session_id.clone();
+    let log = move |line: String| emit_log(&log_app, &log_session, &line);
+    let chain = match super::connect::connect_chain(
+        &db,
+        &host,
+        config,
+        make_handler,
+        Some(&prompter),
+        &log,
+    )
+    .await
+    {
+        Ok(chain) => chain,
         Err(err) => {
-            let msg = format!("Could not reach host: {err}");
-            emit_log(&app, &session_id, &msg);
-            anyhow::bail!(msg);
+            emit_log(&app, &session_id, &format!("Connection failed: {err}"));
+            return Err(err);
         }
     };
-
-    let auth_label = match (
-        host.key_id.is_some(),
-        get_host_password(&host.id).ok().flatten().is_some(),
-    ) {
-        (true, true) => "SSH key, password fallback",
-        (true, false) => "SSH key",
-        (false, true) => "password",
-        (false, false) => "no credentials",
-    };
-    emit_log(
-        &app,
-        &session_id,
-        &format!("Authenticating ({auth_label})..."),
-    );
-    if let Err(err) = authenticate(&mut session, &host).await {
-        emit_log(&app, &session_id, &format!("Authentication failed: {err}"));
-        return Err(err);
-    }
+    // Jump sessions carry the tunnel; keep them until this session ends.
+    let _jumps = chain.jumps;
+    let session = chain.session;
     emit_log(&app, &session_id, "Authentication successful");
+    connected_at.store(chrono::Utc::now().timestamp(), Ordering::SeqCst);
+    crate::activity::record(
+        &db,
+        crate::activity::entry(
+            "connect",
+            &host,
+            &session_id,
+            match host.options.jump_host_id {
+                Some(_) => "Connected through a jump host".to_string(),
+                None => "Connected".to_string(),
+            },
+        ),
+    );
 
     let session = Arc::new(session);
 
@@ -1303,8 +1457,28 @@ async fn run_session(
     emit_log(&app, &session_id, "Opening shell...");
     let mut channel = session.channel_open_session().await?;
     request_pty(&mut channel, cols, rows).await?;
+    if host.options.forward_agent {
+        match channel.agent_forward(true).await {
+            Ok(()) => emit_log(&app, &session_id, "Agent forwarding on"),
+            Err(err) => emit_log(
+                &app,
+                &session_id,
+                &format!("Agent forwarding refused: {err}"),
+            ),
+        }
+    }
     channel.request_shell(false).await?;
     emit_log(&app, &session_id, "Shell ready");
+    if let Some(command) = host.options.startup_command.as_deref() {
+        let line = format!("{}\n", command.trim_end());
+        channel.data(line.as_bytes()).await?;
+        crate::activity::record(&db, {
+            let mut entry =
+                crate::activity::entry("command", &host, &session_id, command.to_string());
+            entry.source = Some("startup".into());
+            entry
+        });
+    }
 
     manager
         .lock()
@@ -1383,53 +1557,6 @@ fn emit_output(app: &AppHandle, session_id: &str, data: &[u8]) {
             data: encoded,
         },
     );
-}
-
-pub(crate) async fn authenticate<H: client::Handler>(
-    session: &mut client::Handle<H>,
-    host: &Host,
-) -> anyhow::Result<()> {
-    let mut errors: Vec<String> = Vec::new();
-
-    if let Some(key_id) = host.key_id.as_ref() {
-        match load_key_pair(key_id) {
-            Ok(key_pair) => {
-                // Prefer rsa-sha2-* when the server advertises it (RFC 8332).
-                // When EXT_INFO is absent, still try sha2-512 - modern OpenSSH
-                // accepts it even without server-sig-algs.
-                let hash_alg = match session.best_supported_rsa_hash().await? {
-                    Some(alg) => alg,
-                    None => Some(HashAlg::Sha512),
-                };
-                let auth = session
-                    .authenticate_publickey(
-                        &host.username,
-                        PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash_alg),
-                    )
-                    .await?;
-                if auth.success() {
-                    return Ok(());
-                }
-                errors.push("Public key authentication failed".to_string());
-            }
-            Err(err) => errors.push(format!("Could not load SSH key: {err}")),
-        }
-    }
-
-    if let Some(password) = get_host_password(&host.id)? {
-        let auth = session
-            .authenticate_password(&host.username, &password)
-            .await?;
-        if auth.success() {
-            return Ok(());
-        }
-        errors.push("Password authentication failed".to_string());
-    }
-
-    if errors.is_empty() {
-        anyhow::bail!("No credentials configured for host");
-    }
-    anyhow::bail!(errors.join("; "));
 }
 
 async fn request_pty(
@@ -1609,28 +1736,33 @@ pub async fn install_authorized_key(
         ..Default::default()
     });
 
-    let addr = format!("{}:{}", host.hostname, host.port);
     let session_id = format!("install-key-{}", Uuid::new_v4());
     let key_mismatch = Arc::new(parking_lot::Mutex::new(false));
 
-    let handler = SshClientHandler {
-        db,
-        app,
-        session_id: session_id.clone(),
-        hostname: host.hostname.clone(),
-        port: host.port,
-        key_mismatch: key_mismatch.clone(),
+    let make_handler = |hop: &Host, _is_target: bool| {
+        Ok(SshClientHandler {
+            db: db.clone(),
+            app: app.clone(),
+            session_id: session_id.clone(),
+            hostname: hop.hostname.clone(),
+            port: hop.port,
+            key_mismatch: key_mismatch.clone(),
+            forward_agent: false,
+        })
     };
-
-    let mut session = client::connect(config, &addr, handler)
+    let chain = super::connect::connect_chain(&db, &host, config, make_handler, None, &|_| {})
         .await
-        .map_err(|err| anyhow::anyhow!("Could not reach host: {err}"))?;
-
-    if *key_mismatch.lock() {
-        anyhow::bail!("Host key mismatch - trust the new key from a normal connection first.");
-    }
-
-    authenticate(&mut session, &host).await?;
+        .map_err(|err| {
+            if *key_mismatch.lock() {
+                anyhow::anyhow!(
+                    "Host key mismatch - trust the new key from a normal connection first."
+                )
+            } else {
+                err
+            }
+        })?;
+    let _jumps = chain.jumps;
+    let session = chain.session;
 
     let channel = session.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;

@@ -26,3 +26,13 @@ pub fn respond_host_key(session_id: String, accept: bool) -> Result<(), String> 
         Err("No host key prompt is pending for this session.".to_string())
     }
 }
+
+/// Answers a keyboard-interactive (2FA) prompt. `None` cancels the sign-in.
+#[tauri::command]
+pub fn respond_auth_prompt(session_id: String, answers: Option<Vec<String>>) -> Result<(), String> {
+    if crate::sessions::resolve_auth_prompt(&session_id, answers) {
+        Ok(())
+    } else {
+        Err("No sign-in prompt is pending for this session.".to_string())
+    }
+}

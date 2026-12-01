@@ -4,6 +4,7 @@ import type { SavedWorkspace } from "../lib/workspaces";
 import {
   FileCode,
   Folder,
+  Clock,
   Home,
   KeyRound,
   Plus,
@@ -16,6 +17,7 @@ import {
 
 export type CommandPaletteActionId =
   | "nav-home"
+  | "nav-logs"
   | "nav-hosts"
   | "nav-keys"
   | "nav-snippets"
@@ -118,6 +120,14 @@ export function CommandPalette({
         group: "Navigate",
         icon: Server,
         keywords: "servers ssh",
+      },
+      {
+        id: "nav-logs",
+        label: "Logs",
+        description: "Connections, commands and file changes",
+        group: "Navigate",
+        icon: Clock,
+        keywords: "history activity audit last connection commands",
       },
       {
         id: "nav-keys",

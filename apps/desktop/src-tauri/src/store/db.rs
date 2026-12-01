@@ -5,7 +5,10 @@ use rusqlite::{params, Connection};
 use tauri::AppHandle;
 use uuid::Uuid;
 
-use crate::models::{Host, HostGroup, KnownHostRecord, PortForward, Snippet, SshKeyRecord};
+use crate::models::{
+    ActivityEntry, ActivityQuery, Host, HostGroup, HostOptions, KnownHostRecord, PortForward,
+    Snippet, SshKeyRecord,
+};
 
 const MIGRATIONS: &str = "
 CREATE TABLE IF NOT EXISTS host_groups (
@@ -74,6 +77,37 @@ CREATE TABLE IF NOT EXISTS sync_meta (
 );
 ";
 
+fn read_options(raw: Option<String>) -> HostOptions {
+    raw.and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+fn write_options(options: &HostOptions) -> Option<String> {
+    if options.is_empty() {
+        None
+    } else {
+        serde_json::to_string(options).ok()
+    }
+}
+
+/// Local activity history. Never part of backups or sync.
+const ACTIVITY_LOG_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS activity_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    host_id TEXT,
+    host_name TEXT,
+    session_id TEXT,
+    source TEXT,
+    detail TEXT NOT NULL,
+    status TEXT,
+    duration_secs INTEGER
+);
+CREATE INDEX IF NOT EXISTS activity_log_at ON activity_log(at DESC);
+CREATE INDEX IF NOT EXISTS activity_log_host ON activity_log(host_id, at DESC);
+";
+
 pub struct Database {
     conn: Connection,
 }
@@ -113,6 +147,13 @@ impl Database {
             self.conn
                 .execute("ALTER TABLE hosts ADD COLUMN os_id TEXT", [])?;
         }
+
+        if !Self::column_exists(&self.conn, "hosts", "options") {
+            self.conn
+                .execute("ALTER TABLE hosts ADD COLUMN options TEXT", [])?;
+        }
+
+        self.conn.execute_batch(ACTIVITY_LOG_SCHEMA)?;
 
         if !Self::column_exists(&self.conn, "hosts", "last_connected_at") {
             self.conn
@@ -238,7 +279,7 @@ impl Database {
     pub fn list_hosts(&self) -> anyhow::Result<Vec<Host>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, hostname, port, username, auth_type, key_id, group_id, mac_address, os_id,
-                    last_connected_at, created_at, updated_at
+                    last_connected_at, created_at, updated_at, options
              FROM hosts ORDER BY name ASC",
         )?;
 
@@ -257,6 +298,7 @@ impl Database {
                 last_connected_at: row.get(10)?,
                 created_at: row.get(11)?,
                 updated_at: row.get(12)?,
+                options: read_options(row.get(13)?),
             })
         })?;
 
@@ -266,7 +308,7 @@ impl Database {
     pub fn get_host(&self, id: &str) -> anyhow::Result<Option<Host>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, hostname, port, username, auth_type, key_id, group_id, mac_address, os_id,
-                    last_connected_at, created_at, updated_at
+                    last_connected_at, created_at, updated_at, options
              FROM hosts WHERE id = ?1",
         )?;
 
@@ -286,6 +328,7 @@ impl Database {
                 last_connected_at: row.get(10)?,
                 created_at: row.get(11)?,
                 updated_at: row.get(12)?,
+                options: read_options(row.get(13)?),
             }))
         } else {
             Ok(None)
@@ -295,8 +338,8 @@ impl Database {
     pub fn insert_host(&self, host: &Host) -> anyhow::Result<()> {
         self.conn.execute(
             "INSERT INTO hosts (id, name, hostname, port, username, auth_type, key_id, group_id, mac_address, os_id,
-             last_connected_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             last_connected_at, created_at, updated_at, options)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 host.id,
                 host.name,
@@ -311,6 +354,7 @@ impl Database {
                 host.last_connected_at,
                 host.created_at,
                 host.updated_at,
+                write_options(&host.options),
             ],
         )?;
         Ok(())
@@ -320,7 +364,7 @@ impl Database {
         self.conn.execute(
             "UPDATE hosts SET name = ?2, hostname = ?3, port = ?4, username = ?5, auth_type = ?6,
              key_id = ?7, group_id = ?8, mac_address = ?9, os_id = ?10, last_connected_at = ?11,
-             updated_at = ?12 WHERE id = ?1",
+             updated_at = ?12, options = ?13 WHERE id = ?1",
             params![
                 host.id,
                 host.name,
@@ -334,6 +378,7 @@ impl Database {
                 host.os_id,
                 host.last_connected_at,
                 host.updated_at,
+                write_options(&host.options),
             ],
         )?;
         Ok(())
@@ -611,6 +656,98 @@ impl Database {
     pub fn delete_port_forward(&self, id: &str) -> anyhow::Result<()> {
         self.conn
             .execute("DELETE FROM port_forwards WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn insert_activity(&self, entry: &ActivityEntry) -> anyhow::Result<()> {
+        let at = if entry.at > 0 {
+            entry.at
+        } else {
+            chrono::Utc::now().timestamp()
+        };
+        self.conn.execute(
+            "INSERT INTO activity_log (at, kind, host_id, host_name, session_id, source, detail, status, duration_secs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                at,
+                entry.kind,
+                entry.host_id,
+                entry.host_name,
+                entry.session_id,
+                entry.source,
+                entry.detail.chars().take(4000).collect::<String>(),
+                entry.status,
+                entry.duration_secs,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_activity(&self, query: &ActivityQuery) -> anyhow::Result<Vec<ActivityEntry>> {
+        let mut sql = String::from(
+            "SELECT id, at, kind, host_id, host_name, session_id, source, detail, status, duration_secs
+             FROM activity_log WHERE 1 = 1",
+        );
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        if !query.kinds.is_empty() {
+            let marks = vec!["?"; query.kinds.len()].join(", ");
+            sql.push_str(&format!(" AND kind IN ({marks})"));
+            values.extend(query.kinds.iter().cloned().map(Into::into));
+        }
+        if let Some(host_id) = query.host_id.as_ref().filter(|h| !h.is_empty()) {
+            sql.push_str(" AND host_id = ?");
+            values.push(host_id.clone().into());
+        }
+        if let Some(search) = query
+            .search
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            let escaped = search
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            sql.push_str(" AND (detail LIKE ? ESCAPE '\\' OR host_name LIKE ? ESCAPE '\\')");
+            let pattern = format!("%{escaped}%");
+            values.push(pattern.clone().into());
+            values.push(pattern.into());
+        }
+        if let Some(before) = query.before_id {
+            sql.push_str(" AND id < ?");
+            values.push(before.into());
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
+        values.push(query.limit.unwrap_or(200).clamp(1, 1000).into());
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok(ActivityEntry {
+                id: row.get(0)?,
+                at: row.get(1)?,
+                kind: row.get(2)?,
+                host_id: row.get(3)?,
+                host_name: row.get(4)?,
+                session_id: row.get(5)?,
+                source: row.get(6)?,
+                detail: row.get(7)?,
+                status: row.get(8)?,
+                duration_secs: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn clear_activity(&self) -> anyhow::Result<()> {
+        self.conn.execute("DELETE FROM activity_log", [])?;
+        Ok(())
+    }
+
+    pub fn prune_activity(&self, older_than: i64) -> anyhow::Result<()> {
+        self.conn.execute(
+            "DELETE FROM activity_log WHERE at < ?1",
+            params![older_than],
+        )?;
         Ok(())
     }
 

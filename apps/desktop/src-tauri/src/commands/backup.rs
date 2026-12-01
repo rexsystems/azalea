@@ -7,7 +7,7 @@ use crate::keys::{
     delete_host_password, delete_private_key, get_host_password, get_private_key,
     store_host_password,
 };
-use crate::models::{Host, HostGroup};
+use crate::models::{Host, HostGroup, HostOptions};
 use crate::store::SharedDatabase;
 
 const BACKUP_FORMAT: &str = "azalea-backup";
@@ -34,6 +34,8 @@ pub struct BackupHost {
     pub updated_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "HostOptions::is_empty")]
+    pub options: HostOptions,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -121,6 +123,7 @@ pub fn build_backup(db: &SharedDatabase, settings: Option<Value>) -> Result<Azal
                 created_at: host.created_at,
                 updated_at: host.updated_at,
                 password,
+                options: host.options,
             }
         })
         .collect();
@@ -299,6 +302,8 @@ pub fn import_azalea_backup_db(
     }
 
     let mut hosts_imported = 0usize;
+    let mut host_id_map: std::collections::HashMap<String, String> = Default::default();
+    let mut imported_ids: Vec<String> = Vec::new();
     for host in backup.hosts {
         let now = chrono::Utc::now().timestamp();
         let id = if replace {
@@ -337,10 +342,28 @@ pub fn import_azalea_backup_db(
             last_connected_at: host.last_connected_at,
             created_at: host.created_at.max(0).min(now),
             updated_at: now,
+            options: host.options.normalized(),
         };
 
         db.insert_host(&record).map_err(|err| err.to_string())?;
+        host_id_map.insert(host.id, id.clone());
+        imported_ids.push(id);
         hosts_imported += 1;
+    }
+
+    // Jump hosts point at ids from the backup; rewrite them to the new ids.
+    for id in imported_ids {
+        let Some(mut record) = db.get_host(&id).map_err(|err| err.to_string())? else {
+            continue;
+        };
+        let Some(old) = record.options.jump_host_id.clone() else {
+            continue;
+        };
+        let mapped = host_id_map.get(&old).cloned();
+        if mapped.as_deref() != Some(old.as_str()) {
+            record.options.jump_host_id = mapped;
+            db.update_host(&record).map_err(|err| err.to_string())?;
+        }
     }
 
     Ok(ImportBackupResult {
@@ -411,6 +434,7 @@ fn import_json_hosts(
             last_connected_at: None,
             created_at: now,
             updated_at: now,
+            options: Default::default(),
         };
 
         db.insert_host(&host).map_err(|err| err.to_string())?;
@@ -549,6 +573,7 @@ fn import_ssh_config(
             last_connected_at: None,
             created_at: now,
             updated_at: now,
+            options: Default::default(),
         };
         db.insert_host(&host).map_err(|err| err.to_string())?;
         seen.push(host_key);

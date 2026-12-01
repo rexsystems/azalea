@@ -12,6 +12,12 @@ import { copyText } from "../lib/clipboard";
 import type { TerminalSettings } from "../lib/settings";
 import { isTerminalLinkSafe, normalizeTerminalLink } from "../lib/terminalLinks";
 import * as api from "../lib/api";
+import {
+  createCommandRecorder,
+  getBroadcastTargets,
+  getStoredLogTyped,
+  sendTerminalInput,
+} from "../lib/terminalInput";
 
 const SEARCH_DECORATIONS = {
   // SearchAddon requires opaque #RRGGBB (no alpha) for match backgrounds.
@@ -757,10 +763,14 @@ export const TerminalView = memo(function TerminalView({
     });
     resizeObserver.observe(container);
 
+    const recordCommand = createCommandRecorder(term, (command) => {
+      if (!getStoredLogTyped()) return;
+      const source = getBroadcastTargets().has(sessionId) ? "broadcast" : "typed";
+      void api.logSessionCommand(sessionId, command, source).catch(() => undefined);
+    });
     const dataDisposable = term.onData((data) => {
-      void api
-        .writeTerminal(sessionId, encodeBytes(new TextEncoder().encode(data)))
-        .catch(() => undefined);
+      recordCommand(data);
+      sendTerminalInput(sessionId, data);
     });
 
     let unlistenOutput: (() => void) | undefined;
@@ -904,9 +914,7 @@ export const TerminalView = memo(function TerminalView({
   };
 
   const sendRaw = (data: string) => {
-    void api
-      .writeTerminal(sessionId, encodeBytes(new TextEncoder().encode(data)))
-      .catch(() => undefined);
+    sendTerminalInput(sessionId, data);
     termRef.current?.focus();
   };
 

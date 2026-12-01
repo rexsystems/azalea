@@ -22,6 +22,25 @@ export interface Host {
   last_connected_at: number | null;
   created_at: number;
   updated_at: number;
+  /** Missing on hosts saved before host options existed. */
+  options?: HostOptions;
+}
+
+export const HOST_COLORS = ["red", "orange", "yellow", "green", "blue", "purple"] as const;
+export type HostColor = (typeof HOST_COLORS)[number];
+
+export interface HostOptions {
+  /** Saved host to tunnel through (ProxyJump). */
+  jump_host_id?: string | null;
+  /** Offer keys from the system ssh-agent (1Password, Bitwarden, ssh-add). */
+  use_agent?: boolean;
+  /** Let the server use your local keys (ForwardAgent). */
+  forward_agent?: boolean;
+  /** Typed into the shell once it is ready. */
+  startup_command?: string | null;
+  notes?: string | null;
+  tags?: string[];
+  color?: HostColor | null;
 }
 
 export interface CreateHostInput {
@@ -34,6 +53,7 @@ export interface CreateHostInput {
   group_id?: string | null;
   password?: string | null;
   mac_address?: string | null;
+  options?: HostOptions;
 }
 
 export interface UpdateHostInput {
@@ -46,6 +66,7 @@ export interface UpdateHostInput {
   group_id?: string | null;
   password?: string | null;
   mac_address?: string | null;
+  options?: HostOptions;
 }
 
 export interface CreateGroupInput {

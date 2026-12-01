@@ -1,3 +1,4 @@
+mod activity;
 mod commands;
 pub mod crash_report;
 #[cfg(desktop)]
@@ -18,7 +19,8 @@ mod voice;
 
 use crate::commands::{
     accounts, ai, backup, files, forwards, groups, hosts, keys as key_commands, known_hosts,
-    local_terminal, sftp, snippets, ssh as ssh_commands, ssh_import, sync as sync_commands, wol,
+    local_terminal, probe, sftp, snippets, ssh as ssh_commands, ssh_import, sync as sync_commands,
+    wol,
 };
 use sessions::{batch, init_local_terminal_manager, init_session_manager};
 use store::init_database;
@@ -116,6 +118,7 @@ pub fn run() {
                 .map(|a| a.id.clone())
                 .ok_or_else(|| anyhow::anyhow!("No active account"))?;
             let db = init_database(app.handle(), &active_id)?;
+            activity::prune(&db);
             keys::keyring::init_storage(app.handle())?;
             let sync_state = init_sync_state();
             if let Some(account) = active {
@@ -251,6 +254,11 @@ pub fn run() {
             forwards::list_active_forwards,
             known_hosts::trust_host_key,
             known_hosts::respond_host_key,
+            known_hosts::respond_auth_prompt,
+            probe::probe_hosts,
+            activity::list_activity,
+            activity::clear_activity,
+            activity::log_session_command,
             sync_commands::sync_status,
             sync_commands::sync_browser_login,
             sync_commands::sync_cancel_browser_login,

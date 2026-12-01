@@ -350,6 +350,72 @@ export function trustHostKey(sessionId: string): Promise<void> {
   return invoke("trust_host_key", { input: { session_id: sessionId } });
 }
 
+export interface AuthPromptEvent {
+  session_id: string;
+  host_name: string;
+  name: string;
+  instructions: string;
+  prompts: { prompt: string; echo: boolean }[];
+}
+
+/** Answers a 2FA / keyboard-interactive prompt; `null` cancels the sign-in. */
+export function respondAuthPrompt(sessionId: string, answers: string[] | null): Promise<void> {
+  return invoke("respond_auth_prompt", { sessionId, answers });
+}
+
+export interface HostProbe {
+  host_id: string;
+  online: boolean;
+  latency_ms: number | null;
+  /** The result is for the first jump host. */
+  via_jump: boolean;
+}
+
+export function probeHosts(hostIds: string[]): Promise<HostProbe[]> {
+  return invoke("probe_hosts", { hostIds });
+}
+
+export type ActivityKind = "connect" | "connect_failed" | "disconnect" | "command" | "file";
+
+export interface ActivityEntry {
+  id: number;
+  at: number;
+  kind: ActivityKind;
+  host_id: string | null;
+  host_name: string | null;
+  session_id: string | null;
+  source: string | null;
+  detail: string;
+  status: string | null;
+  duration_secs: number | null;
+}
+
+export interface ActivityQuery {
+  kinds?: ActivityKind[];
+  host_id?: string | null;
+  search?: string | null;
+  before_id?: number | null;
+  limit?: number;
+}
+
+export function listActivity(query: ActivityQuery = {}): Promise<ActivityEntry[]> {
+  return invoke("list_activity", { query });
+}
+
+export function clearActivity(): Promise<void> {
+  return invoke("clear_activity");
+}
+
+export type CommandSource = "typed" | "snippet" | "ai" | "voice" | "broadcast" | "palette";
+
+export function logSessionCommand(
+  sessionId: string,
+  command: string,
+  source: CommandSource,
+): Promise<void> {
+  return invoke("log_session_command", { sessionId, command, source });
+}
+
 export function respondHostKey(
   sessionId: string,
   accept: boolean,

@@ -2,7 +2,7 @@ import type { Host, HostGroup } from "@azalea/shared";
 import { Pencil, Tick } from "./icons";
 import { useHideHostAddresses } from "../hooks/useHideHostAddresses";
 import { formatHostEndpoint, formatRelativeTime } from "../lib/utils";
-import { HostOsIcon } from "./HostOsIcon";
+import { HostAvatar, HostColorEdge, hostTagsText } from "./HostStatus";
 
 interface HostTileProps {
   host: Host;
@@ -33,6 +33,7 @@ export function HostTile({
 
   return (
     <div className="group relative" data-host-tile onContextMenu={(e) => onContextMenu?.(e, host)}>
+      <HostColorEdge host={host} />
       <button
         type="button"
         disabled={connecting}
@@ -71,7 +72,7 @@ export function HostTile({
             {selected ? <Tick size={12} strokeWidth={2.5} /> : null}
           </span>
         )}
-        <HostOsIcon osId={host.os_id} seed={host.id || host.name} size={40} rounded={10} />
+        <HostAvatar host={host} size={40} rounded={10} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium" style={{ color: "var(--text)" }}>
             {host.name}
@@ -79,6 +80,7 @@ export function HostTile({
           <div className="truncate text-xs" style={{ color: "var(--text-muted)" }}>
             {formatHostEndpoint(host.username, host.hostname, hideAddress)}
             {host.last_connected_at ? ` · ${formatRelativeTime(host.last_connected_at)}` : ""}
+            {hostTagsText(host) ? ` · ${hostTagsText(host)}` : ""}
           </div>
         </div>
         {connecting && (
@@ -278,7 +280,7 @@ export function HostRow({
       }}
       onDoubleClick={() => onConnect(host)}
       onContextMenu={(e) => onContextMenu(e, host)}
-      className={`transition-ui flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left ${
+      className={`transition-ui relative flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left ${
         focused ? "" : "hover-subtle"
       }`}
       style={{
@@ -286,7 +288,8 @@ export function HostRow({
         boxShadow: selected ? "inset 0 0 0 1px var(--accent)" : undefined,
       }}
     >
-      <HostOsIcon osId={host.os_id} seed={host.id || host.name} size={32} rounded={8} />
+      <HostColorEdge host={host} />
+      <HostAvatar host={host} size={32} rounded={8} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium" style={{ color: "var(--text)" }}>
           {host.name}
@@ -333,6 +336,7 @@ function HostListRow({
       onContextMenu={(e) => onContextMenu?.(e, host)}
       style={{ boxShadow: selected ? "inset 0 0 0 1px var(--accent)" : undefined }}
     >
+      <HostColorEdge host={host} />
       <button
         type="button"
         disabled={connecting}
@@ -346,13 +350,14 @@ function HostListRow({
         }}
         className="hover-subtle transition-ui flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left disabled:opacity-50"
       >
-        <HostOsIcon osId={host.os_id} seed={host.id || host.name} size={32} rounded={8} />
+        <HostAvatar host={host} size={32} rounded={8} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium" style={{ color: "var(--text)" }}>
             {host.name}
           </span>
           <span className="block truncate font-mono text-xs" style={{ color: "var(--text-muted)" }}>
             {formatHostEndpoint(host.username, host.hostname, hideAddress)}
+            {hostTagsText(host) && <span className="font-sans"> · {hostTagsText(host)}</span>}
           </span>
         </span>
         <span

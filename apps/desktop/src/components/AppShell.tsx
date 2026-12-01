@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useEffect, useState, type ReactNode } from "react";
-import { FileCode, Home, KeyRound, Server, Settings, type AppIcon } from "./icons";
+import { Clock, FileCode, Home, KeyRound, Server, Settings, type AppIcon } from "./icons";
 import { getVersion } from "@tauri-apps/api/app";
 import type { AccountKind, AccountRecord, SyncStatus } from "../lib/api";
 import { TitleBar } from "./TitleBar";
@@ -7,7 +7,7 @@ import { Logo } from "./Logo";
 import { AccountSwitcher } from "./AccountSwitcher";
 import type { LayoutId } from "../lib/layout";
 
-export type NavPage = "home" | "hosts" | "keys" | "snippets" | "settings";
+export type NavPage = "home" | "hosts" | "keys" | "snippets" | "logs" | "settings";
 
 interface AppShellProps {
   children: ReactNode;
@@ -62,6 +62,7 @@ const secondaryNav: { id: NavPage; label: string; icon: AppIcon }[] = [
   { id: "hosts", label: "Hosts", icon: Server },
   { id: "keys", label: "Keychain", icon: KeyRound },
   { id: "snippets", label: "Snippets", icon: FileCode },
+  { id: "logs", label: "Logs", icon: Clock },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 

@@ -1,7 +1,6 @@
 //! Keeps `~/.ssh/config` in step with Azalea hosts so VS Code Remote-SSH and
 //! the system `ssh` can use them. Keys are served by the Azalea agent on Unix.
 
-#[cfg(unix)]
 mod agent;
 pub mod config;
 
@@ -224,6 +223,15 @@ fn write_public_keys(dir: &Path, wanted: &[(PathBuf, String)]) -> anyhow::Result
         }
     }
     Ok(())
+}
+
+/// Answers agent requests on `stream` (a forwarded agent channel) with the
+/// keys of the active profile. Nothing is written to disk.
+pub async fn serve_agent_stream<S>(app: AppHandle, stream: S) -> std::io::Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    agent::serve_connection(app, stream).await
 }
 
 pub fn init(app: &AppHandle) -> anyhow::Result<()> {

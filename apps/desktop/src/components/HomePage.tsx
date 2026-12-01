@@ -3,7 +3,7 @@ import type { Host } from "@azalea/shared";
 import { useHideHostAddresses } from "../hooks/useHideHostAddresses";
 import { formatHostEndpoint, formatRelativeTime } from "../lib/utils";
 import { copyText } from "../lib/clipboard";
-import { HostOsIcon } from "./HostOsIcon";
+import { HostAvatar, HostColorEdge, hostTagsText } from "./HostStatus";
 import {
   Copy,
   Folder,
@@ -43,7 +43,8 @@ function matchesQuery(host: Host, q: string): boolean {
   return (
     host.name.toLowerCase().includes(q) ||
     host.hostname.toLowerCase().includes(q) ||
-    host.username.toLowerCase().includes(q)
+    host.username.toLowerCase().includes(q) ||
+    (host.options?.tags ?? []).some((tag) => tag.toLowerCase().includes(q))
   );
 }
 
@@ -327,14 +328,10 @@ export function HomePage({
                         type="button"
                         disabled={connecting}
                         onClick={() => onConnect(host)}
-                        className="hover-subtle transition-ui flex w-full min-w-0 items-center gap-3 px-3.5 py-3 text-left disabled:opacity-50"
+                        className="hover-subtle transition-ui relative flex w-full min-w-0 items-center gap-3 px-3.5 py-3 text-left disabled:opacity-50"
                       >
-                        <HostOsIcon
-                          osId={host.os_id}
-                          seed={host.id || host.name}
-                          size={36}
-                          rounded={9}
-                        />
+                        <HostColorEdge host={host} />
+                        <HostAvatar host={host} size={36} rounded={9} />
                         <span className="min-w-0 flex-1">
                           <span
                             className="block truncate text-sm font-medium"
@@ -347,6 +344,7 @@ export function HomePage({
                             style={{ color: "var(--text-muted)" }}
                           >
                             {formatHostEndpoint(host.username, host.hostname, hideAddress)}
+                            {hostTagsText(host) ? ` · ${hostTagsText(host)}` : ""}
                           </span>
                         </span>
                         <span

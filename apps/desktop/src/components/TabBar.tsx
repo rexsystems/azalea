@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { ArrowLeft, SquareTerminal, X } from "./icons";
+import { ArrowLeft, Network, SquareTerminal, X } from "./icons";
 import { isLocalSession } from "../lib/api";
 
 export interface TabBarTab {
@@ -8,6 +8,10 @@ export interface TabBarTab {
   status: string;
   /** Other tab id in the active split pair, if any. */
   splitWithId?: string | null;
+  /** The host's label color, shown as a line under the tab. */
+  color?: string | null;
+  /** Typing here also goes to the other broadcasting tabs. */
+  broadcast?: boolean;
 }
 
 interface TabBarProps {
@@ -75,6 +79,7 @@ export function TabBar({
           borderTopRightRadius: splitWithNext ? 0 : undefined,
           borderBottomRightRadius: splitWithNext ? 0 : undefined,
           marginLeft: splitWithPrev ? -1 : undefined,
+          boxShadow: tab.color ? `inset 0 -2px 0 ${tab.color}` : undefined,
         };
 
         return (
@@ -109,6 +114,12 @@ export function TabBar({
               >
                 {tab.title}
               </span>
+              {tab.broadcast && (
+                <span className="sr-only">, receiving broadcast input</span>
+              )}
+              {tab.broadcast && (
+                <Network size={12} aria-hidden style={{ color: "var(--accent)" }} />
+              )}
             </button>
             <button
               type="button"

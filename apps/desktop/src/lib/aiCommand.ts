@@ -1,5 +1,6 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { writeTerminal } from "./api";
+import { logSessionCommand, writeTerminal } from "./api";
+import { getStoredLogTyped } from "./terminalInput";
 
 export interface AiCommandResult {
   output: string;
@@ -138,6 +139,9 @@ export async function runAiCommand(
         }
         if (settled) return;
         signal.addEventListener("abort", abort, { once: true });
+        if (getStoredLogTyped()) {
+          void logSessionCommand(sessionId, command, "ai").catch(() => undefined);
+        }
         const bytes = new TextEncoder().encode(
           trackedCommand(command, token, powershell),
         );

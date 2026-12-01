@@ -191,6 +191,7 @@ mod tests {
             last_connected_at: None,
             created_at: 0,
             updated_at: 0,
+            options: Default::default(),
         }
     }
 

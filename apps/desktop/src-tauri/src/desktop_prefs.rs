@@ -52,7 +52,10 @@ impl DesktopPrefs {
     }
 
     pub fn discord_presence(&self) -> crate::discord::PresenceMode {
-        self.preferences.lock().expect("desktop prefs").discord_presence
+        self.preferences
+            .lock()
+            .expect("desktop prefs")
+            .discord_presence
     }
 
     pub fn set_tray_available(&self, available: bool) {

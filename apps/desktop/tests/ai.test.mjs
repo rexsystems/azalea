@@ -32,7 +32,7 @@ const command = await load("../src/lib/aiCommand.ts", [
       build.onLoad({ filter: /.*/, namespace: "mock" }, ({ path }) => ({
         contents:
           path === "./api"
-            ? "export const writeTerminal = (...args) => globalThis.terminalMock.write(...args);"
+            ? "export const writeTerminal = (...args) => globalThis.terminalMock.write(...args); export const logSessionCommand = () => Promise.resolve();"
             : "export const listen = (...args) => globalThis.terminalMock.listen(...args);",
       }));
     },

@@ -150,7 +150,11 @@ fn publish(
     let lines = describe(mode, activity);
     let mut payload = Activity::new()
         .timestamps(Timestamps::new().start(started))
-        .assets(Assets::new().large_image("logo").large_text("Azalea SSH client"))
+        .assets(
+            Assets::new()
+                .large_image("logo")
+                .large_text("Azalea SSH client"),
+        )
         .buttons(vec![Button::new("Get Azalea", PROJECT_URL)]);
     if let Some((details, state)) = lines.as_ref() {
         payload = payload.details(details.as_str()).state(state.as_str());

@@ -86,7 +86,8 @@ export function HostsPage({
       (h) =>
         h.name.toLowerCase().includes(q) ||
         h.hostname.toLowerCase().includes(q) ||
-        h.username.toLowerCase().includes(q),
+        h.username.toLowerCase().includes(q) ||
+        (h.options?.tags ?? []).some((tag) => tag.toLowerCase().includes(q)),
     );
   }, [hosts, searchQuery]);
 
@@ -494,6 +495,7 @@ export function HostsPage({
               {focusedHost ? (
                 <HostDetail
                   host={focusedHost}
+                  hosts={hosts}
                   group={groups.find((g) => g.id === focusedHost.group_id) ?? null}
                   connecting={connectingHostId === focusedHost.id}
                   onConnect={onConnect}

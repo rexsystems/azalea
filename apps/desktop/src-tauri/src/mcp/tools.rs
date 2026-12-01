@@ -654,6 +654,7 @@ fn add_host(db: &SharedDatabase, args: &Value) -> Result<String, ToolError> {
         last_connected_at: None,
         created_at: now,
         updated_at: now,
+        options: Default::default(),
     };
     db.lock().insert_host(&host)?;
     pretty(&host)
@@ -738,12 +739,12 @@ async fn ask(
 }
 
 async fn run_remote(db: &SharedDatabase, host: &Host, command: &str) -> anyhow::Result<Value> {
-    let fingerprint = db
-        .lock()
-        .get_known_host(&host.hostname, host.port)?
-        .map(|known| known.fingerprint);
-    let session = connect_trusted(host, fingerprint).await?;
-    let mut channel = session.channel_open_session().await?;
+    let chain = connect_trusted(db, host).await?;
+    let mut entry = crate::activity::entry("command", host, "", command.to_string());
+    entry.session_id = None;
+    entry.source = Some("mcp".into());
+    crate::activity::record(db, entry);
+    let mut channel = chain.session.channel_open_session().await?;
     channel.exec(true, command.as_bytes()).await?;
     channel.eof().await?;
 
@@ -763,7 +764,8 @@ async fn run_remote(db: &SharedDatabase, host: &Host, command: &str) -> anyhow::
             _ => {}
         }
     }
-    let _ = session
+    let _ = chain
+        .session
         .disconnect(Disconnect::ByApplication, "", "en")
         .await;
     let _ = db.lock().touch_host_connected(&host.id);
@@ -822,12 +824,8 @@ async fn files(
         }
     }
 
-    let fingerprint = db
-        .lock()
-        .get_known_host(&host.hostname, host.port)?
-        .map(|known| known.fingerprint);
-    let session = connect_trusted(&host, fingerprint).await?;
-    let channel = session.channel_open_session().await?;
+    let chain = connect_trusted(db, &host).await?;
+    let channel = chain.session.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
     let sftp = SftpSession::new(channel.into_stream()).await?;
 
@@ -878,7 +876,8 @@ async fn files(
         }
     }
     .await;
-    let _ = session
+    let _ = chain
+        .session
         .disconnect(Disconnect::ByApplication, "", "en")
         .await;
     result

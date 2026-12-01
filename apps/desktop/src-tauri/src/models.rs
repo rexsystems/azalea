@@ -37,7 +37,58 @@ pub struct Host {
     pub last_connected_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
+    pub options: HostOptions,
 }
+
+/// Per-host extras, stored as one JSON column so new ones need no migration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct HostOptions {
+    /// Saved host to tunnel through (ProxyJump). Chains are followed.
+    pub jump_host_id: Option<String>,
+    /// Offer keys from the system ssh-agent (1Password, Bitwarden, ssh-add).
+    pub use_agent: bool,
+    /// Let the server use the local agent (ForwardAgent).
+    pub forward_agent: bool,
+    /// Typed into the shell once it is ready, for example `tmux attach`.
+    pub startup_command: Option<String>,
+    pub notes: Option<String>,
+    pub tags: Vec<String>,
+    /// One of the fixed label colors, used to tell environments apart.
+    pub color: Option<String>,
+}
+
+impl HostOptions {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Trims text, drops empty values and unknown colors, dedupes tags.
+    pub fn normalized(mut self) -> Self {
+        fn clean(value: Option<String>, max: usize) -> Option<String> {
+            value
+                .map(|v| v.trim().chars().take(max).collect::<String>())
+                .filter(|v| !v.is_empty())
+        }
+        self.jump_host_id = clean(self.jump_host_id, 64);
+        self.startup_command = clean(self.startup_command, 1024);
+        self.notes = clean(self.notes, 4000);
+        self.color = clean(self.color, 16).filter(|c| HOST_COLORS.contains(&c.as_str()));
+        let mut tags: Vec<String> = Vec::new();
+        for tag in self.tags {
+            let tag: String = tag.trim().chars().take(32).collect();
+            if !tag.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                tags.push(tag);
+            }
+        }
+        tags.truncate(12);
+        self.tags = tags;
+        self
+    }
+}
+
+pub const HOST_COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "blue", "purple"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateHostInput {
@@ -51,6 +102,8 @@ pub struct CreateHostInput {
     pub password: Option<String>,
     #[serde(default)]
     pub mac_address: Option<String>,
+    #[serde(default)]
+    pub options: Option<HostOptions>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +117,8 @@ pub struct UpdateHostInput {
     pub group_id: Option<Option<String>>,
     pub password: Option<String>,
     pub mac_address: Option<Option<String>>,
+    #[serde(default)]
+    pub options: Option<HostOptions>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,4 +337,35 @@ pub struct SftpTransferProgress {
     pub bytes_total: u64,
     pub done: bool,
     pub cancelled: bool,
+}
+
+/// One line of the local activity log.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ActivityEntry {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub at: i64,
+    /// `connect` | `connect_failed` | `disconnect` | `command` | `file`
+    pub kind: String,
+    pub host_id: Option<String>,
+    pub host_name: Option<String>,
+    pub session_id: Option<String>,
+    /// For commands: `typed` | `snippet` | `batch` | `ai` | `voice` | `mcp` | `broadcast`.
+    pub source: Option<String>,
+    pub detail: String,
+    pub status: Option<String>,
+    pub duration_secs: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct ActivityQuery {
+    pub kinds: Vec<String>,
+    pub host_id: Option<String>,
+    pub search: Option<String>,
+    /// Return entries with an id below this, for paging.
+    pub before_id: Option<i64>,
+    pub limit: Option<i64>,
 }

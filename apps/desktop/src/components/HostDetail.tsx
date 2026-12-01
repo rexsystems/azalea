@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
 import type { Host, HostGroup } from "@azalea/shared";
 import { useHideHostAddresses } from "../hooks/useHideHostAddresses";
+import { hostColor, hostColorLabels, isHostColor } from "../lib/hostColors";
 import { formatRelativeTime } from "../lib/utils";
-import { HostOsIcon } from "./HostOsIcon";
+import { HostAvatar } from "./HostStatus";
 import { Pencil, Play, SquareTerminal, Zap } from "./icons";
 
 interface HostDetailProps {
   host: Host;
+  /** All hosts, to name the jump host. */
+  hosts?: Host[];
   group: HostGroup | null;
   connecting: boolean;
   onConnect: (host: Host) => void;
@@ -39,6 +42,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 export function HostDetail({
   host,
+  hosts = [],
   group,
   connecting,
   onConnect,
@@ -48,6 +52,7 @@ export function HostDetail({
   onMore,
 }: HostDetailProps) {
   const hideAddress = useHideHostAddresses();
+  const options = host.options ?? {};
   const lastConnected = host.last_connected_at
     ? `${formatRelativeTime(host.last_connected_at)} · ${new Date(
         host.last_connected_at * 1000,
@@ -57,7 +62,7 @@ export function HostDetail({
   return (
     <article aria-label={`Details for ${host.name}`}>
       <header className="flex items-center gap-4">
-        <HostOsIcon osId={host.os_id} seed={host.id || host.name} size={56} rounded={14} />
+        <HostAvatar host={host} size={56} rounded={14} />
         <div className="min-w-0">
           <h2
             className="truncate text-2xl font-semibold tracking-tight"
@@ -139,7 +144,61 @@ export function HostDetail({
             <span className="font-mono">{host.mac_address}</span>
           </Fact>
         )}
+        {options.jump_host_id && (
+          <Fact label="Jump host">
+            {hosts.find((h) => h.id === options.jump_host_id)?.name ?? "Missing host"}
+          </Fact>
+        )}
+        {(options.use_agent || options.forward_agent) && (
+          <Fact label="SSH agent">
+            {[options.use_agent && "Offers agent keys", options.forward_agent && "Forwarded"]
+              .filter(Boolean)
+              .join(" · ")}
+          </Fact>
+        )}
+        {options.startup_command && (
+          <Fact label="Startup command">
+            <span className="font-mono">{options.startup_command}</span>
+          </Fact>
+        )}
+        {isHostColor(options.color) && (
+          <Fact label="Label">
+            <span className="inline-flex items-center gap-2">
+              <span
+                aria-hidden
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ background: hostColor(host) ?? undefined }}
+              />
+              {hostColorLabels[options.color]}
+            </span>
+          </Fact>
+        )}
+        {(options.tags?.length ?? 0) > 0 && (
+          <Fact label="Tags">
+            <span className="flex flex-wrap gap-1.5">
+              {options.tags?.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-md border px-2 py-0.5 text-xs"
+                  style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+                >
+                  {tag}
+                </span>
+              ))}
+            </span>
+          </Fact>
+        )}
       </dl>
+      {options.notes && (
+        <section className="mt-6" aria-label="Notes">
+          <h3 className="mb-2 text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+            Notes
+          </h3>
+          <p className="whitespace-pre-wrap break-words text-sm" style={{ color: "var(--text)" }}>
+            {options.notes}
+          </p>
+        </section>
+      )}
     </article>
   );
 }

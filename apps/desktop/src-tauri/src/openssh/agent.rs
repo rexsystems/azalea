@@ -1,14 +1,16 @@
 //! Minimal ssh-agent (list identities + sign) over a Unix socket. Keys are read
 //! from the active Azalea profile on each request and never written to disk.
 
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
 use russh::keys::signature::Signer;
 use russh::keys::ssh_encoding::Encode;
 use russh::keys::{HashAlg, PrivateKey, PublicKey};
 use tauri::{AppHandle, Manager};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+#[cfg(unix)]
+use tokio::net::UnixListener;
 
 use crate::store::SharedDatabase;
 
@@ -149,7 +151,10 @@ async fn respond<K: KeySource>(source: &K, request: &[u8]) -> Vec<u8> {
     reply
 }
 
-async fn serve_connection<K: KeySource>(source: K, mut stream: UnixStream) -> std::io::Result<()> {
+pub async fn serve_connection<K: KeySource, S: AsyncRead + AsyncWrite + Unpin>(
+    source: K,
+    mut stream: S,
+) -> std::io::Result<()> {
     loop {
         let mut len = [0u8; 4];
         stream.read_exact(&mut len).await?;
@@ -167,10 +172,12 @@ async fn serve_connection<K: KeySource>(source: K, mut stream: UnixStream) -> st
     }
 }
 
+#[cfg(unix)]
 pub fn socket_path(home: &Path) -> PathBuf {
     home.join(".azalea").join("agent.sock")
 }
 
+#[cfg(unix)]
 pub async fn run<K: KeySource>(source: K, socket: PathBuf) -> anyhow::Result<()> {
     if let Some(dir) = socket.parent() {
         super::config::create_private_dir(dir)?;

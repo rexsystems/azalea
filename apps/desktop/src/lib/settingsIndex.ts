@@ -75,6 +75,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "connect screen instant terminal loading logs animation",
   },
   {
+    title: "Online status",
+    description: "Show which hosts answer on their SSH port.",
+    tab: "connect",
+    row: "Online status",
+    keywords: "online offline status ping reachable dot latency",
+  },
+  {
     title: "Clipboard",
     description: "Select to copy and right-click to paste.",
     tab: "terminal",
@@ -150,6 +157,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     tab: "privacy",
     row: "Hosts",
     keywords: "hide ip address hostname privacy streamer screen share",
+  },
+  {
+    title: "Activity log",
+    description: "Record typed commands on the Logs page.",
+    tab: "privacy",
+    row: "Activity log",
+    keywords: "logs history commands audit record typed activity",
   },
   {
     title: "Discord",

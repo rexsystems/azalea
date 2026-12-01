@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { Download, Search, X } from "./icons";
 import { searchSettings, type SettingsEntry, type SettingsTabId } from "../lib/settingsIndex";
+import { getStoredLogTyped, setStoredLogTyped } from "../lib/terminalInput";
+import { getStoredHostStatus, setStoredHostStatus } from "./HostStatus";
 import { getVersion } from "@tauri-apps/api/app";
 import type { ThemeId } from "../lib/theme";
 import { themes } from "../lib/theme";
@@ -265,6 +267,8 @@ export function SettingsPage({
     getStoredHideHostAddresses(),
   );
   const [showHome, setShowHome] = useState(() => getStoredShowHome());
+  const [logTyped, setLogTyped] = useState(() => getStoredLogTyped());
+  const [hostStatus, setHostStatus] = useState(() => getStoredHostStatus());
   const [customCssEnabled, setCustomCssEnabled] = useState(
     () => getStoredCustomCss().enabled,
   );
@@ -860,6 +864,20 @@ export function SettingsPage({
                     })}
                   </div>
                 </SettingRow>
+                <SettingRow
+                  label="Online status"
+                  description="A dot on Home and Hosts shows which servers answer on their SSH port."
+                >
+                  <SettingToggle
+                    label="Check if hosts are online"
+                    description="While Home or Hosts is open, Azalea opens a plain TCP connection to each SSH port every two minutes. No login is attempted, but the server logs each check, and very strict fail2ban rules may count them."
+                    checked={hostStatus}
+                    onChange={(on) => {
+                      setStoredHostStatus(on);
+                      setHostStatus(on);
+                    }}
+                  />
+                </SettingRow>
               </>
             )}
 
@@ -1069,6 +1087,20 @@ export function SettingsPage({
                       }}
                     />
                   </div>
+                </SettingRow>
+                <SettingRow
+                  label="Activity log"
+                  description="The Logs page lists connections, commands and file changes. It stays on this device, is never synced and is kept for 90 days."
+                >
+                  <SettingToggle
+                    label="Record typed commands"
+                    description="Saves each command you type once the shell shows it. Input that is not shown on screen, like passwords at a sudo prompt, is never recorded."
+                    checked={logTyped}
+                    onChange={(on) => {
+                      setStoredLogTyped(on);
+                      setLogTyped(on);
+                    }}
+                  />
                 </SettingRow>
                 {!isMobileRuntime() && desktopPrefs?.discord && (
                   <SettingRow

@@ -77,6 +77,11 @@ pub fn semantic_fingerprint(backup: &AzaleaBackup) -> String {
         key_fingerprint: Option<String>,
         group_name: Option<String>,
         has_password: bool,
+        // Skipped when empty so vaults from before host options keep their fingerprint.
+        #[serde(skip_serializing_if = "crate::models::HostOptions::is_empty")]
+        options: crate::models::HostOptions,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jump_target: Option<(String, i64, String)>,
     }
 
     #[derive(Serialize)]
@@ -124,6 +129,18 @@ pub fn semantic_fingerprint(backup: &AzaleaBackup) -> String {
             key_fingerprint: resolve_key_fingerprint(h.key_id.as_deref(), &local_key_fp),
             group_name: resolve_group_name(h.group_id.as_deref(), &group_names),
             has_password: h.password.is_some(),
+            // Ids differ between devices; compare the jump host by address.
+            options: crate::models::HostOptions {
+                jump_host_id: None,
+                ..h.options.clone()
+            },
+            jump_target: h.options.jump_host_id.as_ref().and_then(|jump| {
+                backup
+                    .hosts
+                    .iter()
+                    .find(|candidate| &candidate.id == jump)
+                    .map(|j| (j.hostname.clone(), j.port, j.username.clone()))
+            }),
         })
         .collect();
     hosts.sort_by(|a, b| {

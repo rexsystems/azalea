@@ -20,6 +20,7 @@ import {
   FolderTree,
   SquareTerminal,
   Message,
+  Network,
 } from "./components/icons";
 import * as api from "./lib/api";
 import type { HostFormValues } from "./lib/utils";
@@ -34,6 +35,7 @@ import { useTheme } from "./hooks/useTheme";
 import { useLayout } from "./hooks/useLayout";
 import { useShowHome } from "./hooks/useShowHome";
 import { sendPresenceActivity } from "./lib/desktopPrefs";
+import { getStoredLogTyped, setBroadcastTargets } from "./lib/terminalInput";
 import {
   getTelemetryAsked,
   maybeTelemetryPing,
@@ -59,6 +61,7 @@ import { AiConsentDialog } from "./components/AiConsentDialog";
 import { TelemetryConsentDialog } from "./components/TelemetryConsentDialog";
 import { ForwardsPopover } from "./components/ForwardsPopover";
 import { HomePage } from "./components/HomePage";
+import { LogsPage } from "./components/LogsPage";
 import { WorkspacesSection } from "./components/WorkspacesSection";
 import { captureWorkspace, parseWorkspaces, workspaceStorageKey, type SavedWorkspace } from "./lib/workspaces";
 import { HostsPage } from "./components/HostsPage";
@@ -72,6 +75,9 @@ import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { ConnectionErrorDialog } from "./components/ui/ConnectionErrorDialog";
 import { PromptDialog } from "./components/ui/PromptDialog";
 import { SelectHostDialog } from "./components/ui/SelectHostDialog";
+import { AuthPromptDialog } from "./components/ui/AuthPromptDialog";
+import { HostStatusProvider } from "./components/HostStatus";
+import { hostColor } from "./lib/hostColors";
 import { SelectKeyDialog } from "./components/ui/SelectKeyDialog";
 import {
   collectAppSettings,
@@ -252,6 +258,8 @@ function App() {
   >({});
   const [keyMismatch, setKeyMismatch] = useState<HostKeyMismatchEvent | null>(null);
   const [unknownHostKey, setUnknownHostKey] = useState<HostKeyUnknownEvent | null>(null);
+  // Several sessions can sign in at once; answer their prompts one at a time.
+  const [authPrompts, setAuthPrompts] = useState<api.AuthPromptEvent[]>([]);
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [splitResizing, setSplitResizing] = useState(false);
@@ -494,12 +502,35 @@ function App() {
     void api.resizeTerminal(sessionId, cols, rows);
   }, []);
 
-  const sendCommandToTerminal = useCallback((sessionId: string, command: string) => {
-    const bytes = new TextEncoder().encode(`${command}\n`);
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    void api.writeTerminal(sessionId, btoa(binary));
-  }, []);
+  const [broadcasting, setBroadcasting] = useState(false);
+  const broadcastIds = useMemo(
+    () =>
+      broadcasting
+        ? tabs.filter((t) => !t.poppedOut && t.status === "connected").map((t) => t.id)
+        : [],
+    [broadcasting, tabs],
+  );
+  const broadcastKey = broadcastIds.join(",");
+  useEffect(() => {
+    setBroadcastTargets(broadcastKey ? broadcastKey.split(",") : []);
+  }, [broadcastKey]);
+  useEffect(() => {
+    // Nothing left to broadcast to: switch it off rather than re-arm later.
+    if (broadcasting && tabs.filter((t) => !t.poppedOut).length < 2) setBroadcasting(false);
+  }, [broadcasting, tabs]);
+
+  const sendCommandToTerminal = useCallback(
+    (sessionId: string, command: string, source: api.CommandSource = "snippet") => {
+      const bytes = new TextEncoder().encode(`${command}\n`);
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      void api.writeTerminal(sessionId, btoa(binary));
+      if (getStoredLogTyped()) {
+        void api.logSessionCommand(sessionId, command, source).catch(() => undefined);
+      }
+    },
+    [],
+  );
 
   const insertTextToTerminal = useCallback((sessionId: string, text: string) => {
     const bytes = new TextEncoder().encode(text);
@@ -1028,6 +1059,13 @@ function App() {
       setUnknownHostKey(event.payload);
     });
 
+    const unlistenAuth = listen<api.AuthPromptEvent>("auth-prompt", (event) => {
+      setAuthPrompts((prev) => [
+        ...prev.filter((p) => p.session_id !== event.payload.session_id),
+        event.payload,
+      ]);
+    });
+
     const unlistenOs = listen<HostOsUpdatedEvent>("host-os-updated", () => {
       void refreshHosts();
     });
@@ -1050,6 +1088,7 @@ function App() {
       void unlistenLog.then((unlisten) => unlisten());
       void unlistenMismatch.then((unlisten) => unlisten());
       void unlistenUnknown.then((unlisten) => unlisten());
+      void unlistenAuth.then((unlisten) => unlisten());
       void unlistenOs.then((unlisten) => unlisten());
       void unlistenForwards.then((unlisten) => unlisten());
     };
@@ -1167,6 +1206,7 @@ function App() {
       group_id: values.group_id,
       password: values.password ? values.password : undefined,
       mac_address: values.mac_address.trim() || null,
+      options: values.options,
     };
 
     if (editingHost) {
@@ -1788,6 +1828,10 @@ function App() {
         handleNavigate("hosts");
         return;
       }
+      if (id === "nav-logs") {
+        handleNavigate("logs");
+        return;
+      }
       if (id === "nav-keys") {
         handleNavigate("keys");
         return;
@@ -2222,6 +2266,8 @@ function App() {
           title: count > 1 ? `${tab.title} (${count})` : tab.title,
           status: tab.status,
           splitWithId: tab.splitWithId ?? null,
+          color: hostColor(hosts.find((h) => h.id === tab.hostId)),
+          broadcast: broadcastIds.includes(tab.id),
         };
       })
       .filter((tab) => {
@@ -2244,7 +2290,7 @@ function App() {
     if (insertAt < 0) return mapped;
     next.splice(insertAt + 1, 0, mate);
     return next;
-  }, [tabs, activeTabId]);
+  }, [tabs, activeTabId, hosts, broadcastIds]);
   const useFancyConnect = connectScreen === "fancy";
   const activeNeedsConnectOverlay = Boolean(
     activeTab &&
@@ -2396,6 +2442,8 @@ function App() {
             onImportFromSsh={handleOpenImportFromSsh}
           />
         );
+      case "logs":
+        return <LogsPage hosts={hosts} onConnect={(host) => void connectToHost(host)} />;
       case "settings":
         return null;
       default:
@@ -2455,12 +2503,35 @@ function App() {
         <div
           className={
             viewingTerminal
-              ? "relative flex min-h-0 flex-1"
+              ? "relative flex min-h-0 flex-1 flex-col"
               : "pointer-events-none invisible absolute inset-0 overflow-hidden"
           }
           style={{ background: "var(--terminal-bg)" }}
           aria-hidden={!viewingTerminal}
         >
+          {broadcastIds.length > 1 && (
+            <div
+              role="status"
+              className="flex shrink-0 items-center justify-between gap-3 border-b px-3.5 py-1.5 text-xs"
+              style={{
+                background: "var(--accent-muted)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text)",
+              }}
+            >
+              <span>
+                Broadcasting: what you type goes to all {broadcastIds.length} open terminals.
+              </span>
+              <button
+                type="button"
+                onClick={() => setBroadcasting(false)}
+                className="hover-subtle rounded-md px-2 py-0.5 font-medium"
+                style={{ color: "var(--text)" }}
+              >
+                Stop
+              </button>
+            </div>
+          )}
           <div ref={splitContainerRef} className="relative flex min-h-0 min-w-0 flex-1">
             {tabs.map((tab) => {
               if (tab.poppedOut) return null;
@@ -2635,6 +2706,7 @@ function App() {
                   sendCommandToTerminal(
                     filesPanelSessionId,
                     `cd '${path.replace(/'/g, "'\\''")}'`,
+                    "typed",
                   )
                 }
               />
@@ -2656,7 +2728,7 @@ function App() {
                   insertTextToTerminal(aiPanelSessionId, command)
                 }
                 onRunCommand={(command) =>
-                  sendCommandToTerminal(aiPanelSessionId, command)
+                  sendCommandToTerminal(aiPanelSessionId, command, "ai")
                 }
                 onWriteFile={
                   api.isLocalSession(aiPanelSessionId)
@@ -2707,6 +2779,10 @@ function App() {
           }}
         />
       ) : (
+      <HostStatusProvider
+        hosts={hosts}
+        active={!viewingTerminal && (navPage === "home" || navPage === "hosts")}
+      >
       <AppShell
         activePage={navPage}
         showHome={showHome}
@@ -2824,6 +2900,18 @@ function App() {
                                 },
                               ]
                             : []),
+                          ...(tabs.filter((t) => !t.poppedOut).length > 1
+                            ? [
+                                {
+                                  icon: Network,
+                                  title: broadcasting
+                                    ? "Stop broadcasting input"
+                                    : "Broadcast input to all terminals",
+                                  active: broadcasting,
+                                  onClick: () => setBroadcasting((v) => !v),
+                                },
+                              ]
+                            : []),
                           {
                             icon: Columns2,
                             title: activeTab.splitWithId ? "Unsplit" : "Split view",
@@ -2863,6 +2951,7 @@ function App() {
           <AddServerDrawer
             open={showHostDrawer}
             host={editingHost}
+            hosts={hosts.filter((h) => h.id !== editingHost?.id)}
             keys={keys}
             groups={groups}
             initialValues={drawerInitial}
@@ -2877,6 +2966,7 @@ function App() {
       >
         {renderMain()}
       </AppShell>
+      </HostStatusProvider>
       )}
 
       <ConfirmDialog
@@ -3091,6 +3181,22 @@ function App() {
           }}
         />
       )}
+
+      <AuthPromptDialog
+        prompt={unknownHostKey ? null : (authPrompts[0] ?? null)}
+        onSubmit={(answers) => {
+          const current = authPrompts[0];
+          if (!current) return;
+          setAuthPrompts((prev) => prev.slice(1));
+          void api.respondAuthPrompt(current.session_id, answers).catch(() => undefined);
+        }}
+        onCancel={() => {
+          const current = authPrompts[0];
+          if (!current) return;
+          setAuthPrompts((prev) => prev.slice(1));
+          void api.respondAuthPrompt(current.session_id, null).catch(() => undefined);
+        }}
+      />
 
       <ConfirmDialog
         open={unknownHostKey !== null}

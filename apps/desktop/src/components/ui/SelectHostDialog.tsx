@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { useHideHostAddresses } from "../../hooks/useHideHostAddresses";
 import { formatHostEndpoint, formatRelativeTime } from "../../lib/utils";
-import { HostOsIcon } from "../HostOsIcon";
+import { HostAvatar } from "../HostStatus";
 import { Loader2, Search, SquareTerminal } from "../icons";
 import { Button } from "./Button";
 
@@ -86,7 +86,12 @@ export function SelectHostDialog({
       .map((session) => ({ kind: "session", key: `s:${session.id}`, session }));
     const hostEntries: Entry[] = [...hosts]
       .filter(
-        (h) => !q || includes(h.name, q) || includes(h.hostname, q) || includes(h.username, q),
+        (h) =>
+          !q ||
+          includes(h.name, q) ||
+          includes(h.hostname, q) ||
+          includes(h.username, q) ||
+          (h.options?.tags ?? []).some((tag) => includes(tag, q)),
       )
       .sort((a, b) => {
         const diff = (b.last_connected_at ?? 0) - (a.last_connected_at ?? 0);
@@ -177,12 +182,7 @@ export function SelectHostDialog({
             <SquareTerminal size={16} />
           </span>
         ) : (
-          <HostOsIcon
-            osId={entry.host.os_id}
-            seed={entry.host.id || entry.host.name}
-            size={32}
-            rounded={8}
-          />
+          <HostAvatar host={entry.host} size={32} rounded={8} />
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium" style={{ color: "var(--text)" }}>

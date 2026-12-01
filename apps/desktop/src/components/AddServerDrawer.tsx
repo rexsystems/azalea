@@ -1,17 +1,21 @@
-import { useEffect, useState } from "react";
-import type { Host, HostGroup, SshKey } from "@azalea/shared";
+import { useEffect, useMemo, useState } from "react";
+import { HOST_COLORS, type Host, type HostGroup, type HostOptions, type SshKey } from "@azalea/shared";
 import {
   ChevronDown,
   EthernetPort,
   Folder,
   KeyRound,
+  Network,
+  Server,
   Save,
   Trash2,
   WindowClose,
 } from "./icons";
 import type { HostFormValues } from "../lib/utils";
 import { parsePortInput, validateHostForm } from "../lib/utils";
+import { hostColorLabels } from "../lib/hostColors";
 import { Button } from "./ui/Button";
+import { Checkbox } from "./ui/Checkbox";
 import { Drawer } from "./ui/Drawer";
 import { Input } from "./ui/Input";
 import { Select } from "./ui/Select";
@@ -19,6 +23,8 @@ import { Select } from "./ui/Select";
 interface AddServerDrawerProps {
   open: boolean;
   host?: Host | null;
+  /** All saved hosts, to pick a jump host from. */
+  hosts: Host[];
   keys: SshKey[];
   groups: HostGroup[];
   initialValues?: Partial<HostFormValues>;
@@ -38,11 +44,23 @@ const defaultValues: HostFormValues = {
   group_id: null,
   password: "",
   mac_address: "",
+  options: {},
 };
+
+/** Hosts whose jump chain passes through `id`, which must not become its jump host. */
+function dependsOn(hosts: Host[], candidate: Host, id: string): boolean {
+  let next: string | null | undefined = candidate.id;
+  for (let i = 0; i < 6 && next; i++) {
+    if (next === id) return true;
+    next = hosts.find((h) => h.id === next)?.options?.jump_host_id;
+  }
+  return false;
+}
 
 export function AddServerDrawer({
   open,
   host,
+  hosts,
   keys,
   groups,
   initialValues,
@@ -56,6 +74,26 @@ export function AddServerDrawer({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
+
+  const setOption = <K extends keyof HostOptions>(key: K, value: HostOptions[K]) =>
+    setValues((prev) => ({ ...prev, options: { ...prev.options, [key]: value } }));
+
+  const tags = values.options.tags ?? [];
+  const addTags = (raw: string) => {
+    const next = [...tags];
+    for (const part of raw.split(",")) {
+      const tag = part.trim().slice(0, 32);
+      if (tag && !next.some((t) => t.toLowerCase() === tag.toLowerCase())) next.push(tag);
+    }
+    setOption("tags", next.slice(0, 12));
+    setTagDraft("");
+  };
+
+  const jumpCandidates = useMemo(
+    () => hosts.filter((h) => !host || !dependsOn(hosts, h, host.id)),
+    [hosts, host],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -71,6 +109,7 @@ export function AddServerDrawer({
         group_id: host.group_id,
         password: "",
         mac_address: host.mac_address ?? "",
+        options: host.options ?? {},
       });
     } else {
       setValues({
@@ -80,7 +119,8 @@ export function AddServerDrawer({
       });
     }
     setError(null);
-    setShowAdvanced(false);
+    setTagDraft("");
+    setShowAdvanced(Boolean(host?.options?.jump_host_id || host?.options?.startup_command || host?.options?.use_agent || host?.options?.forward_agent));
     setNameTouched(false);
   }, [host, open, initialValues, defaultGroupId]);
 
@@ -117,6 +157,10 @@ export function AddServerDrawer({
       hostname: values.hostname.trim(),
       username: values.username.trim(),
       name: values.name.trim() || values.hostname.trim().split(".")[0] || values.hostname.trim(),
+      options: {
+        ...values.options,
+        tags: tagDraft.trim() ? [...tags, ...tagDraft.split(",").map((t) => t.trim()).filter(Boolean)] : tags,
+      },
     };
 
     try {
@@ -235,6 +279,122 @@ export function AddServerDrawer({
           />
         )}
 
+        <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+            Label color
+          </span>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Label color">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!values.options.color}
+              onClick={() => setOption("color", null)}
+              className="hover-subtle transition-ui rounded-lg border px-2.5 py-1.5 text-xs"
+              style={{
+                borderColor: !values.options.color ? "var(--accent)" : "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              None
+            </button>
+            {HOST_COLORS.map((color) => {
+              const selected = values.options.color === color;
+              return (
+                <button
+                  key={color}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={hostColorLabels[color]}
+                  title={hostColorLabels[color]}
+                  onClick={() => setOption("color", color)}
+                  className="transition-ui flex h-8 w-8 items-center justify-center rounded-lg border"
+                  style={{ borderColor: selected ? "var(--text)" : "var(--border-subtle)" }}
+                >
+                  <span
+                    className="h-4 w-4 rounded-full"
+                    style={{ background: `var(--host-${color})` }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+            Marks the host and its terminal tabs, for example red for production.
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+            Tags
+          </span>
+          <div
+            className="flex flex-wrap items-center gap-1.5 rounded-lg border px-2 py-2"
+            style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)" }}
+          >
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+                style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+              >
+                {tag}
+                <button
+                  type="button"
+                  aria-label={`Remove tag ${tag}`}
+                  onClick={() => setOption("tags", tags.filter((t) => t !== tag))}
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <WindowClose size={12} />
+                </button>
+              </span>
+            ))}
+            <input
+              value={tagDraft}
+              onChange={(e) => {
+                if (e.target.value.includes(",")) addTags(e.target.value);
+                else setTagDraft(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && tagDraft.trim()) {
+                  e.preventDefault();
+                  addTags(tagDraft);
+                }
+                if (e.key === "Backspace" && !tagDraft && tags.length) {
+                  setOption("tags", tags.slice(0, -1));
+                }
+              }}
+              onBlur={() => tagDraft.trim() && addTags(tagDraft)}
+              placeholder={tags.length ? "" : "web, prod, eu-west"}
+              aria-label="Add a tag"
+              className="min-w-[6rem] flex-1 bg-transparent px-1 py-0.5 text-sm outline-none placeholder:opacity-50"
+              style={{ color: "var(--text)" }}
+            />
+          </div>
+          <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+            Press Enter or comma to add. Search finds hosts by tag.
+          </span>
+        </div>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+            Notes
+          </span>
+          <textarea
+            value={values.options.notes ?? ""}
+            onChange={(e) => setOption("notes", e.target.value)}
+            rows={3}
+            maxLength={4000}
+            placeholder="Anything worth remembering about this server"
+            className="transition-ui w-full resize-y rounded-lg border px-3.5 py-3 text-sm outline-none placeholder:opacity-50 focus:border-[var(--accent)]"
+            style={{
+              background: "var(--bg-input)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text)",
+            }}
+          />
+        </label>
+
         <h3
           className="border-t pt-5 text-sm font-medium"
           style={{ color: "var(--text-secondary)", borderColor: "var(--border-subtle)" }}
@@ -306,15 +466,56 @@ export function AddServerDrawer({
         </button>
 
         {showAdvanced && (
-          <Input
-            label="MAC address"
-            hint="For Wake-on-LAN when the server is offline"
-            placeholder="AA:BB:CC:DD:EE:FF"
-            value={values.mac_address}
-            onChange={(e) =>
-              setValues((prev) => ({ ...prev, mac_address: e.target.value }))
-            }
-          />
+          <div className="space-y-5">
+            <Select
+              label="Jump host"
+              icon={<Network size={15} />}
+              value={values.options.jump_host_id ?? ""}
+              onChange={(id) => setOption("jump_host_id", id || null)}
+              options={[
+                { value: "", label: "Connect directly", icon: <WindowClose size={15} /> },
+                ...jumpCandidates.map((h) => ({
+                  value: h.id,
+                  label: h.name,
+                  icon: <Server size={15} />,
+                })),
+              ]}
+            />
+            <p className="-mt-3 text-xs" style={{ color: "var(--text-muted)" }}>
+              Reach this server through a bastion, like ProxyJump. The jump host signs in with its own saved credentials.
+            </p>
+
+            <Checkbox
+              label="Use the SSH agent"
+              description="Offer keys from ssh-agent, 1Password, Bitwarden or Pageant. Always tried when the host has no key or password."
+              checked={Boolean(values.options.use_agent)}
+              onChange={(on) => setOption("use_agent", on)}
+            />
+            <Checkbox
+              label="Forward agent"
+              description="Lets this server use your keys, for example for git pull. Only turn it on for servers you trust: anyone with root there can use your keys while you are connected."
+              checked={Boolean(values.options.forward_agent)}
+              onChange={(on) => setOption("forward_agent", on)}
+            />
+
+            <Input
+              label="Startup command"
+              hint="Typed into the shell once it is ready, for example tmux attach or cd /srv/app"
+              placeholder="Optional"
+              value={values.options.startup_command ?? ""}
+              onChange={(e) => setOption("startup_command", e.target.value)}
+            />
+
+            <Input
+              label="MAC address"
+              hint="For Wake-on-LAN when the server is offline"
+              placeholder="AA:BB:CC:DD:EE:FF"
+              value={values.mac_address}
+              onChange={(e) =>
+                setValues((prev) => ({ ...prev, mac_address: e.target.value }))
+              }
+            />
+          </div>
         )}
 
         {groups.length === 0 && (

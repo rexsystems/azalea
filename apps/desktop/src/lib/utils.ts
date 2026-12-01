@@ -1,3 +1,5 @@
+import type { HostOptions } from "@azalea/shared";
+
 export interface HostFormValues {
   name: string;
   hostname: string;
@@ -8,6 +10,7 @@ export interface HostFormValues {
   group_id: string | null;
   password: string;
   mac_address: string;
+  options: HostOptions;
 }
 
 /** Short connection label for host cards - never show a full IP. */

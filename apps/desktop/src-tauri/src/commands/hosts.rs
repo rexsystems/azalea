@@ -25,6 +25,9 @@ pub fn create_host(
     let has_password = input.password.as_ref().is_some_and(|p| !p.is_empty());
     let auth_type = resolve_auth_type(&input.auth_type, key_id.is_some(), has_password);
 
+    let options = input.options.unwrap_or_default().normalized();
+    validate_jump(&db, &id, &options)?;
+
     let host = Host {
         id: id.clone(),
         name: input.name,
@@ -39,6 +42,7 @@ pub fn create_host(
         last_connected_at: None,
         created_at: now,
         updated_at: now,
+        options,
     };
 
     db.lock()
@@ -81,6 +85,11 @@ pub fn update_host(
     if let Some(mac_address) = input.mac_address {
         host.mac_address = normalize_mac(mac_address);
     }
+    if let Some(options) = input.options {
+        let options = options.normalized();
+        validate_jump(&db, &id, &options)?;
+        host.options = options;
+    }
     if let Some(password) = input.password {
         if !password.is_empty() {
             store_host_password(&id, &password).map_err(|err| err.to_string())?;
@@ -100,6 +109,31 @@ pub fn update_host(
         .map_err(|err| err.to_string())?;
 
     Ok(host)
+}
+
+/// Rejects a jump host that is missing or that would loop back to this host.
+fn validate_jump(
+    db: &tauri::State<'_, SharedDatabase>,
+    host_id: &str,
+    options: &crate::models::HostOptions,
+) -> Result<(), String> {
+    let mut next = options.jump_host_id.clone();
+    let db = db.lock();
+    for _ in 0..crate::sessions::connect::MAX_JUMPS {
+        let Some(id) = next else { return Ok(()) };
+        if id == host_id {
+            return Err("A host cannot jump through itself.".into());
+        }
+        let jump = db
+            .get_host(&id)
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| "The jump host no longer exists.".to_string())?;
+        next = jump.options.jump_host_id;
+    }
+    Err(format!(
+        "Jump chains can be at most {} hosts long.",
+        crate::sessions::connect::MAX_JUMPS
+    ))
 }
 
 fn resolve_auth_type(preferred: &str, has_key: bool, has_password: bool) -> String {

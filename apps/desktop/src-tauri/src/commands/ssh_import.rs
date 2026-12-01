@@ -799,6 +799,7 @@ pub fn import_ssh_dir(
             last_connected_at: None,
             created_at: now,
             updated_at: now,
+            options: Default::default(),
         };
         db.lock().insert_host(&record).map_err(|e| e.to_string())?;
         seen_hosts.push(host_key);

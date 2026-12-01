@@ -8,6 +8,7 @@ use crate::sessions::{
     cancel_sftp_transfer, sftp_download_file, sftp_list_dir, sftp_read_text_file, sftp_upload_file,
     sftp_write_text_file, SharedSshSessionManager,
 };
+use crate::store::SharedDatabase;
 
 #[tauri::command]
 pub async fn sftp_list(
@@ -22,6 +23,7 @@ pub async fn sftp_list(
 #[tauri::command]
 pub async fn sftp_download(
     app: AppHandle,
+    db: tauri::State<'_, SharedDatabase>,
     sessions: tauri::State<'_, SharedSshSessionManager>,
     session_id: String,
     remote_path: String,
@@ -43,14 +45,24 @@ pub async fn sftp_download(
         }
     }
 
-    sftp_download_file(sessions.inner(), &session_id, &remote_path, &local_path)
+    let result = sftp_download_file(sessions.inner(), &session_id, &remote_path, &local_path)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string());
+    crate::activity::record_file(
+        &db,
+        sessions.inner(),
+        &session_id,
+        format!("Downloaded {remote_path} to {local_path}"),
+        &result,
+    )
+    .await;
+    result
 }
 
 #[tauri::command]
 pub async fn sftp_upload(
     app: AppHandle,
+    db: tauri::State<'_, SharedDatabase>,
     sessions: tauri::State<'_, SharedSshSessionManager>,
     session_id: String,
     local_path: String,
@@ -66,7 +78,7 @@ pub async fn sftp_upload(
         return Err("transfer_id is required".into());
     }
 
-    sftp_upload_file(
+    let result = sftp_upload_file(
         &app,
         sessions.inner(),
         &session_id,
@@ -75,7 +87,16 @@ pub async fn sftp_upload(
         &transfer_id,
     )
     .await
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string());
+    crate::activity::record_file(
+        &db,
+        sessions.inner(),
+        &session_id,
+        format!("Uploaded {local_path} to {remote_path}"),
+        &result,
+    )
+    .await;
+    result
 }
 
 #[tauri::command]
@@ -100,14 +121,24 @@ pub async fn sftp_read_text(
 
 #[tauri::command]
 pub async fn sftp_write_text(
+    db: tauri::State<'_, SharedDatabase>,
     sessions: tauri::State<'_, SharedSshSessionManager>,
     session_id: String,
     remote_path: String,
     contents: String,
 ) -> Result<u64, String> {
-    sftp_write_text_file(sessions.inner(), &session_id, &remote_path, &contents)
+    let result = sftp_write_text_file(sessions.inner(), &session_id, &remote_path, &contents)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string());
+    crate::activity::record_file(
+        &db,
+        sessions.inner(),
+        &session_id,
+        format!("Saved {remote_path}"),
+        &result,
+    )
+    .await;
+    result
 }
 
 fn home_dir() -> Option<PathBuf> {

@@ -32,6 +32,17 @@
   --shadow-2xl: 0 8px 28px rgba(0, 0, 0, 0.28);
 }
 
+/* Host label colors. The same in every theme, so a color always means the
+   same environment. Mid tones that read on light and dark surfaces. */
+:root {
+  --host-red: #e5484d;
+  --host-orange: #f76b15;
+  --host-yellow: #d6a01d;
+  --host-green: #30a46c;
+  --host-blue: #3e8ef7;
+  --host-purple: #8e4ec6;
+}
+
 /* ── Theme: Noir (default) ── */
 [data-theme="noir"] {
   --bg-base: #000000;

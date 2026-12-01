@@ -8,6 +8,7 @@ pub mod hosts;
 pub mod keys;
 pub mod known_hosts;
 pub mod local_terminal;
+pub mod probe;
 pub mod sftp;
 pub mod snippets;
 pub mod ssh;

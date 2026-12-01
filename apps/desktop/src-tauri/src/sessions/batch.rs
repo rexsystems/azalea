@@ -1,4 +1,5 @@
-use super::manager::{authenticate, strict_ssh_preferences};
+use super::connect::{connect_chain, Chain};
+use super::manager::strict_ssh_preferences;
 use crate::{models::Host, store::SharedDatabase};
 use futures_util::{stream, StreamExt};
 use russh::keys::{HashAlg, PublicKeyOrCertificate};
@@ -106,16 +107,20 @@ pub async fn run_batch_command(
                     .get_host(id)
                     .map_err(|e| e.to_string())?
                     .ok_or_else(|| format!("Host {id} no longer exists."))?;
-                let fingerprint = db
-                    .get_known_host(&host.hostname, host.port)
-                    .map_err(|e| e.to_string())?
-                    .map(|known| known.fingerprint);
-                hosts.push((host, fingerprint));
+                hosts.push(host);
             }
         }
         hosts
     };
-    run_targets(hosts, command, timeout_seconds, &on_event, cancelled).await;
+    run_targets(
+        db.inner().clone(),
+        hosts,
+        command,
+        timeout_seconds,
+        &on_event,
+        cancelled,
+    )
+    .await;
     on_event
         .send(BatchEvent::Complete)
         .map_err(|e| e.to_string())?;
@@ -123,14 +128,16 @@ pub async fn run_batch_command(
 }
 
 async fn run_targets(
-    hosts: Vec<(Host, Option<String>)>,
+    db: SharedDatabase,
+    hosts: Vec<Host>,
     command: String,
     timeout_seconds: Option<u64>,
     on_event: &IpcChannel<BatchEvent>,
     cancelled: watch::Receiver<bool>,
 ) {
-    stream::iter(hosts.into_iter().map(|(host, fingerprint)| {
+    stream::iter(hosts.into_iter().map(|host| {
         let command = command.clone();
+        let db = db.clone();
         let events = on_event.clone();
         let mut cancelled = cancelled.clone();
         async move {
@@ -147,12 +154,25 @@ async fn run_targets(
             if events.send(BatchEvent::Started { host_id: host_id.clone() }).is_err() {
                 return;
             }
-            let operation = execute(host, fingerprint, command, events.clone());
+            let log_host = host.clone();
+            let log_db = db.clone();
+            let log_command = command.clone();
+            let operation = execute(db, host, command, events.clone());
             tokio::pin!(operation);
             tokio::select! {
                 biased;
                 _ = cancelled.changed() => finish("cancelled", None, None),
                 result = wait_for_command(timeout_seconds, &mut operation) => {
+                    let mut entry = crate::activity::entry("command", &log_host, "", log_command);
+                    entry.session_id = None;
+                    entry.source = Some("batch".into());
+                    entry.status = Some(match &result {
+                        Ok(Ok(0)) => "ok".to_string(),
+                        Ok(Ok(code)) => format!("exit {code}"),
+                        Ok(Err(_)) => "error".to_string(),
+                        Err(_) => "timed out".to_string(),
+                    });
+                    crate::activity::record(&log_db, entry);
                     match result {
                         Err(_) => finish("timed_out", None, Some(format!("Timed out after {} seconds. The remote process may still be running.", timeout_seconds.unwrap_or_default()))),
                         Ok(Err(err)) => finish("failed", None, Some(err.to_string())),
@@ -198,36 +218,42 @@ impl client::Handler for BatchHandler {
     }
 }
 
-/// Opens an authenticated SSH session to a host whose key is already trusted.
-/// Never prompts: an unknown or changed server key is an error.
+/// Opens an authenticated SSH session to a host whose key is already trusted,
+/// through its jump hosts. Never prompts: an unknown or changed server key is
+/// an error, and so is a server that asks for a one-time code.
 pub(crate) async fn connect_trusted(
+    db: &SharedDatabase,
     host: &Host,
-    fingerprint: Option<String>,
-) -> anyhow::Result<client::Handle<BatchHandler>> {
-    let fingerprint = fingerprint.ok_or_else(|| {
-        anyhow::anyhow!("Server key is not trusted yet. Connect normally first to verify it.")
-    })?;
+) -> anyhow::Result<Chain<BatchHandler>> {
     let config = Arc::new(batch_ssh_config());
-    let handler = BatchHandler { fingerprint };
-    let mut session = client::connect(config, (host.hostname.as_str(), host.port as u16), handler)
+    let make_handler = |hop: &Host, _is_target: bool| {
+        let fingerprint = db
+            .lock()
+            .get_known_host(&hop.hostname, hop.port)?
+            .map(|known| known.fingerprint)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "The server key of {} is not trusted yet. Connect normally first to verify it.",
+                    hop.name
+                )
+            })?;
+        Ok(BatchHandler { fingerprint })
+    };
+    connect_chain(db, host, config, make_handler, None, &|_| {})
         .await
         .map_err(|err| {
-            anyhow::anyhow!(
-                "SSH connection failed: {err}. Connect normally first to verify the server key."
-            )
-        })?;
-    authenticate(&mut session, host).await?;
-    Ok(session)
+            anyhow::anyhow!("SSH connection failed: {err}. If the server key changed, connect normally first to verify it.")
+        })
 }
 
 async fn execute(
+    db: SharedDatabase,
     host: Host,
-    fingerprint: Option<String>,
     command: String,
     events: IpcChannel<BatchEvent>,
 ) -> anyhow::Result<u32> {
-    let session = connect_trusted(&host, fingerprint).await?;
-    execute_command(&session, &host.id, &command, &events).await
+    let chain = connect_trusted(&db, &host).await?;
+    execute_command(&chain.session, &host.id, &command, &events).await
 }
 
 async fn execute_command<H: client::Handler>(
@@ -511,6 +537,24 @@ mod tests {
             .unwrap());
     }
 
+    /// A throwaway profile database that trusts the given server addresses.
+    fn test_db(trusted: &[(&str, u16)]) -> SharedDatabase {
+        let path = std::env::temp_dir().join(format!("azalea-batch-{}.db", uuid::Uuid::new_v4()));
+        let db = crate::store::db::Database::open_path(path).unwrap();
+        for (hostname, port) in trusted {
+            db.upsert_known_host(&crate::models::KnownHostRecord {
+                hostname: hostname.to_string(),
+                port: i64::from(*port),
+                key_type: "ssh-ed25519".into(),
+                public_key: String::new(),
+                fingerprint: "trusted".into(),
+                created_at: 0,
+            })
+            .unwrap();
+        }
+        Arc::new(parking_lot::Mutex::new(db))
+    }
+
     fn test_host(id: usize, port: u16) -> Host {
         Host {
             id: id.to_string(),
@@ -526,6 +570,7 @@ mod tests {
             last_connected_at: None,
             created_at: 0,
             updated_at: 0,
+            options: Default::default(),
         }
     }
 
@@ -533,9 +578,8 @@ mod tests {
     async fn cancellation_stops_active_hosts_and_never_starts_queued_hosts() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let hosts = (0..6)
-            .map(|id| (test_host(id, port), Some("trusted".into())))
-            .collect();
+        let hosts = (0..6).map(|id| test_host(id, port)).collect();
+        let db = test_db(&[("127.0.0.1", port)]);
         let messages = Arc::new(parking_lot::Mutex::new(Vec::<serde_json::Value>::new()));
         let captured = messages.clone();
         let (cancel, cancelled) = watch::channel(false);
@@ -557,7 +601,7 @@ mod tests {
         });
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            run_targets(hosts, "uptime".into(), None, &events, cancelled),
+            run_targets(db, hosts, "uptime".into(), None, &events, cancelled),
         )
         .await
         .unwrap();
@@ -582,15 +626,17 @@ mod tests {
     async fn silent_handshake_times_out_without_blocking_other_results() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let hosts = vec![
-            (test_host(0, port), Some("trusted".into())),
-            (test_host(1, port), None),
-        ];
+        let untrusted = Host {
+            hostname: "localhost".into(),
+            ..test_host(1, port)
+        };
+        let hosts = vec![test_host(0, port), untrusted];
+        let db = test_db(&[("127.0.0.1", port)]);
         let (_cancel, cancelled) = watch::channel(false);
         let (events, messages) = event_sink();
         tokio::time::timeout(
             std::time::Duration::from_secs(7),
-            run_targets(hosts, "uptime".into(), Some(1), &events, cancelled),
+            run_targets(db, hosts, "uptime".into(), Some(1), &events, cancelled),
         )
         .await
         .unwrap();
