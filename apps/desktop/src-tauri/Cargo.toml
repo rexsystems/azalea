@@ -71,6 +71,7 @@ cpal = "0.18.2"
 whisper-rs = { version = "0.16", default-features = false }
 md-5 = "0.10"
 portable-pty = "0.9"
+discord-rich-presence = "1.1"
 
 # russh >= 0.61 advertises rsa-sha2-* correctly via PrivateKeyWithHashAlg +
 # best_supported_rsa_hash; the local patches/russh fork is no longer needed.

@@ -33,6 +33,7 @@ import { useTerminalSettings } from "./hooks/useTerminalSettings";
 import { useTheme } from "./hooks/useTheme";
 import { useLayout } from "./hooks/useLayout";
 import { useShowHome } from "./hooks/useShowHome";
+import { sendPresenceActivity } from "./lib/desktopPrefs";
 import {
   getTelemetryAsked,
   maybeTelemetryPing,
@@ -455,9 +456,12 @@ function App() {
       minHeight: 320,
       decorations: false,
       transparent: false,
+      // Shown once created, so GTK does not warn about the Wayland titlebar.
+      visible: false,
     });
 
     void popout.once("tauri://created", () => {
+      void popout.show().catch(() => undefined);
       setTabs((prev) => {
         // Un-split before popping out; the pane can't be in two windows.
         const next = prev.map((t) => {
@@ -664,6 +668,20 @@ function App() {
         local: api.isLocalSession(t.id),
       }));
   }, [tabs, activeTabId]);
+
+  const presenceSshSessions = tabs.filter((t) => !api.isLocalSession(t.id)).length;
+  const presenceLocalTerminals = tabs.length - presenceSshSessions;
+  const presenceBrowsingFiles = filesPanelSessionId !== null;
+  const presenceRunningBatch = batchHosts !== null;
+  useEffect(() => {
+    // Counts and flags only. Host details never go to Discord.
+    sendPresenceActivity({
+      sshSessions: presenceSshSessions,
+      localTerminals: presenceLocalTerminals,
+      browsingFiles: presenceBrowsingFiles,
+      runningBatch: presenceRunningBatch,
+    });
+  }, [presenceSshSessions, presenceLocalTerminals, presenceBrowsingFiles, presenceRunningBatch]);
 
   const removeTab = useCallback((tabId: string) => {
     setFilesPanelSessionId((current) => (current === tabId ? null : current));

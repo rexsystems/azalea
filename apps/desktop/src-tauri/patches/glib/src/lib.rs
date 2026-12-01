@@ -3,6 +3,9 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![allow(clippy::missing_safety_doc)]
 #![allow(renamed_and_removed_lints)]
+// Vendored upstream code, kept identical to the release it patches.
+// Newer rustc lints flag style only; silence them instead of diverging from upstream.
+#![allow(unused_parens, mismatched_lifetime_syntaxes)]
 #![doc = include_str!("../README.md")]
 
 pub use bitflags;

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { startTransition, useEffect, useRef, useState } from "react";
-import { Download } from "./icons";
+import { Download, Search, X } from "./icons";
+import { searchSettings, type SettingsEntry, type SettingsTabId } from "../lib/settingsIndex";
 import { getVersion } from "@tauri-apps/api/app";
 import type { ThemeId } from "../lib/theme";
 import { themes } from "../lib/theme";
@@ -42,22 +43,28 @@ import type { AccountKind, AccountRecord, SyncStatus } from "../lib/api";
 import { isTelemetryEnabled, setTelemetryEnabled } from "../lib/telemetry";
 import { isMobileRuntime } from "../hooks/useIsMobile";
 import {
+  defaultDesktopPreferences,
   getDesktopPrefs,
   setDesktopPrefs,
   type DesktopPrefsStatus,
+  type DiscordPresenceMode,
 } from "../lib/desktopPrefs";
 
-type SettingsTab =
-  | "appearance"
-  | "connect"
-  | "terminal"
-  | "ai"
-  | "voice"
-  | "account"
-  | "import"
-  | "backup"
-  | "privacy"
-  | "about";
+const discordPresenceOptions: { id: DiscordPresenceMode; label: string; description: string }[] = [
+  { id: "off", label: "Off", description: "Nothing is shared with Discord." },
+  {
+    id: "basic",
+    label: "Basic",
+    description: "Shows that you use Azalea and for how long.",
+  },
+  {
+    id: "activity",
+    label: "Activity",
+    description: "Also the number of sessions and what you are doing, like browsing files.",
+  },
+];
+
+type SettingsTab = SettingsTabId;
 
 function LayoutPreview({ id }: { id: LayoutId }) {
   const line = { background: "var(--border)" };
@@ -196,7 +203,8 @@ function SettingRow({
 }) {
   return (
     <div
-      className="grid gap-3 border-b py-5 last:border-b-0 sm:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] sm:gap-10 lg:grid-cols-[minmax(14rem,22rem)_minmax(0,1fr)]"
+      data-setting-row={label}
+      className="grid scroll-mt-4 gap-3 border-b py-5 last:border-b-0 sm:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] sm:gap-10 lg:grid-cols-[minmax(14rem,22rem)_minmax(0,1fr)]"
       style={{ borderColor: "var(--border-subtle)" }}
     >
       <div className="min-w-0">
@@ -280,11 +288,24 @@ export function SettingsPage({
       .then(setDesktopPrefsState)
       .catch(() =>
         setDesktopPrefsState({
-          preferences: { closeToTray: false },
+          preferences: defaultDesktopPreferences,
           trayAvailable: false,
+          discord: null,
         }),
       );
   }, []);
+
+  const discordMode = desktopPrefs?.preferences.discordPresence ?? "off";
+  useEffect(() => {
+    // Discord connects in the background, so refresh the status while it is visible.
+    if (tab !== "privacy" || discordMode === "off" || isMobileRuntime()) return;
+    const timer = window.setInterval(() => {
+      void getDesktopPrefs()
+        .then(setDesktopPrefsState)
+        .catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [tab, discordMode]);
 
   useEffect(() => {
     contentScrollRef.current?.scrollTo({ top: 0 });
@@ -343,6 +364,40 @@ export function SettingsPage({
     (item) => !(item.id === "voice" && isMobileRuntime()),
   );
 
+  const [query, setQuery] = useState("");
+  const searching = query.trim().length > 0;
+  const results = searching ? searchSettings(query, { mobile: isMobileRuntime() }) : [];
+  const tabLabel = (id: SettingsTab) => TABS.find((item) => item.id === id)?.label ?? id;
+
+  const openResult = (entry: SettingsEntry) => {
+    setQuery("");
+    selectTab(entry.tab);
+    const row = entry.row;
+    // The tab renders in a transition, so wait for the row to appear.
+    let frames = 0;
+    const reveal = () => {
+      const target = row
+        ? [...document.querySelectorAll<HTMLElement>("[data-setting-row]")].find(
+            (el) => el.dataset.settingRow === row && el.getClientRects().length > 0,
+          )
+        : null;
+      if (!target) {
+        if (row && frames++ < 30) requestAnimationFrame(reveal);
+        else contentScrollRef.current?.scrollTo({ top: 0 });
+        return;
+      }
+      target.scrollIntoView({ block: "start", behavior: "smooth" });
+      const tint = getComputedStyle(document.documentElement)
+        .getPropertyValue("--accent-muted")
+        .trim();
+      target.animate?.(
+        [{ backgroundColor: tint || "transparent" }, { backgroundColor: "transparent" }],
+        { duration: 1600, easing: "ease-out" },
+      );
+    };
+    requestAnimationFrame(reveal);
+  };
+
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -353,7 +408,7 @@ export function SettingsPage({
         className="settings-shell min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div className="mx-auto w-full max-w-5xl">
-        <div className="mb-6">
+        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <h2
             className="text-2xl font-semibold tracking-tight sm:text-3xl"
             style={{
@@ -363,9 +418,95 @@ export function SettingsPage({
           >
             Settings
           </h2>
+          <div className="relative w-full sm:w-72">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && results[0]) {
+                  e.preventDefault();
+                  openResult(results[0]);
+                }
+                if (e.key === "Escape") setQuery("");
+              }}
+              placeholder="Search settings"
+              aria-label="Search settings"
+              className="transition-ui w-full rounded-lg border py-2 pl-9 pr-8 text-sm outline-none focus:border-[var(--accent)] [&::-webkit-search-cancel-button]:hidden"
+              style={{
+                background: "var(--bg-input)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text)",
+              }}
+            />
+            {searching && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Clear search"
+                className="hover-subtle absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-col gap-5 md:flex-row md:items-start md:gap-10">
+        {searching && (
+          <section aria-label="Search results" className="mb-6">
+            {results.length === 0 ? (
+              <p className="py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                No setting matches “{query.trim()}”.
+              </p>
+            ) : (
+              <ul
+                className="overflow-hidden rounded-xl border"
+                style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}
+              >
+                {results.map((entry, index) => (
+                  <li
+                    key={`${entry.tab}:${entry.title}`}
+                    style={index > 0 ? { borderTop: "1px solid var(--border-subtle)" } : undefined}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openResult(entry)}
+                      className="hover-subtle transition-ui flex w-full min-w-0 items-center gap-4 px-4 py-3 text-left"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className="block truncate text-sm font-medium"
+                          style={{ color: "var(--text)" }}
+                        >
+                          {entry.title}
+                        </span>
+                        <span
+                          className="block truncate text-xs"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {entry.description}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-xs" style={{ color: "var(--text-muted)" }}>
+                        {tabLabel(entry.tab)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        <div
+          className={`flex-col gap-5 md:flex-row md:items-start md:gap-10 ${searching ? "hidden" : "flex"}`}
+        >
         <div
           className="settings-tabs flex gap-1 overflow-x-auto pb-1 md:sticky md:top-0 md:w-44 md:shrink-0 md:flex-col md:overflow-visible md:pb-0"
           role="tablist"
@@ -413,7 +554,7 @@ export function SettingsPage({
                         description="Hide Azalea in the tray instead of quitting. Open it again from the tray icon, or Quit Azalea there."
                         checked={desktopPrefs.preferences.closeToTray}
                         onChange={(closeToTray) => {
-                          void setDesktopPrefs({ closeToTray })
+                          void setDesktopPrefs({ ...desktopPrefs.preferences, closeToTray })
                             .then(setDesktopPrefsState)
                             .catch(() => undefined);
                         }}
@@ -929,6 +1070,64 @@ export function SettingsPage({
                     />
                   </div>
                 </SettingRow>
+                {!isMobileRuntime() && desktopPrefs?.discord && (
+                  <SettingRow
+                    label="Discord"
+                    description="Rich Presence on your Discord profile. Host names, addresses, usernames and commands are never shared."
+                  >
+                    <div
+                      className="grid gap-3 sm:grid-cols-3"
+                      role="radiogroup"
+                      aria-label="Discord Rich Presence"
+                    >
+                      {discordPresenceOptions.map((opt) => {
+                        const selected = discordMode === opt.id;
+                        const configured = desktopPrefs.discord?.configured ?? false;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            disabled={!configured && opt.id !== "off"}
+                            onClick={() => {
+                              void setDesktopPrefs({
+                                ...desktopPrefs.preferences,
+                                discordPresence: opt.id,
+                              })
+                                .then(setDesktopPrefsState)
+                                .catch(() => undefined);
+                            }}
+                            className="hover-subtle transition-ui rounded-xl border px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-50"
+                            style={{
+                              background: selected ? "var(--accent-muted)" : "var(--bg-card)",
+                              borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
+                            }}
+                          >
+                            <div className="text-sm font-medium" style={{ color: "var(--text)" }}>
+                              {opt.label}
+                            </div>
+                            <div
+                              className="mt-1 text-xs leading-relaxed"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {opt.description}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(!desktopPrefs.discord.configured || discordMode !== "off") && (
+                      <p className="mt-2 text-xs" role="status" style={{ color: "var(--text-muted)" }}>
+                        {!desktopPrefs.discord.configured
+                          ? "Not available in this build: it was compiled without a Discord application ID."
+                          : desktopPrefs.discord.connected
+                            ? "Connected to Discord."
+                            : "Waiting for Discord. Open the Discord desktop app and Azalea connects within 15 seconds."}
+                      </p>
+                    )}
+                  </SettingRow>
+                )}
               </>
             )}
 

@@ -9,6 +9,8 @@ use tauri::{AppHandle, Manager, State};
 pub struct DesktopPreferences {
     /// When true, closing the main window hides to the tray instead of quitting.
     pub close_to_tray: bool,
+    /// Discord Rich Presence level. Off unless the user opts in.
+    pub discord_presence: crate::discord::PresenceMode,
 }
 
 #[derive(Clone, Serialize)]
@@ -16,6 +18,7 @@ pub struct DesktopPreferences {
 pub struct DesktopPrefsStatus {
     pub preferences: DesktopPreferences,
     pub tray_available: bool,
+    pub discord: Option<crate::discord::DiscordStatus>,
 }
 
 pub struct DesktopPrefs {
@@ -48,6 +51,10 @@ impl DesktopPrefs {
             && *self.tray_available.lock().expect("desktop prefs tray")
     }
 
+    pub fn discord_presence(&self) -> crate::discord::PresenceMode {
+        self.preferences.lock().expect("desktop prefs").discord_presence
+    }
+
     pub fn set_tray_available(&self, available: bool) {
         *self.tray_available.lock().expect("desktop prefs tray") = available;
     }
@@ -56,6 +63,7 @@ impl DesktopPrefs {
         DesktopPrefsStatus {
             preferences: self.preferences.lock().expect("desktop prefs").clone(),
             tray_available: *self.tray_available.lock().expect("desktop prefs tray"),
+            discord: None,
         }
     }
 
@@ -78,17 +86,29 @@ impl DesktopPrefs {
 }
 
 #[tauri::command]
-pub fn desktop_prefs_get(prefs: State<'_, DesktopPrefs>) -> DesktopPrefsStatus {
-    prefs.snapshot()
+pub fn desktop_prefs_get(
+    prefs: State<'_, DesktopPrefs>,
+    presence: State<'_, crate::discord::DiscordPresence>,
+) -> DesktopPrefsStatus {
+    DesktopPrefsStatus {
+        discord: Some(presence.status()),
+        ..prefs.snapshot()
+    }
 }
 
 #[tauri::command]
 pub fn desktop_prefs_set(
     app: AppHandle,
     prefs: State<'_, DesktopPrefs>,
+    presence: State<'_, crate::discord::DiscordPresence>,
     preferences: DesktopPreferences,
 ) -> Result<DesktopPrefsStatus, String> {
+    let mode = preferences.discord_presence;
     let status = prefs.save(preferences)?;
+    presence.set_mode(mode);
     crate::voice::VoiceAssistant::sync_tray_visibility(&app);
-    Ok(status)
+    Ok(DesktopPrefsStatus {
+        discord: Some(presence.status()),
+        ..status
+    })
 }

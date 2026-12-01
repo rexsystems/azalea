@@ -2,6 +2,8 @@ mod commands;
 pub mod crash_report;
 #[cfg(desktop)]
 mod desktop_prefs;
+#[cfg(desktop)]
+mod discord;
 mod keys;
 #[cfg(desktop)]
 mod mcp;
@@ -94,6 +96,11 @@ pub fn run() {
         )
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // The main window starts hidden: GTK warns when tao swaps in the
+            // Wayland titlebar on a window that is already on screen.
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
             match app.path().app_data_dir() {
                 Ok(dir) => match store::legacy_migration::migrate_legacy_data_dir(&dir) {
                     Ok(store::legacy_migration::MigrationOutcome::NothingToDo) => {}
@@ -126,6 +133,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 let desktop = desktop_prefs::DesktopPrefs::new(app.handle())?;
+                app.manage(discord::DiscordPresence::new(desktop.discord_presence()));
                 app.manage(desktop);
                 if let Err(error) = openssh::init(app.handle()) {
                     eprintln!("Could not start the ssh config export: {error}");
@@ -190,6 +198,8 @@ pub fn run() {
             desktop_prefs::desktop_prefs_get,
             #[cfg(desktop)]
             desktop_prefs::desktop_prefs_set,
+            #[cfg(desktop)]
+            discord::discord_presence_activity,
             hosts::create_host,
             hosts::update_host,
             hosts::host_has_password,
