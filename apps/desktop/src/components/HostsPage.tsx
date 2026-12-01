@@ -46,7 +46,7 @@ interface HostsPageProps {
   columns?: boolean;
   /** Command layout: hosts as one list, centered column. */
   list?: boolean;
-  /** Shown under the host details in the Columns layout. */
+  /** Shown under the host details in the Columns layout, or under the host list when Home is off. */
   workspacesSection?: ReactNode;
 }
 
@@ -285,13 +285,13 @@ export function HostsPage({
             items: [
               {
                 id: "add-server",
-                label: "New Host",
+                label: "New host",
                 icon: <Server size={16} />,
                 onClick: () => onAddServer(),
               },
               {
                 id: "add-group",
-                label: "New Group",
+                label: "New group",
                 icon: <Folder size={16} />,
                 onClick: onAddGroup,
               },
@@ -675,6 +675,7 @@ export function HostsPage({
                 </div>
               ))
             )}
+            {workspacesSection && <div className="mt-10">{workspacesSection}</div>}
           </div>
           </div>
         </div>

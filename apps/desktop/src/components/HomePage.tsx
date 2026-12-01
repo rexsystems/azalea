@@ -2,8 +2,21 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { Host } from "@azalea/shared";
 import { useHideHostAddresses } from "../hooks/useHideHostAddresses";
 import { formatHostEndpoint, formatRelativeTime } from "../lib/utils";
+import { copyText } from "../lib/clipboard";
 import { HostOsIcon } from "./HostOsIcon";
-import { Plus, Search, SquareTerminal } from "./icons";
+import {
+  Copy,
+  Folder,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Server,
+  SquareTerminal,
+  Trash2,
+  Zap,
+} from "./icons";
+import { useContextMenu, type ContextMenuSection } from "./ui/ContextMenu";
 
 interface HomePageProps {
   hosts: Host[];
@@ -15,6 +28,11 @@ interface HomePageProps {
   onQuickConnect: (query: string) => void;
   onOpenLocalTerminal: () => void;
   onOpenHosts: () => void;
+  onEditHost: (host: Host) => void;
+  onDeleteHost: (host: Host) => void;
+  onWakeHost: (host: Host) => void;
+  onRunCommand: (hosts: Host[]) => void;
+  onAddGroup: () => void;
   isMobile?: boolean;
   workspacesSection?: ReactNode;
 }
@@ -38,10 +56,16 @@ export function HomePage({
   onQuickConnect,
   onOpenLocalTerminal,
   onOpenHosts,
+  onEditHost,
+  onDeleteHost,
+  onWakeHost,
+  onRunCommand,
+  onAddGroup,
   isMobile = false,
   workspacesSection,
 }: HomePageProps) {
   const hideAddress = useHideHostAddresses();
+  const { openMenu, menuElement } = useContextMenu();
   const [query, setQuery] = useState("");
 
   const byRecency = useMemo(
@@ -85,11 +109,116 @@ export function HomePage({
         ? `${openSessions} open ${openSessions === 1 ? "session" : "sessions"}`
         : `${hosts.length} saved ${hosts.length === 1 ? "host" : "hosts"}`;
 
+  const hostMenu = (host: Host): ContextMenuSection[] => [
+    {
+      items: [
+        {
+          id: "connect",
+          label: "Connect",
+          icon: <Play size={16} />,
+          disabled: connectingHostId === host.id,
+          onClick: () => onConnect(host),
+        },
+        ...(!isMobile && host.mac_address
+          ? [
+              {
+                id: "wake",
+                label: "Wake up",
+                icon: <Zap size={16} />,
+                onClick: () => onWakeHost(host),
+              },
+            ]
+          : []),
+        {
+          id: "run-command",
+          label: "Run command…",
+          icon: <SquareTerminal size={16} />,
+          onClick: () => onRunCommand([host]),
+        },
+      ],
+    },
+    {
+      items: [
+        {
+          id: "edit",
+          label: "Edit",
+          icon: <Pencil size={16} />,
+          onClick: () => onEditHost(host),
+        },
+        {
+          id: "copy-ssh",
+          label: "Copy SSH command",
+          icon: <Copy size={16} />,
+          onClick: () => {
+            const port = host.port && host.port !== 22 ? ` -p ${host.port}` : "";
+            void copyText(`ssh${port} ${host.username}@${host.hostname}`).catch(() => undefined);
+          },
+        },
+      ],
+    },
+    {
+      items: [
+        {
+          id: "delete",
+          label: "Delete",
+          icon: <Trash2 size={16} />,
+          danger: true,
+          onClick: () => onDeleteHost(host),
+        },
+      ],
+    },
+  ];
+
+  const pageMenu = (): ContextMenuSection[] => [
+    {
+      items: [
+        {
+          id: "add-server",
+          label: "New host",
+          icon: <Plus size={16} />,
+          onClick: onAddServer,
+        },
+        {
+          id: "add-group",
+          label: "New group",
+          icon: <Folder size={16} />,
+          onClick: onAddGroup,
+        },
+        ...(!isMobile
+          ? [
+              {
+                id: "local-terminal",
+                label: "Local terminal",
+                icon: <SquareTerminal size={16} />,
+                onClick: onOpenLocalTerminal,
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      items: [
+        {
+          id: "all-hosts",
+          label: "All hosts",
+          icon: <Server size={16} />,
+          onClick: onOpenHosts,
+        },
+      ],
+    },
+  ];
+
   return (
     <div
       className="flex h-full min-h-0 flex-col overflow-hidden"
       style={{ background: "var(--bg-base)" }}
+      onContextMenu={(e) => {
+        // Text fields keep the native menu for copy and paste.
+        if ((e.target as HTMLElement).closest("input, textarea")) return;
+        openMenu(e, pageMenu());
+      }}
     >
+      {menuElement}
       <div className="settings-shell flex min-h-0 flex-1 flex-col overflow-y-auto !pb-6">
         <div className="mx-auto w-full max-w-3xl">
           <div className="mb-6 flex shrink-0 flex-wrap items-end justify-between gap-3">
@@ -189,6 +318,7 @@ export function HomePage({
                   return (
                     <li
                       key={host.id}
+                      onContextMenu={(e) => openMenu(e, hostMenu(host))}
                       style={
                         index > 0 ? { borderTop: "1px solid var(--border-subtle)" } : undefined
                       }

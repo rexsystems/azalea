@@ -91,6 +91,29 @@ export function setStoredHideHostAddresses(enabled: boolean) {
   localStorage.setItem(HIDE_HOST_ADDRESSES_KEY, enabled ? "1" : "0");
 }
 
+// ---------- Home page ----------
+
+const SHOW_HOME_KEY = "azalea-show-home";
+export const SHOW_HOME_EVENT = "azalea-show-home";
+
+/** On by default. When off, the app opens on Hosts and Home leaves the navigation. */
+export function getStoredShowHome(): boolean {
+  try {
+    return localStorage.getItem(SHOW_HOME_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setStoredShowHome(enabled: boolean) {
+  try {
+    localStorage.setItem(SHOW_HOME_KEY, enabled ? "1" : "0");
+  } catch {
+    // Not persisted, still applied for this session.
+  }
+  window.dispatchEvent(new Event(SHOW_HOME_EVENT));
+}
+
 export const connectScreenOptions: { id: ConnectScreenMode; label: string; description: string }[] =
   [
     {

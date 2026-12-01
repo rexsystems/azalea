@@ -50,6 +50,8 @@ interface AppShellProps {
   immersive?: boolean;
   /** Desktop layout style. Mobile always uses the bottom navigation. */
   layout?: LayoutId;
+  /** False when the user turned Home off in Settings. */
+  showHome?: boolean;
 }
 
 const primaryNav: { id: NavPage; label: string; icon: AppIcon }[] = [
@@ -228,8 +230,10 @@ export function AppShell({
   isMobile = false,
   immersive = false,
   layout = "classic",
+  showHome = true,
 }: AppShellProps) {
   const [appVersion, setAppVersion] = useState("…");
+  const navItems = showHome ? allNav : secondaryNav;
 
   useEffect(() => {
     void getVersion()
@@ -311,8 +315,11 @@ export function AppShell({
               paddingTop: "0.35rem",
             }}
           >
-            <div className="grid grid-cols-5 gap-1 px-2 pt-1.5">
-              {allNav.map((item) => (
+            <div
+              className="grid gap-1 px-2 pt-1.5"
+              style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+            >
+              {navItems.map((item) => (
                 <NavButton
                   key={item.id}
                   {...item}
@@ -348,7 +355,7 @@ export function AppShell({
       >
         <TitleBar trailing={renderSwitcher(true)}>
           <nav className="flex shrink-0 items-center gap-0.5" aria-label="Main">
-            {allNav.map((item) => (
+            {navItems.map((item) => (
               <CommandNavLink
                 key={item.id}
                 {...item}
@@ -440,22 +447,26 @@ export function AppShell({
           }}
         >
           <div className="flex-1 px-2 py-2.5">
-            <div className="space-y-0.5">
-              {primaryNav.map((item) => (
-                <NavButton
-                  key={item.id}
-                  {...item}
-                  active={activePage === item.id}
-                  onNavigate={onNavigate}
-                />
-              ))}
-            </div>
+            {showHome && (
+              <>
+                <div className="space-y-0.5">
+                  {primaryNav.map((item) => (
+                    <NavButton
+                      key={item.id}
+                      {...item}
+                      active={activePage === item.id}
+                      onNavigate={onNavigate}
+                    />
+                  ))}
+                </div>
 
-            <div
-              className="my-3 mx-2 border-t"
-              style={{ borderColor: "var(--border-subtle)" }}
-              aria-hidden
-            />
+                <div
+                  className="my-3 mx-2 border-t"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                  aria-hidden
+                />
+              </>
+            )}
 
             <div className="space-y-0.5">
               {secondaryNav.map((item) => (

@@ -35,6 +35,8 @@ interface CommandPaletteProps {
   keys: SshKey[];
   workspaces?: SavedWorkspace[];
   isMobile?: boolean;
+  /** False when Home is turned off in Settings. */
+  showHome?: boolean;
   signedIn?: boolean;
   /** Active account kind; sign-in is hidden for offline. */
   accountKind?:
@@ -73,6 +75,7 @@ export function CommandPalette({
   keys,
   workspaces,
   isMobile = false,
+  showHome = true,
   signedIn = false,
   accountKind = null,
   onAction,
@@ -211,8 +214,9 @@ export function CommandPalette({
       icon: Folder,
       keywords: "workspace sessions tabs split",
     }));
-    return [...nav, ...actions, ...workspaceItems, ...hostItems, ...keyItems];
-  }, [hosts, keys, workspaces, isMobile, canSignIn, signInLabel, signInDescription]);
+    const visibleNav = showHome ? nav : nav.filter((item) => item.id !== "nav-home");
+    return [...visibleNav, ...actions, ...workspaceItems, ...hostItems, ...keyItems];
+  }, [hosts, keys, workspaces, isMobile, showHome, canSignIn, signInLabel, signInDescription]);
 
   const filtered = useMemo(
     () => items.filter((item) => matches(item, query.trim())),

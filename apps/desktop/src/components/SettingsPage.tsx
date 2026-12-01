@@ -21,6 +21,8 @@ import {
   clampFontSize,
   connectScreenOptions,
   getStoredHideHostAddresses,
+  getStoredShowHome,
+  setStoredShowHome,
   setStoredHideHostAddresses,
   type ConnectScreenMode,
   type TerminalSettings,
@@ -254,6 +256,7 @@ export function SettingsPage({
   const [hideHostAddresses, setHideHostAddresses] = useState(() =>
     getStoredHideHostAddresses(),
   );
+  const [showHome, setShowHome] = useState(() => getStoredShowHome());
   const [customCssEnabled, setCustomCssEnabled] = useState(
     () => getStoredCustomCss().enabled,
   );
@@ -427,6 +430,20 @@ export function SettingsPage({
                     </div>
                   </SettingRow>
                 )}
+                <SettingRow
+                  label="Home"
+                  description="The start page with recent hosts, quick connect and workspaces."
+                >
+                  <SettingToggle
+                    label="Show Home"
+                    description="When off, Azalea opens on Hosts and Home is removed from the navigation. Workspaces move to the bottom of Hosts."
+                    checked={showHome}
+                    onChange={(on) => {
+                      setStoredShowHome(on);
+                      setShowHome(on);
+                    }}
+                  />
+                </SettingRow>
                 {!isMobileRuntime() && (
                   <SettingRow
                     label="Layout"

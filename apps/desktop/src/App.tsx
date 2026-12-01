@@ -32,6 +32,7 @@ import { useSyncStatus } from "./hooks/useSyncStatus";
 import { useTerminalSettings } from "./hooks/useTerminalSettings";
 import { useTheme } from "./hooks/useTheme";
 import { useLayout } from "./hooks/useLayout";
+import { useShowHome } from "./hooks/useShowHome";
 import {
   getTelemetryAsked,
   maybeTelemetryPing,
@@ -168,7 +169,10 @@ function App() {
   const [connectingHostId, setConnectingHostId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("Ready");
 
-  const [navPage, setNavPage] = useState<NavPage>("home");
+  const showHome = useShowHome();
+  const [requestedNavPage, setNavPage] = useState<NavPage>("home");
+  // With Home turned off in Settings, anything that asks for Home lands on Hosts.
+  const navPage: NavPage = !showHome && requestedNavPage === "home" ? "hosts" : requestedNavPage;
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [onboarded, setOnboarded] = useState<boolean | null>(null);
   const [batchHosts, setBatchHosts] = useState<Host[] | null>(null);
@@ -2294,7 +2298,7 @@ function App() {
             isMobile={isMobile}
             columns={columnsLayout}
             list={layout === "command" && !isMobile}
-            workspacesSection={columnsLayout ? workspacesNode : undefined}
+            workspacesSection={columnsLayout || !showHome ? workspacesNode : undefined}
           />
   );
 
@@ -2334,6 +2338,11 @@ function App() {
             }}
             onOpenLocalTerminal={() => void openLocalTerminal()}
             onOpenHosts={() => handleNavigate("hosts")}
+            onEditHost={openEditDrawer}
+            onDeleteHost={handleDeleteHost}
+            onWakeHost={(host) => void wakeHost(host)}
+            onRunCommand={setBatchHosts}
+            onAddGroup={handleAddGroup}
             isMobile={isMobile}
             workspacesSection={workspacesNode}
           />
@@ -2682,6 +2691,7 @@ function App() {
       ) : (
       <AppShell
         activePage={navPage}
+        showHome={showHome}
         onNavigate={handleNavigate}
         accounts={accounts}
         activeAccount={activeAccount}
@@ -3018,6 +3028,7 @@ function App() {
         keys={keys}
         workspaces={workspaces}
         isMobile={isMobile}
+        showHome={showHome}
         signedIn={Boolean(syncStatus?.logged_in)}
         accountKind={activeAccount?.kind ?? null}
         onAction={handleCommandPaletteAction}
