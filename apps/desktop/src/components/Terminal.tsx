@@ -10,7 +10,7 @@ import { ChevronDown, ChevronUp, X } from "./icons";
 import "@xterm/xterm/css/xterm.css";
 import { copyText } from "../lib/clipboard";
 import type { TerminalSettings } from "../lib/settings";
-import { isTerminalLinkSafe, normalizeTerminalLink } from "../lib/terminalLinks";
+import { isTerminalLinkSafe, parseOsc52 } from "../lib/terminalLinks";
 import * as api from "../lib/api";
 import {
   createCommandRecorder,
@@ -106,6 +106,11 @@ async function readClipboardTextForPaste(): Promise<string> {
   } catch {
     return "";
   }
+}
+
+function openTerminalLink(uri: string) {
+  if (!isTerminalLinkSafe(uri)) return;
+  void openUrl(uri.trim()).catch((err) => console.warn("Could not open link", uri, err));
 }
 
 async function pasteFromClipboard(term: XTerm, sessionId: string) {
@@ -674,6 +679,11 @@ export const TerminalView = memo(function TerminalView({
       allowProposedApi: true,
       rightClickSelectsWord: !settingsRef.current.rightClickToPaste,
       theme: xtermPalette(),
+      // OSC 8 links; without this xterm falls back to confirm() + window.open, which Tauri ignores.
+      linkHandler: {
+        allowNonHttpProtocols: true,
+        activate: (_event, uri) => openTerminalLink(uri),
+      },
     });
 
     const fitAddon = new FitAddon();
@@ -681,19 +691,25 @@ export const TerminalView = memo(function TerminalView({
     const searchAddon = new SearchAddon();
     term.loadAddon(searchAddon);
     searchRef.current = searchAddon;
-    term.loadAddon(
-      new WebLinksAddon((_event, uri) => {
-        // Hard-restrict what a remote shell can open in the user's browser via
-        // OSC / hyperlinks. Only https:// URLs (and mailto:) reach the opener
-        // plugin - never `file://`, `javascript:`, `data:`, `ssh://`, or any
-        // other scheme that a hostile shell could weaponize.
-        if (!isTerminalLinkSafe(uri)) return;
-        void openUrl(normalizeTerminalLink(uri)).catch(() => undefined);
-      }),
-    );
+    term.loadAddon(new WebLinksAddon((_event, uri) => openTerminalLink(uri)));
+    const osc52Disposable = term.parser.registerOscHandler(52, (data) => {
+      const text = parseOsc52(data);
+      if (text) void copyText(text).catch(() => undefined);
+      return true;
+    });
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true;
       const key = event.key.toLowerCase();
+      if (event.ctrlKey && event.shiftKey && !event.altKey && (key === "c" || key === "v")) {
+        // Stop WebKit's own paste so Ctrl+Shift+V does not paste twice.
+        event.preventDefault();
+        if (key === "v") {
+          void pasteFromClipboard(term, sessionId);
+        } else if (term.hasSelection()) {
+          void copyText(term.getSelection()).catch(() => undefined);
+        }
+        return false;
+      }
       if (event.ctrlKey && !event.shiftKey && key === "f") {
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -824,6 +840,7 @@ export const TerminalView = memo(function TerminalView({
       cancelled = true;
       dataDisposable.dispose();
       selectionDisposable.dispose();
+      osc52Disposable.dispose();
       unlistenOutput?.();
       unlistenStatus?.();
       container.removeEventListener("mousedown", onSelectMouseDown);

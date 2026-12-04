@@ -95,6 +95,15 @@ pub fn start_local_terminal(
             .unwrap_or_else(|_| ".".to_string());
         cmd.cwd(home);
         cmd.env("TERM", "xterm-256color");
+        // Azalea's own launch token and WebKit workaround would leak into browsers opened from the shell.
+        #[cfg(target_os = "linux")]
+        for key in [
+            "XDG_ACTIVATION_TOKEN",
+            "DESKTOP_STARTUP_ID",
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+        ] {
+            cmd.env_remove(key);
+        }
 
         let mut child = pty.slave.spawn_command(cmd)?;
         drop(pty.slave);
