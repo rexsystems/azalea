@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/azalea-core", "apps/azalea-gpui"]
+exclude = ["apps/desktop/src-tauri", "services/azalea-server"]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

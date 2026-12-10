@@ -1,0 +1,371 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct HostGroup {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateGroupInput {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateGroupInput {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct Host {
+    pub id: String,
+    pub name: String,
+    pub hostname: String,
+    pub port: i64,
+    pub username: String,
+    pub auth_type: String,
+    pub key_id: Option<String>,
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub mac_address: Option<String>,
+    #[serde(default)]
+    pub os_id: Option<String>,
+    #[serde(default)]
+    pub last_connected_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub options: HostOptions,
+}
+
+/// Per-host extras, stored as one JSON column so new ones need no migration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct HostOptions {
+    /// Saved host to tunnel through (ProxyJump). Chains are followed.
+    pub jump_host_id: Option<String>,
+    /// Offer keys from the system ssh-agent (1Password, Bitwarden, ssh-add).
+    pub use_agent: bool,
+    /// Let the server use the local agent (ForwardAgent).
+    pub forward_agent: bool,
+    /// Typed into the shell once it is ready, for example `tmux attach`.
+    pub startup_command: Option<String>,
+    pub notes: Option<String>,
+    pub tags: Vec<String>,
+    /// One of the fixed label colors, used to tell environments apart.
+    pub color: Option<String>,
+}
+
+impl HostOptions {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Trims text, drops empty values and unknown colors, dedupes tags.
+    pub fn normalized(mut self) -> Self {
+        fn clean(value: Option<String>, max: usize) -> Option<String> {
+            value
+                .map(|v| v.trim().chars().take(max).collect::<String>())
+                .filter(|v| !v.is_empty())
+        }
+        self.jump_host_id = clean(self.jump_host_id, 64);
+        self.startup_command = clean(self.startup_command, 1024);
+        self.notes = clean(self.notes, 4000);
+        self.color = clean(self.color, 16).filter(|c| HOST_COLORS.contains(&c.as_str()));
+        let mut tags: Vec<String> = Vec::new();
+        for tag in self.tags {
+            let tag: String = tag.trim().chars().take(32).collect();
+            if !tag.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                tags.push(tag);
+            }
+        }
+        tags.truncate(12);
+        self.tags = tags;
+        self
+    }
+}
+
+pub const HOST_COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "blue", "purple"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateHostInput {
+    pub name: String,
+    pub hostname: String,
+    pub port: i64,
+    pub username: String,
+    pub auth_type: String,
+    pub key_id: Option<String>,
+    pub group_id: Option<String>,
+    pub password: Option<String>,
+    #[serde(default)]
+    pub mac_address: Option<String>,
+    #[serde(default)]
+    pub options: Option<HostOptions>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateHostInput {
+    pub name: Option<String>,
+    pub hostname: Option<String>,
+    pub port: Option<i64>,
+    pub username: Option<String>,
+    pub auth_type: Option<String>,
+    pub key_id: Option<Option<String>>,
+    pub group_id: Option<Option<String>>,
+    pub password: Option<String>,
+    pub mac_address: Option<Option<String>>,
+    #[serde(default)]
+    pub options: Option<HostOptions>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WakeOnLanInput {
+    pub mac_address: String,
+    #[serde(default)]
+    pub broadcast: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshKeyRecord {
+    pub id: String,
+    pub name: String,
+    pub public_key: String,
+    pub key_type: String,
+    pub fingerprint: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateKeyInput {
+    pub name: String,
+    #[serde(default)]
+    pub algorithm: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallPublicKeyInput {
+    pub key_id: String,
+    pub host_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct InstallPublicKeyResult {
+    pub status: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportKeyInput {
+    pub name: String,
+    pub private_key_pem: String,
+    pub passphrase: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectInput {
+    pub host_id: String,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerminalWriteInput {
+    pub session_id: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerminalResizeInput {
+    pub session_id: String,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReconnectInput {
+    pub session_id: String,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerminalOutputEvent {
+    pub session_id: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerminalStatusEvent {
+    pub session_id: String,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionLogEvent {
+    pub session_id: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoveHostInput {
+    pub host_id: String,
+    pub group_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnownHostRecord {
+    pub hostname: String,
+    pub port: i64,
+    pub key_type: String,
+    pub public_key: String,
+    pub fingerprint: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostKeyMismatchEvent {
+    pub session_id: String,
+    pub hostname: String,
+    pub port: i64,
+    pub key_type: String,
+    pub old_fingerprint: String,
+    pub new_fingerprint: String,
+    pub public_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostKeyUnknownEvent {
+    pub session_id: String,
+    pub hostname: String,
+    pub port: i64,
+    pub key_type: String,
+    pub fingerprint: String,
+    pub public_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostOsUpdatedEvent {
+    pub host_id: String,
+    pub os_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrustHostKeyInput {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snippet {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateSnippetInput {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortForward {
+    pub id: String,
+    pub host_id: String,
+    pub label: String,
+    pub local_port: i64,
+    pub remote_host: String,
+    pub remote_port: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatePortForwardInput {
+    pub host_id: String,
+    pub label: String,
+    pub local_port: i64,
+    pub remote_host: String,
+    pub remote_port: i64,
+}
+
+/// Live status for a running (or failed) local port forward.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortForwardStatus {
+    pub session_id: String,
+    pub forward_id: String,
+    pub label: String,
+    pub local_port: i64,
+    pub remote_host: String,
+    pub remote_port: i64,
+    /// `listening` | `connected` | `failed` | `stopped`
+    pub state: String,
+    pub connections: u32,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub mtime: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpListResult {
+    pub path: String,
+    pub entries: Vec<FileEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpListInput {
+    pub session_id: String,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpTransferProgress {
+    pub transfer_id: String,
+    pub session_id: String,
+    pub filename: String,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub done: bool,
+    pub cancelled: bool,
+}
+
+/// One line of the local activity log.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ActivityEntry {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub at: i64,
+    /// `connect` | `connect_failed` | `disconnect` | `command` | `file`
+    pub kind: String,
+    pub host_id: Option<String>,
+    pub host_name: Option<String>,
+    pub session_id: Option<String>,
+    /// For commands: `typed` | `snippet` | `batch` | `ai` | `voice` | `mcp` | `broadcast`.
+    pub source: Option<String>,
+    pub detail: String,
+    pub status: Option<String>,
+    pub duration_secs: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct ActivityQuery {
+    pub kinds: Vec<String>,
+    pub host_id: Option<String>,
+    pub search: Option<String>,
+    /// Return entries with an id below this, for paging.
+    pub before_id: Option<i64>,
+    pub limit: Option<i64>,
+}

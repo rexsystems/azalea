@@ -1,0 +1,1859 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use russh::client;
+use russh::keys::{HashAlg, PublicKeyOrCertificate};
+use russh::{cipher, kex, mac, Channel, ChannelMsg, Disconnect, Preferred};
+use std::borrow::Cow;
+
+/// Returns true when `home` looks like an actual user home directory. Refuses
+/// system directories (`/`, `/etc/*`, `/var/*`, `/usr/*`, ...) that would let
+/// a hostile SSH server redirect an authorized_keys install to a system path.
+///
+/// Accepted shapes:
+///   * `/home/<any>` (Linux)
+///   * `/Users/<any>` (macOS)
+///   * `/root` when the login user is `root`
+///   * `/export/home/<any>` (Solaris-style)
+///   * `C:/Users/<any>` and forward-slashed variants (Windows via OpenSSH)
+fn looks_like_user_home(home: &str, username: &str) -> bool {
+    let home = home.trim().trim_end_matches('/');
+    if home.is_empty() {
+        return false;
+    }
+    // Windows drive path normalization.
+    let normalized = home.replace('\\', "/");
+    let lower = normalized.to_ascii_lowercase();
+
+    if username.eq_ignore_ascii_case("root") && (normalized == "/root" || normalized == "/var/root")
+    {
+        return true;
+    }
+
+    for prefix in [
+        "/home/",
+        "/Users/",
+        "/export/home/",
+        "/private/var/root/",
+        "/var/lib/",
+    ] {
+        if normalized.starts_with(prefix) {
+            // Require at least one path component after the prefix so `/home/`
+            // alone doesn't slip through.
+            if normalized.len() > prefix.len() {
+                return true;
+            }
+        }
+    }
+    // Windows: C:/Users/<name>
+    lower.starts_with("c:/users/") && lower.len() > "c:/users/".len()
+}
+
+/// Strict set of SSH algorithms Azalea negotiates by default.
+///
+/// russh's `Preferred::DEFAULT` still advertises `hmac-sha1` and
+/// `hmac-sha1-etm@openssh.com`. SHA-1 as a MAC has real practical attacks; we
+/// drop it. Users stuck talking to legacy servers can opt in via the
+/// `AZALEA_ALLOW_LEGACY_SSH=1` environment variable, which falls back to
+/// russh's defaults (still no CBC ciphers, still no DH-group1).
+pub(crate) fn strict_ssh_preferences() -> Preferred {
+    if std::env::var("AZALEA_ALLOW_LEGACY_SSH").ok().as_deref() == Some("1") {
+        return Preferred::DEFAULT;
+    }
+    Preferred {
+        kex: Cow::Borrowed(&[
+            kex::CURVE25519,
+            kex::CURVE25519_PRE_RFC_8731,
+            kex::DH_G16_SHA512,
+            kex::DH_G14_SHA256,
+            kex::EXTENSION_SUPPORT_AS_CLIENT,
+            kex::EXTENSION_SUPPORT_AS_SERVER,
+            kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+            kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+        ]),
+        key: Preferred::DEFAULT.key,
+        host_key_certificates: Preferred::DEFAULT.host_key_certificates,
+        cipher: Cow::Borrowed(&[
+            cipher::CHACHA20_POLY1305,
+            cipher::AES_256_GCM,
+            cipher::AES_256_CTR,
+            cipher::AES_192_CTR,
+            cipher::AES_128_CTR,
+        ]),
+        mac: Cow::Borrowed(&[
+            mac::HMAC_SHA512_ETM,
+            mac::HMAC_SHA256_ETM,
+            mac::HMAC_SHA512,
+            mac::HMAC_SHA256,
+        ]),
+        compression: Preferred::DEFAULT.compression,
+    }
+}
+use russh_sftp::client::SftpSession;
+use crate::host::AppHandle;
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+use crate::keys::public_key_identity;
+use crate::models::{
+    ConnectionLogEvent, FileEntry, Host, HostKeyMismatchEvent, HostKeyUnknownEvent,
+    HostOsUpdatedEvent, InstallPublicKeyResult, KnownHostRecord, PortForward, PortForwardStatus,
+    SftpListResult, SftpTransferProgress, TerminalOutputEvent, TerminalStatusEvent,
+};
+use crate::store::SharedDatabase;
+
+pub struct SshClientHandler {
+    db: SharedDatabase,
+    app: AppHandle,
+    session_id: String,
+    hostname: String,
+    port: i64,
+    key_mismatch: Arc<parking_lot::Mutex<bool>>,
+    /// Only the target of a chain with ForwardAgent on may open agent channels.
+    forward_agent: bool,
+}
+
+/// Bridges a server-opened agent channel to local keys: the Azalea Keychain
+/// when it has keys (desktop), otherwise the system agent.
+async fn bridge_agent_channel(app: AppHandle, channel: Channel<client::Msg>) {
+    let stream = channel.into_stream();
+    #[cfg(desktop)]
+    {
+        
+        let has_keys = app
+            .state::<SharedDatabase>()
+            .lock()
+            .list_keys()
+            .map(|keys| !keys.is_empty())
+            .unwrap_or(false);
+        if has_keys {
+            let _ = crate::openssh::serve_agent_stream(app, stream).await;
+            return;
+        }
+    }
+    let _ = &app;
+    if let Some(agent) = super::connect::connect_system_agent().await {
+        let mut local = agent.into_inner();
+        let mut remote = stream;
+        let _ = tokio::io::copy_bidirectional(&mut remote, &mut local).await;
+    }
+}
+
+type AuthPromptAnswers = parking_lot::Mutex<HashMap<String, oneshot::Sender<Option<Vec<String>>>>>;
+
+fn auth_prompt_answers() -> &'static AuthPromptAnswers {
+    static ANSWERS: std::sync::OnceLock<AuthPromptAnswers> = std::sync::OnceLock::new();
+    ANSWERS.get_or_init(Default::default)
+}
+
+/// Delivers the user's answers to a waiting keyboard-interactive prompt.
+pub fn resolve_auth_prompt(session_id: &str, answers: Option<Vec<String>>) -> bool {
+    match auth_prompt_answers().lock().remove(session_id) {
+        Some(tx) => tx.send(answers).is_ok(),
+        None => false,
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+struct AuthPromptEvent {
+    session_id: String,
+    host_name: String,
+    name: String,
+    instructions: String,
+    prompts: Vec<super::connect::AuthPromptField>,
+}
+
+/// How long a 2FA prompt waits for the user before the sign-in fails.
+const AUTH_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+
+struct TerminalPrompter {
+    app: AppHandle,
+    session_id: String,
+}
+
+impl super::connect::AuthPrompter for TerminalPrompter {
+    fn ask(
+        &self,
+        request: super::connect::AuthPromptRequest,
+    ) -> futures_util::future::BoxFuture<'_, Option<Vec<String>>> {
+        Box::pin(async move {
+            let (tx, rx) = oneshot::channel();
+            auth_prompt_answers()
+                .lock()
+                .insert(self.session_id.clone(), tx);
+            let sent = self.app.emit(
+                "auth-prompt",
+                AuthPromptEvent {
+                    session_id: self.session_id.clone(),
+                    host_name: request.host_name,
+                    name: request.name,
+                    instructions: request.instructions,
+                    prompts: request.prompts,
+                },
+            );
+            if sent.is_err() {
+                auth_prompt_answers().lock().remove(&self.session_id);
+                return None;
+            }
+            let answer = tokio::time::timeout(AUTH_PROMPT_TIMEOUT, rx).await;
+            auth_prompt_answers().lock().remove(&self.session_id);
+            match answer {
+                Ok(Ok(answers)) => answers,
+                _ => None,
+            }
+        })
+    }
+}
+
+/// How long the handshake waits for the user to accept an unknown host key.
+const HOST_KEY_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+type HostKeyDecisions = parking_lot::Mutex<HashMap<String, oneshot::Sender<bool>>>;
+type PendingMismatches = parking_lot::Mutex<HashMap<String, KnownHostRecord>>;
+
+fn host_key_decisions() -> &'static HostKeyDecisions {
+    static DECISIONS: std::sync::OnceLock<HostKeyDecisions> = std::sync::OnceLock::new();
+    DECISIONS.get_or_init(Default::default)
+}
+
+fn pending_mismatches() -> &'static PendingMismatches {
+    static PENDING: std::sync::OnceLock<PendingMismatches> = std::sync::OnceLock::new();
+    PENDING.get_or_init(Default::default)
+}
+
+/// Answers a pending "unknown host key" prompt. Returns false when no prompt
+/// is waiting, so the frontend cannot approve keys out of band.
+pub fn resolve_host_key_prompt(session_id: &str, accept: bool) -> bool {
+    let sender = host_key_decisions().lock().remove(session_id);
+    match sender {
+        Some(tx) => tx.send(accept).is_ok(),
+        None => false,
+    }
+}
+
+/// Consumes the host key recorded when a mismatch was reported, so trusting a
+/// key is only possible for a mismatch this session actually saw.
+pub fn take_pending_mismatch(session_id: &str) -> Option<KnownHostRecord> {
+    pending_mismatches().lock().remove(session_id)
+}
+
+fn clear_host_key_state(session_id: &str) {
+    host_key_decisions().lock().remove(session_id);
+    pending_mismatches().lock().remove(session_id);
+}
+
+type TransferCancels = parking_lot::Mutex<HashMap<String, Arc<AtomicBool>>>;
+
+fn transfer_cancels() -> &'static TransferCancels {
+    static CANCELS: std::sync::OnceLock<TransferCancels> = std::sync::OnceLock::new();
+    CANCELS.get_or_init(Default::default)
+}
+
+fn register_transfer_cancel(transfer_id: &str) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    transfer_cancels()
+        .lock()
+        .insert(transfer_id.to_string(), flag.clone());
+    flag
+}
+
+fn clear_transfer_cancel(transfer_id: &str) {
+    transfer_cancels().lock().remove(transfer_id);
+}
+
+/// Marks an in-flight SFTP transfer as cancelled. Returns false if no transfer
+/// with that id is registered.
+pub fn cancel_sftp_transfer(transfer_id: &str) -> bool {
+    match transfer_cancels().lock().get(transfer_id) {
+        Some(flag) => {
+            flag.store(true, Ordering::SeqCst);
+            true
+        }
+        None => false,
+    }
+}
+
+fn emit_transfer_progress(app: &AppHandle, progress: &SftpTransferProgress) {
+    let _ = app.emit("sftp-transfer-progress", progress.clone());
+}
+
+impl client::Handler for SshClientHandler {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        server_public_key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        let server_public_key = server_public_key.public_key();
+        let key_type = server_public_key.algorithm().to_string();
+        let public_key = server_public_key.to_openssh().unwrap_or_default();
+        let fingerprint = server_public_key.fingerprint(HashAlg::Sha256).to_string();
+
+        let existing = {
+            let db = self.db.lock();
+            db.get_known_host(&self.hostname, self.port).ok().flatten()
+        };
+
+        match existing {
+            None => {
+                let record = KnownHostRecord {
+                    hostname: self.hostname.clone(),
+                    port: self.port,
+                    key_type: key_type.clone(),
+                    public_key: public_key.clone(),
+                    fingerprint: fingerprint.clone(),
+                    created_at: chrono::Utc::now().timestamp(),
+                };
+
+                let (tx, rx) = oneshot::channel();
+                host_key_decisions()
+                    .lock()
+                    .insert(self.session_id.clone(), tx);
+
+                let emitted = self.app.emit(
+                    "host-key-unknown",
+                    HostKeyUnknownEvent {
+                        session_id: self.session_id.clone(),
+                        hostname: self.hostname.clone(),
+                        port: self.port,
+                        key_type,
+                        fingerprint,
+                        public_key,
+                    },
+                );
+                if emitted.is_err() {
+                    clear_host_key_state(&self.session_id);
+                    return Ok(false);
+                }
+
+                let accepted = match tokio::time::timeout(HOST_KEY_PROMPT_TIMEOUT, rx).await {
+                    Ok(Ok(accepted)) => accepted,
+                    _ => false,
+                };
+                clear_host_key_state(&self.session_id);
+
+                if !accepted {
+                    return Ok(false);
+                }
+
+                let db = self.db.lock();
+                let _ = db.upsert_known_host(&record);
+                Ok(true)
+            }
+            Some(known) if known.fingerprint == fingerprint => Ok(true),
+            Some(known) => {
+                *self.key_mismatch.lock() = true;
+                pending_mismatches().lock().insert(
+                    self.session_id.clone(),
+                    KnownHostRecord {
+                        hostname: self.hostname.clone(),
+                        port: self.port,
+                        key_type: key_type.clone(),
+                        public_key: public_key.clone(),
+                        fingerprint: fingerprint.clone(),
+                        created_at: chrono::Utc::now().timestamp(),
+                    },
+                );
+                let _ = self.app.emit(
+                    "host-key-mismatch",
+                    HostKeyMismatchEvent {
+                        session_id: self.session_id.clone(),
+                        hostname: self.hostname.clone(),
+                        port: self.port,
+                        key_type,
+                        old_fingerprint: known.fingerprint,
+                        new_fingerprint: fingerprint,
+                        public_key,
+                    },
+                );
+                Ok(false)
+            }
+        }
+    }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if !self.forward_agent {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
+        reply.accept().await;
+        tokio::spawn(bridge_agent_channel(self.app.clone(), channel));
+        Ok(())
+    }
+}
+
+struct ActiveSession {
+    generation: u64,
+    input_tx: mpsc::Sender<Vec<u8>>,
+    resize_tx: mpsc::Sender<(u32, u32)>,
+    cancel_tx: Option<oneshot::Sender<()>>,
+    handle: Option<Arc<client::Handle<SshClientHandler>>>,
+    sftp: Option<Arc<SftpSession>>,
+    forwards: HashMap<String, ForwardRuntime>,
+}
+
+struct ForwardRuntime {
+    forward_id: String,
+    label: String,
+    local_port: i64,
+    remote_host: String,
+    remote_port: i64,
+    task: JoinHandle<()>,
+    connections: Arc<AtomicUsize>,
+    listening: Arc<AtomicBool>,
+    last_error: Arc<parking_lot::Mutex<Option<String>>>,
+}
+
+impl ForwardRuntime {
+    fn to_status(&self, session_id: &str) -> PortForwardStatus {
+        let connections = self.connections.load(Ordering::SeqCst) as u32;
+        let listening = self.listening.load(Ordering::SeqCst);
+        let error = self.last_error.lock().clone();
+        let state = if !listening {
+            "failed"
+        } else if connections > 0 {
+            "connected"
+        } else {
+            "listening"
+        };
+        PortForwardStatus {
+            session_id: session_id.to_string(),
+            forward_id: self.forward_id.clone(),
+            label: self.label.clone(),
+            local_port: self.local_port,
+            remote_host: self.remote_host.clone(),
+            remote_port: self.remote_port,
+            state: state.to_string(),
+            connections,
+            error,
+        }
+    }
+}
+
+fn emit_forward_status(app: &AppHandle, status: &PortForwardStatus) {
+    let _ = app.emit("port-forward-status", status.clone());
+}
+
+pub struct SshSessionManager {
+    pending_hosts: HashMap<String, Host>,
+    session_hosts: HashMap<String, Host>,
+    sessions: HashMap<String, ActiveSession>,
+    next_generation: u64,
+}
+
+impl SshSessionManager {
+    pub fn new() -> Self {
+        Self {
+            pending_hosts: HashMap::new(),
+            session_hosts: HashMap::new(),
+            sessions: HashMap::new(),
+            next_generation: 0,
+        }
+    }
+
+    pub fn prepare(&mut self, db: SharedDatabase, host_id: String) -> anyhow::Result<String> {
+        let host = {
+            let db = db.lock();
+            db.get_host(&host_id)?
+                .ok_or_else(|| anyhow::anyhow!("Host not found"))?
+        };
+
+        let session_id = Uuid::new_v4().to_string();
+        self.pending_hosts.insert(session_id.clone(), host.clone());
+        self.session_hosts.insert(session_id.clone(), host);
+        Ok(session_id)
+    }
+
+    pub async fn start(
+        &mut self,
+        app: AppHandle,
+        db: SharedDatabase,
+        manager: SharedSshSessionManager,
+        session_id: String,
+        cols: u32,
+        rows: u32,
+    ) -> anyhow::Result<()> {
+        if self.sessions.contains_key(&session_id) {
+            return Ok(());
+        }
+
+        let host = self
+            .pending_hosts
+            .remove(&session_id)
+            .or_else(|| self.session_hosts.get(&session_id).cloned())
+            .ok_or_else(|| anyhow::anyhow!("Session not prepared"))?;
+
+        self.session_hosts.insert(session_id.clone(), host.clone());
+        self.spawn_session(app, db, manager, session_id, host, (cols, rows))
+    }
+
+    pub async fn reconnect(
+        &mut self,
+        app: AppHandle,
+        db: SharedDatabase,
+        manager: SharedSshSessionManager,
+        session_id: String,
+        cols: u32,
+        rows: u32,
+    ) -> anyhow::Result<()> {
+        self.remove_session(&session_id);
+
+        let host = self
+            .session_hosts
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+
+        self.spawn_session(app, db, manager, session_id, host, (cols, rows))
+    }
+
+    fn spawn_session(
+        &mut self,
+        app: AppHandle,
+        db: SharedDatabase,
+        manager: SharedSshSessionManager,
+        session_id: String,
+        host: Host,
+        (cols, rows): (u32, u32),
+    ) -> anyhow::Result<()> {
+        emit_status(&app, &session_id, "connecting", None);
+
+        let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>(256);
+        let (resize_tx, resize_rx) = mpsc::channel::<(u32, u32)>(16);
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+
+        self.next_generation += 1;
+        let generation = self.next_generation;
+
+        self.sessions.insert(
+            session_id.clone(),
+            ActiveSession {
+                generation,
+                input_tx,
+                resize_tx,
+                cancel_tx: Some(cancel_tx),
+                handle: None,
+                sftp: None,
+                forwards: HashMap::new(),
+            },
+        );
+
+        let sid = session_id.clone();
+        let app_handle = app.clone();
+        tokio::spawn(async move {
+            let key_mismatch = Arc::new(parking_lot::Mutex::new(false));
+            let connected_at = Arc::new(std::sync::atomic::AtomicI64::new(0));
+            let log_host = host.clone();
+            let log_db = db.clone();
+            let result = run_session(
+                app_handle.clone(),
+                db,
+                connected_at.clone(),
+                manager.clone(),
+                sid.clone(),
+                generation,
+                host,
+                cols,
+                rows,
+                input_rx,
+                resize_rx,
+                cancel_rx,
+                key_mismatch.clone(),
+            )
+            .await;
+
+            manager.lock().await.on_session_ended(&sid, generation);
+
+            let started = connected_at.load(Ordering::SeqCst);
+            let entry = match (&result, started) {
+                (Err(err), 0) => crate::activity::entry(
+                    "connect_failed",
+                    &log_host,
+                    &sid,
+                    if *key_mismatch.lock() {
+                        "Server key changed".to_string()
+                    } else {
+                        err.to_string()
+                    },
+                ),
+                (result, started) => {
+                    let mut entry = crate::activity::entry(
+                        "disconnect",
+                        &log_host,
+                        &sid,
+                        match result {
+                            Ok(()) => "Session ended".to_string(),
+                            Err(err) => format!("Connection lost: {err}"),
+                        },
+                    );
+                    entry.status = Some(if result.is_ok() { "ok" } else { "error" }.into());
+                    entry.duration_secs = Some((chrono::Utc::now().timestamp() - started).max(0));
+                    entry
+                }
+            };
+            crate::activity::record(&log_db, entry);
+
+            if let Err(err) = result {
+                let message = if *key_mismatch.lock() {
+                    "HOST_KEY_CHANGED".to_string()
+                } else {
+                    err.to_string()
+                };
+                let _ = app_handle.emit(
+                    "terminal-status",
+                    TerminalStatusEvent {
+                        session_id: sid.clone(),
+                        status: "error".to_string(),
+                        error: Some(message),
+                    },
+                );
+            }
+        });
+
+        Ok(())
+    }
+
+    pub fn set_session_handle(
+        &mut self,
+        session_id: &str,
+        generation: u64,
+        handle: Arc<client::Handle<SshClientHandler>>,
+    ) {
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            if session.generation == generation {
+                session.handle = Some(handle);
+            }
+        }
+    }
+
+    pub fn on_session_ended(&mut self, session_id: &str, generation: u64) {
+        let matches = self
+            .sessions
+            .get(session_id)
+            .map(|s| s.generation == generation)
+            .unwrap_or(false);
+        if matches {
+            self.remove_session(session_id);
+        }
+    }
+
+    fn remove_session(&mut self, session_id: &str) {
+        if let Some(mut session) = self.sessions.remove(session_id) {
+            for (_, runtime) in session.forwards.drain() {
+                runtime.listening.store(false, Ordering::SeqCst);
+                runtime.task.abort();
+            }
+            if let Some(cancel_tx) = session.cancel_tx.take() {
+                let _ = cancel_tx.send(());
+            }
+        }
+    }
+
+    pub async fn write(&self, session_id: &str, data: Vec<u8>) -> anyhow::Result<()> {
+        let session = self
+            .sessions
+            .get(session_id)
+            .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+        session
+            .input_tx
+            .send(data)
+            .await
+            .map_err(|_| anyhow::anyhow!("Failed to send input to session"))?;
+        Ok(())
+    }
+
+    pub async fn resize(&self, session_id: &str, cols: u32, rows: u32) -> anyhow::Result<()> {
+        let session = self
+            .sessions
+            .get(session_id)
+            .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+        session
+            .resize_tx
+            .send((cols, rows))
+            .await
+            .map_err(|_| anyhow::anyhow!("Failed to resize session"))?;
+        Ok(())
+    }
+
+    pub fn disconnect(&mut self, session_id: &str) {
+        self.remove_session(session_id);
+        self.pending_hosts.remove(session_id);
+        self.session_hosts.remove(session_id);
+    }
+
+    pub fn disconnect_all(&mut self) {
+        let ids: Vec<String> = self
+            .sessions
+            .keys()
+            .cloned()
+            .chain(self.pending_hosts.keys().cloned())
+            .collect();
+        for id in ids {
+            self.disconnect(&id);
+        }
+    }
+
+    pub fn session_host(&self, session_id: &str) -> Option<Host> {
+        self.session_hosts.get(session_id).cloned()
+    }
+
+    pub fn session_handle(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<Arc<client::Handle<SshClientHandler>>> {
+        self.sessions
+            .get(session_id)
+            .and_then(|s| s.handle.clone())
+            .ok_or_else(|| anyhow::anyhow!("Session not connected"))
+    }
+
+    pub fn cached_sftp(&self, session_id: &str) -> Option<Arc<SftpSession>> {
+        self.sessions.get(session_id).and_then(|s| s.sftp.clone())
+    }
+
+    pub fn store_sftp(&mut self, session_id: &str, sftp: Arc<SftpSession>) {
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.sftp = Some(sftp);
+        }
+    }
+
+    pub fn clear_sftp(&mut self, session_id: &str) {
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.sftp = None;
+        }
+    }
+
+    fn register_forward(
+        &mut self,
+        session_id: &str,
+        runtime: ForwardRuntime,
+    ) -> anyhow::Result<()> {
+        let session = self
+            .sessions
+            .get_mut(session_id)
+            .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+        let forward_id = runtime.forward_id.clone();
+        if let Some(old) = session.forwards.insert(forward_id, runtime) {
+            old.listening.store(false, Ordering::SeqCst);
+            old.task.abort();
+        }
+        Ok(())
+    }
+
+    pub fn stop_forward(
+        &mut self,
+        session_id: &str,
+        forward_id: &str,
+    ) -> Option<PortForwardStatus> {
+        let session = self.sessions.get_mut(session_id)?;
+        let runtime = session.forwards.remove(forward_id)?;
+        runtime.listening.store(false, Ordering::SeqCst);
+        runtime.task.abort();
+        let mut status = runtime.to_status(session_id);
+        status.state = "stopped".to_string();
+        status.connections = 0;
+        status.error = None;
+        Some(status)
+    }
+
+    pub fn active_forwards(&self, session_id: &str) -> Vec<PortForwardStatus> {
+        self.sessions
+            .get(session_id)
+            .map(|s| {
+                s.forwards
+                    .values()
+                    .map(|runtime| runtime.to_status(session_id))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+pub async fn open_sftp(
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+) -> anyhow::Result<Arc<SftpSession>> {
+    let (cached, handle) = {
+        let mgr = manager.lock().await;
+        (mgr.cached_sftp(session_id), mgr.session_handle(session_id))
+    };
+
+    if let Some(sftp) = cached {
+        return Ok(sftp);
+    }
+
+    let handle = handle?;
+    let channel = handle.channel_open_session().await?;
+    channel.request_subsystem(true, "sftp").await?;
+    let sftp = Arc::new(SftpSession::new(channel.into_stream()).await?);
+
+    manager.lock().await.store_sftp(session_id, sftp.clone());
+    Ok(sftp)
+}
+
+pub async fn sftp_list_dir(
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+    path: Option<String>,
+) -> anyhow::Result<SftpListResult> {
+    let result = async {
+        let sftp = open_sftp(manager, session_id).await?;
+        let path = match path.clone() {
+            Some(p) if !p.is_empty() => p,
+            _ => sftp.canonicalize(".").await?,
+        };
+
+        let mut entries: Vec<FileEntry> = Vec::new();
+        for entry in sftp.read_dir(&path).await? {
+            let name = entry.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let metadata = entry.metadata();
+            entries.push(FileEntry {
+                name,
+                is_dir: entry.file_type().is_dir(),
+                size: metadata.size.unwrap_or(0),
+                mtime: metadata.mtime.map(|t| t as i64),
+            });
+        }
+
+        entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+
+        Ok::<SftpListResult, anyhow::Error>(SftpListResult { path, entries })
+    }
+    .await;
+
+    if result.is_err() {
+        // Cached SFTP channel may be stale after a reconnect; drop it so the
+        // next call re-opens a fresh one.
+        manager.lock().await.clear_sftp(session_id);
+    }
+
+    result
+}
+
+pub async fn sftp_download_file(
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+    remote_path: &str,
+    local_path: &str,
+) -> anyhow::Result<u64> {
+    let sftp = open_sftp(manager, session_id).await?;
+    let mut remote = sftp.open(remote_path).await?;
+    let mut local = tokio::fs::File::create(local_path).await?;
+    let bytes = tokio::io::copy(&mut remote, &mut local).await?;
+    Ok(bytes)
+}
+
+fn join_remote_path(base: &str, rel: &str) -> String {
+    if rel.is_empty() {
+        return base.to_string();
+    }
+    let base = base.trim_end_matches('/');
+    if base.is_empty() || base == "/" {
+        format!("/{rel}")
+    } else {
+        format!("{base}/{rel}")
+    }
+}
+
+/// Walk a local directory for SFTP upload. Skips symlinks so junctions / links
+/// cannot pull in paths outside the dropped folder. Relative paths use `/` for
+/// the remote side (SFTP always wants POSIX separators).
+async fn plan_local_dir_upload(
+    root: &std::path::Path,
+) -> anyhow::Result<(Vec<String>, Vec<(std::path::PathBuf, String, u64)>)> {
+    let mut dirs: Vec<String> = vec![String::new()];
+    let mut files: Vec<(std::path::PathBuf, String, u64)> = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        let mut entries = tokio::fs::read_dir(&dir)
+            .await
+            .map_err(|err| anyhow::anyhow!("Cannot read {}: {err}", dir.display()))?;
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            let file_type = entry.file_type().await?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|_| anyhow::anyhow!("Path escaped upload root: {}", path.display()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if file_type.is_dir() {
+                dirs.push(rel);
+                stack.push(path);
+            } else if file_type.is_file() {
+                let len = entry.metadata().await?.len();
+                files.push((path, rel, len));
+            }
+        }
+    }
+
+    // Parents before children so create_dir succeeds in order.
+    dirs.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+    Ok((dirs, files))
+}
+
+async fn ensure_remote_dir(sftp: &SftpSession, remote_dir: &str) -> anyhow::Result<()> {
+    if sftp.try_exists(remote_dir).await.unwrap_or(false) {
+        return Ok(());
+    }
+    sftp.create_dir(remote_dir)
+        .await
+        .map_err(|err| anyhow::anyhow!("Could not create remote directory {remote_dir}: {err}"))
+}
+
+async fn stream_local_file_to_sftp(
+    sftp: &SftpSession,
+    local_path: &std::path::Path,
+    remote_path: &str,
+    cancel: &AtomicBool,
+    mut on_chunk: impl FnMut(u64) -> anyhow::Result<()>,
+) -> anyhow::Result<u64> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut local = tokio::fs::File::open(local_path).await?;
+    let mut remote = sftp.create(remote_path).await?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut written = 0u64;
+
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            drop(remote);
+            let _ = sftp.remove_file(remote_path).await;
+            anyhow::bail!("Upload cancelled.");
+        }
+
+        let n = local.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        remote.write_all(&buf[..n]).await?;
+        written += n as u64;
+        on_chunk(written)?;
+    }
+
+    remote.shutdown().await?;
+    Ok(written)
+}
+
+pub async fn sftp_upload_file(
+    app: &AppHandle,
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+    local_path: &str,
+    remote_path: &str,
+    transfer_id: &str,
+) -> anyhow::Result<u64> {
+    let cancel = register_transfer_cancel(transfer_id);
+    let local = std::path::Path::new(local_path);
+    let display_name = local
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(local_path)
+        .to_string();
+
+    let result = async {
+        let meta = tokio::fs::metadata(local)
+            .await
+            .map_err(|err| anyhow::anyhow!("Cannot access {}: {err}", local.display()))?;
+
+        let sftp = open_sftp(manager, session_id).await?;
+
+        if meta.is_dir() {
+            let (dirs, files) = plan_local_dir_upload(local).await?;
+            let total: u64 = files.iter().map(|(_, _, len)| *len).sum();
+            let mut done = 0u64;
+            let mut last_emit = 0u64;
+            let mut current_name = display_name.clone();
+
+            emit_transfer_progress(
+                app,
+                &SftpTransferProgress {
+                    transfer_id: transfer_id.to_string(),
+                    session_id: session_id.to_string(),
+                    filename: current_name.clone(),
+                    bytes_done: 0,
+                    bytes_total: total,
+                    done: false,
+                    cancelled: false,
+                },
+            );
+
+            for rel in &dirs {
+                if cancel.load(Ordering::SeqCst) {
+                    anyhow::bail!("Upload cancelled.");
+                }
+                let remote_dir = join_remote_path(remote_path, rel);
+                ensure_remote_dir(&sftp, &remote_dir).await?;
+            }
+
+            for (path, rel, _len) in &files {
+                if cancel.load(Ordering::SeqCst) {
+                    anyhow::bail!("Upload cancelled.");
+                }
+                current_name = rel.clone();
+                let remote_file = join_remote_path(remote_path, rel);
+                let file_start = done;
+                let written = stream_local_file_to_sftp(
+                    sftp.as_ref(),
+                    path,
+                    &remote_file,
+                    cancel.as_ref(),
+                    |file_done| {
+                        done = file_start + file_done;
+                        if done == total || done.saturating_sub(last_emit) >= 256 * 1024 {
+                            last_emit = done;
+                            emit_transfer_progress(
+                                app,
+                                &SftpTransferProgress {
+                                    transfer_id: transfer_id.to_string(),
+                                    session_id: session_id.to_string(),
+                                    filename: current_name.clone(),
+                                    bytes_done: done,
+                                    bytes_total: total,
+                                    done: false,
+                                    cancelled: false,
+                                },
+                            );
+                        }
+                        Ok(())
+                    },
+                )
+                .await?;
+                done = file_start + written;
+            }
+
+            Ok(done)
+        } else {
+            let total = meta.len();
+            let mut last_emit = 0u64;
+
+            emit_transfer_progress(
+                app,
+                &SftpTransferProgress {
+                    transfer_id: transfer_id.to_string(),
+                    session_id: session_id.to_string(),
+                    filename: display_name.clone(),
+                    bytes_done: 0,
+                    bytes_total: total,
+                    done: false,
+                    cancelled: false,
+                },
+            );
+
+            let done = stream_local_file_to_sftp(
+                sftp.as_ref(),
+                local,
+                remote_path,
+                cancel.as_ref(),
+                |written| {
+                    if written == total || written.saturating_sub(last_emit) >= 256 * 1024 {
+                        last_emit = written;
+                        emit_transfer_progress(
+                            app,
+                            &SftpTransferProgress {
+                                transfer_id: transfer_id.to_string(),
+                                session_id: session_id.to_string(),
+                                filename: display_name.clone(),
+                                bytes_done: written,
+                                bytes_total: total,
+                                done: false,
+                                cancelled: false,
+                            },
+                        );
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok(done)
+        }
+    }
+    .await;
+
+    let cancelled = cancel.load(Ordering::SeqCst);
+    clear_transfer_cancel(transfer_id);
+
+    let (bytes_done, bytes_total, is_err) = match &result {
+        Ok(n) => (*n, *n, false),
+        Err(_) => (0, 0, true),
+    };
+    emit_transfer_progress(
+        app,
+        &SftpTransferProgress {
+            transfer_id: transfer_id.to_string(),
+            session_id: session_id.to_string(),
+            filename: display_name,
+            bytes_done: if is_err { 0 } else { bytes_done },
+            bytes_total: if is_err { 0 } else { bytes_total },
+            done: true,
+            cancelled,
+        },
+    );
+
+    result
+}
+
+const SFTP_TEXT_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+pub async fn sftp_read_text_file(
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+    remote_path: &str,
+) -> anyhow::Result<String> {
+    use tokio::io::AsyncReadExt;
+
+    let sftp = open_sftp(manager, session_id).await?;
+    let remote = sftp.open(remote_path).await?;
+    let mut buf = Vec::new();
+    remote
+        .take(SFTP_TEXT_MAX_BYTES + 1)
+        .read_to_end(&mut buf)
+        .await?;
+    if buf.len() as u64 > SFTP_TEXT_MAX_BYTES {
+        anyhow::bail!("File is larger than 2 MB - open it locally instead");
+    }
+    String::from_utf8(buf).map_err(|_| anyhow::anyhow!("File is not valid UTF-8 text"))
+}
+
+pub async fn sftp_write_text_file(
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+    remote_path: &str,
+    contents: &str,
+) -> anyhow::Result<u64> {
+    use tokio::io::AsyncWriteExt;
+
+    if contents.len() as u64 > SFTP_TEXT_MAX_BYTES {
+        anyhow::bail!("Content exceeds 2 MB limit");
+    }
+    let sftp = open_sftp(manager, session_id).await?;
+    let mut remote = sftp.create(remote_path).await?;
+    remote.write_all(contents.as_bytes()).await?;
+    remote.shutdown().await?;
+    Ok(contents.len() as u64)
+}
+
+pub async fn start_port_forward(
+    app: AppHandle,
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+    forward: PortForward,
+) -> anyhow::Result<()> {
+    let handle = manager.lock().await.session_handle(session_id)?;
+
+    let listener = TcpListener::bind(("127.0.0.1", forward.local_port as u16))
+        .await
+        .map_err(|err| anyhow::anyhow!("Cannot listen on port {}: {err}", forward.local_port))?;
+
+    let remote_host = forward.remote_host.clone();
+    let remote_port = forward.remote_port as u32;
+    let connections = Arc::new(AtomicUsize::new(0));
+    let listening = Arc::new(AtomicBool::new(true));
+    let last_error: Arc<parking_lot::Mutex<Option<String>>> =
+        Arc::new(parking_lot::Mutex::new(None));
+
+    let session_id_task = session_id.to_string();
+    let forward_id = forward.id.clone();
+    let label = forward.label.clone();
+    let local_port = forward.local_port;
+    let remote_host_status = forward.remote_host.clone();
+    let remote_port_status = forward.remote_port;
+    let connections_loop = connections.clone();
+    let listening_loop = listening.clone();
+    let last_error_loop = last_error.clone();
+    let app_loop = app.clone();
+
+    let make_status = {
+        let session_id = session_id_task.clone();
+        let forward_id = forward_id.clone();
+        let label = label.clone();
+        let remote_host_status = remote_host_status.clone();
+        let connections = connections.clone();
+        let listening = listening.clone();
+        let last_error = last_error.clone();
+        move || {
+            let n = connections.load(Ordering::SeqCst) as u32;
+            let is_listening = listening.load(Ordering::SeqCst);
+            let error = last_error.lock().clone();
+            let state = if !is_listening {
+                "failed"
+            } else if n > 0 {
+                "connected"
+            } else {
+                "listening"
+            };
+            PortForwardStatus {
+                session_id: session_id.clone(),
+                forward_id: forward_id.clone(),
+                label: label.clone(),
+                local_port,
+                remote_host: remote_host_status.clone(),
+                remote_port: remote_port_status,
+                state: state.to_string(),
+                connections: n,
+                error,
+            }
+        }
+    };
+
+    emit_forward_status(&app, &make_status());
+
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut tcp, peer)) = listener.accept().await else {
+                listening_loop.store(false, Ordering::SeqCst);
+                *last_error_loop.lock() = Some("Listener closed unexpectedly".to_string());
+                emit_forward_status(&app_loop, &{
+                    let n = connections_loop.load(Ordering::SeqCst) as u32;
+                    PortForwardStatus {
+                        session_id: session_id_task.clone(),
+                        forward_id: forward_id.clone(),
+                        label: label.clone(),
+                        local_port,
+                        remote_host: remote_host_status.clone(),
+                        remote_port: remote_port_status,
+                        state: "failed".to_string(),
+                        connections: n,
+                        error: last_error_loop.lock().clone(),
+                    }
+                });
+                break;
+            };
+
+            let handle = handle.clone();
+            let remote_host = remote_host.clone();
+            let connections = connections_loop.clone();
+            let listening = listening_loop.clone();
+            let last_error = last_error_loop.clone();
+            let app = app_loop.clone();
+            let session_id = session_id_task.clone();
+            let forward_id = forward_id.clone();
+            let label = label.clone();
+            let remote_host_status = remote_host_status.clone();
+
+            tokio::spawn(async move {
+                match handle
+                    .channel_open_direct_tcpip(
+                        remote_host,
+                        remote_port,
+                        peer.ip().to_string(),
+                        peer.port() as u32,
+                    )
+                    .await
+                {
+                    Ok(channel) => {
+                        *last_error.lock() = None;
+                        connections.fetch_add(1, Ordering::SeqCst);
+                        let n = connections.load(Ordering::SeqCst) as u32;
+                        emit_forward_status(
+                            &app,
+                            &PortForwardStatus {
+                                session_id: session_id.clone(),
+                                forward_id: forward_id.clone(),
+                                label: label.clone(),
+                                local_port,
+                                remote_host: remote_host_status.clone(),
+                                remote_port: remote_port_status,
+                                state: "connected".to_string(),
+                                connections: n,
+                                error: None,
+                            },
+                        );
+
+                        let mut stream = channel.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+
+                        let prev = connections.fetch_sub(1, Ordering::SeqCst);
+                        let n = prev.saturating_sub(1) as u32;
+                        if listening.load(Ordering::SeqCst) {
+                            emit_forward_status(
+                                &app,
+                                &PortForwardStatus {
+                                    session_id,
+                                    forward_id,
+                                    label,
+                                    local_port,
+                                    remote_host: remote_host_status,
+                                    remote_port: remote_port_status,
+                                    state: if n > 0 {
+                                        "connected".to_string()
+                                    } else {
+                                        "listening".to_string()
+                                    },
+                                    connections: n,
+                                    error: last_error.lock().clone(),
+                                },
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        let message = format!("Remote tunnel failed: {err}");
+                        *last_error.lock() = Some(message.clone());
+                        if listening.load(Ordering::SeqCst) {
+                            let n = connections.load(Ordering::SeqCst) as u32;
+                            emit_forward_status(
+                                &app,
+                                &PortForwardStatus {
+                                    session_id,
+                                    forward_id,
+                                    label,
+                                    local_port,
+                                    remote_host: remote_host_status,
+                                    remote_port: remote_port_status,
+                                    state: if n > 0 {
+                                        "connected".to_string()
+                                    } else {
+                                        "listening".to_string()
+                                    },
+                                    connections: n,
+                                    error: Some(message),
+                                },
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    let abort_handle = task.abort_handle();
+    let runtime = ForwardRuntime {
+        forward_id: forward.id.clone(),
+        label: forward.label.clone(),
+        local_port: forward.local_port,
+        remote_host: forward.remote_host.clone(),
+        remote_port: forward.remote_port,
+        task,
+        connections,
+        listening: listening.clone(),
+        last_error,
+    };
+
+    if let Err(err) = manager.lock().await.register_forward(session_id, runtime) {
+        listening.store(false, Ordering::SeqCst);
+        abort_handle.abort();
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_session(
+    app: AppHandle,
+    db: SharedDatabase,
+    connected_at: Arc<std::sync::atomic::AtomicI64>,
+    manager: SharedSshSessionManager,
+    session_id: String,
+    generation: u64,
+    host: Host,
+    mut cols: u32,
+    mut rows: u32,
+    mut input_rx: mpsc::Receiver<Vec<u8>>,
+    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut cancel_rx: oneshot::Receiver<()>,
+    key_mismatch: Arc<parking_lot::Mutex<bool>>,
+) -> anyhow::Result<()> {
+    let config = Arc::new(client::Config {
+        inactivity_timeout: Some(std::time::Duration::from_secs(3600)),
+        preferred: strict_ssh_preferences(),
+        ..Default::default()
+    });
+
+    let target_id = host.id.clone();
+    let make_handler = |hop: &Host, is_target: bool| {
+        Ok(SshClientHandler {
+            db: db.clone(),
+            app: app.clone(),
+            session_id: session_id.clone(),
+            hostname: hop.hostname.clone(),
+            port: hop.port,
+            key_mismatch: key_mismatch.clone(),
+            forward_agent: is_target && hop.id == target_id && hop.options.forward_agent,
+        })
+    };
+    let prompter = TerminalPrompter {
+        app: app.clone(),
+        session_id: session_id.clone(),
+    };
+    let log_app = app.clone();
+    let log_session = session_id.clone();
+    let log = move |line: String| emit_log(&log_app, &log_session, &line);
+    let chain = match super::connect::connect_chain(
+        &db,
+        &host,
+        config,
+        make_handler,
+        Some(&prompter),
+        &log,
+    )
+    .await
+    {
+        Ok(chain) => chain,
+        Err(err) => {
+            emit_log(&app, &session_id, &format!("Connection failed: {err}"));
+            return Err(err);
+        }
+    };
+    // Jump sessions carry the tunnel; keep them until this session ends.
+    let _jumps = chain.jumps;
+    let session = chain.session;
+    emit_log(&app, &session_id, "Authentication successful");
+    connected_at.store(chrono::Utc::now().timestamp(), Ordering::SeqCst);
+    crate::activity::record(
+        &db,
+        crate::activity::entry(
+            "connect",
+            &host,
+            &session_id,
+            match host.options.jump_host_id {
+                Some(_) => "Connected through a jump host".to_string(),
+                None => "Connected".to_string(),
+            },
+        ),
+    );
+
+    let session = Arc::new(session);
+
+    let mut reported_os = host.os_id.clone().unwrap_or_default();
+    if let Some(os_id) = detect_remote_os(&session).await {
+        if host.os_id.as_deref() != Some(os_id.as_str()) {
+            if db.lock().set_host_os_id(&host.id, &os_id).is_ok() {
+                reported_os = os_id;
+            }
+        } else {
+            reported_os = os_id;
+        }
+    }
+
+    let _ = db.lock().touch_host_connected(&host.id);
+    let _ = app.emit(
+        "host-os-updated",
+        HostOsUpdatedEvent {
+            host_id: host.id.clone(),
+            os_id: reported_os,
+        },
+    );
+
+    emit_log(&app, &session_id, "Opening shell...");
+    let mut channel = session.channel_open_session().await?;
+    request_pty(&mut channel, cols, rows).await?;
+    if host.options.forward_agent {
+        match channel.agent_forward(true).await {
+            Ok(()) => emit_log(&app, &session_id, "Agent forwarding on"),
+            Err(err) => emit_log(
+                &app,
+                &session_id,
+                &format!("Agent forwarding refused: {err}"),
+            ),
+        }
+    }
+    channel.request_shell(false).await?;
+    emit_log(&app, &session_id, "Shell ready");
+    if let Some(command) = host.options.startup_command.as_deref() {
+        let line = format!("{}\n", command.trim_end());
+        channel.data(line.as_bytes()).await?;
+        crate::activity::record(&db, {
+            let mut entry =
+                crate::activity::entry("command", &host, &session_id, command.to_string());
+            entry.source = Some("startup".into());
+            entry
+        });
+    }
+
+    manager
+        .lock()
+        .await
+        .set_session_handle(&session_id, generation, session.clone());
+
+    emit_status(&app, &session_id, "connected", None);
+
+    // Clean shell logout (Ctrl+D / exit) → "exited" (close tab, no reconnect).
+    // Cancel / dropped channel → "disconnected" (may reconnect).
+    let mut shell_exited = false;
+    loop {
+        tokio::select! {
+            _ = &mut cancel_rx => {
+                break;
+            }
+            maybe_msg = channel.wait() => {
+                match maybe_msg {
+                    Some(ChannelMsg::Data { data }) => {
+                        emit_output(&app, &session_id, data.as_ref());
+                    }
+                    Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        emit_output(&app, &session_id, data.as_ref());
+                    }
+                    Some(ChannelMsg::Eof) | Some(ChannelMsg::ExitStatus { .. }) => {
+                        shell_exited = true;
+                        break;
+                    }
+                    Some(ChannelMsg::Close) | None => {
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            maybe_input = input_rx.recv() => {
+                match maybe_input {
+                    Some(data) => {
+                        channel.data(&data[..]).await?;
+                    }
+                    None => break,
+                }
+            }
+            maybe_resize = resize_rx.recv() => {
+                if let Some((new_cols, new_rows)) = maybe_resize {
+                    cols = new_cols;
+                    rows = new_rows;
+                    channel.window_change(cols, rows, 0, 0).await?;
+                }
+            }
+        }
+    }
+
+    let _ = session
+        .disconnect(Disconnect::ByApplication, "Session closed", "en")
+        .await;
+
+    emit_status(
+        &app,
+        &session_id,
+        if shell_exited {
+            "exited"
+        } else {
+            "disconnected"
+        },
+        None,
+    );
+    Ok(())
+}
+
+fn emit_output(app: &AppHandle, session_id: &str, data: &[u8]) {
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data);
+    let _ = app.emit(
+        "terminal-output",
+        TerminalOutputEvent {
+            session_id: session_id.to_string(),
+            data: encoded,
+        },
+    );
+}
+
+async fn request_pty(
+    channel: &mut Channel<client::Msg>,
+    cols: u32,
+    rows: u32,
+) -> anyhow::Result<()> {
+    channel
+        .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
+        .await?;
+    Ok(())
+}
+
+async fn detect_remote_os(session: &client::Handle<SshClientHandler>) -> Option<String> {
+    let mut channel = session.channel_open_session().await.ok()?;
+    channel
+        .exec(
+            true,
+            "if [ -d /etc/pve ] || command -v pveversion >/dev/null 2>&1; then echo 'ID=proxmox'; fi; cat /etc/os-release 2>/dev/null; sw_vers -productName 2>/dev/null; uname -s",
+        )
+        .await
+        .ok()?;
+
+    let mut buf = Vec::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, channel.wait()).await {
+            Ok(Some(ChannelMsg::Data { ref data })) => buf.extend_from_slice(data),
+            Ok(Some(ChannelMsg::ExtendedData { ref data, .. })) => buf.extend_from_slice(data),
+            Ok(Some(ChannelMsg::Eof))
+            | Ok(Some(ChannelMsg::Close))
+            | Ok(Some(ChannelMsg::ExitStatus { .. }))
+            | Ok(None) => break,
+            Ok(Some(_)) => {}
+            Err(_) => break,
+        }
+    }
+
+    if buf.is_empty() {
+        return None;
+    }
+    parse_os_id(&String::from_utf8_lossy(&buf))
+}
+
+fn parse_os_id(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    // Proxmox VE is Debian-based; detect before falling through to ID=debian.
+    if lower.contains("id=proxmox")
+        || lower.lines().any(|l| {
+            let t = l.trim_start();
+            t.starts_with("pretty_name=") && t.contains("proxmox")
+        })
+    {
+        return Some("proxmox".into());
+    }
+
+    let mut id: Option<String> = None;
+    let mut id_like: Option<String> = None;
+
+    for line in raw.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("ID=") {
+            id = Some(value.trim_matches('"').trim().to_ascii_lowercase());
+        } else if let Some(value) = line.strip_prefix("ID_LIKE=") {
+            id_like = Some(value.trim_matches('"').trim().to_ascii_lowercase());
+        }
+    }
+
+    if let Some(id) = id {
+        return Some(normalize_os_id(&id));
+    }
+    if let Some(id_like) = id_like {
+        for token in id_like.split_whitespace() {
+            let normalized = normalize_os_id(token);
+            if normalized != "linux" {
+                return Some(normalized);
+            }
+        }
+    }
+
+    if lower.contains("mac os") || lower.contains("macos") || lower.contains("darwin") {
+        return Some("macos".into());
+    }
+    if lower.contains("freebsd") {
+        return Some("freebsd".into());
+    }
+    if lower.contains("openbsd") {
+        return Some("openbsd".into());
+    }
+    if lower.contains("windows") || lower.contains("mingw") || lower.contains("msys") {
+        return Some("windows".into());
+    }
+    if lower.contains("linux") {
+        return Some("linux".into());
+    }
+    None
+}
+
+fn normalize_os_id(id: &str) -> String {
+    match id {
+        "ubuntu" => "ubuntu",
+        "debian" => "debian",
+        "fedora" => "fedora",
+        "arch" | "archarm" | "endeavouros" | "manjaro" | "garuda" => "arch",
+        "centos" => "centos",
+        "rhel" | "redhat" => "rhel",
+        "rocky" => "rocky",
+        "almalinux" | "alma" => "alma",
+        "opensuse" | "opensuse-leap" | "opensuse-tumbleweed" | "sles" | "suse" => "opensuse",
+        "alpine" => "alpine",
+        "pop" | "pop-os" => "pop",
+        "linuxmint" | "mint" => "mint",
+        "kali" => "kali",
+        "amzn" | "amazon" | "amazonlinux" => "amazon",
+        "raspbian" | "raspberrypi" | "raspios" => "raspberry",
+        "gentoo" => "gentoo",
+        "void" => "void",
+        "nixos" => "nixos",
+        "nobara" => "nobara",
+        "proxmox" | "pve" => "proxmox",
+        other => other,
+    }
+    .to_string()
+}
+
+fn emit_log(app: &AppHandle, session_id: &str, message: &str) {
+    let _ = app.emit(
+        "connection-log",
+        ConnectionLogEvent {
+            session_id: session_id.to_string(),
+            message: message.to_string(),
+        },
+    );
+}
+
+fn emit_status(app: &AppHandle, session_id: &str, status: &str, error: Option<String>) {
+    let _ = app.emit(
+        "terminal-status",
+        TerminalStatusEvent {
+            session_id: session_id.to_string(),
+            status: status.to_string(),
+            error,
+        },
+    );
+}
+
+/// One-shot SSH + SFTP install of a public key into `~/.ssh/authorized_keys`.
+/// Skips the write when the key blob is already present.
+pub async fn install_authorized_key(
+    app: AppHandle,
+    db: SharedDatabase,
+    host: Host,
+    public_key_openssh: &str,
+) -> anyhow::Result<InstallPublicKeyResult> {
+    let identity = public_key_identity(public_key_openssh)
+        .ok_or_else(|| anyhow::anyhow!("Invalid public key format"))?;
+    let pubkey_line = public_key_openssh
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .ok_or_else(|| anyhow::anyhow!("Public key is empty"))?
+        .to_string();
+
+    if host.auth_type == "none" {
+        anyhow::bail!(
+            "Host has no login method. Add a password or another SSH key first, then install this public key."
+        );
+    }
+
+    let config = Arc::new(client::Config {
+        inactivity_timeout: Some(std::time::Duration::from_secs(60)),
+        preferred: strict_ssh_preferences(),
+        ..Default::default()
+    });
+
+    let session_id = format!("install-key-{}", Uuid::new_v4());
+    let key_mismatch = Arc::new(parking_lot::Mutex::new(false));
+
+    let make_handler = |hop: &Host, _is_target: bool| {
+        Ok(SshClientHandler {
+            db: db.clone(),
+            app: app.clone(),
+            session_id: session_id.clone(),
+            hostname: hop.hostname.clone(),
+            port: hop.port,
+            key_mismatch: key_mismatch.clone(),
+            forward_agent: false,
+        })
+    };
+    let chain = super::connect::connect_chain(&db, &host, config, make_handler, None, &|_| {})
+        .await
+        .map_err(|err| {
+            if *key_mismatch.lock() {
+                anyhow::anyhow!(
+                    "Host key mismatch - trust the new key from a normal connection first."
+                )
+            } else {
+                err
+            }
+        })?;
+    let _jumps = chain.jumps;
+    let session = chain.session;
+
+    let channel = session.channel_open_session().await?;
+    channel.request_subsystem(true, "sftp").await?;
+    let sftp = SftpSession::new(channel.into_stream()).await?;
+
+    let home = sftp
+        .canonicalize(".")
+        .await
+        .map_err(|err| anyhow::anyhow!("Could not resolve home directory: {err}"))?;
+
+    // Sanity-check the server-reported home before we write authorized_keys
+    // into it. A hostile / misconfigured SSH server can return any path from
+    // `canonicalize(".")`, and Azalea would happily create `.ssh/` and
+    // append a public key there. Refusing suspicious system directories
+    // keeps a rogue server from tricking us into writing keys under, say,
+    // /etc/skel/ or /var/lib/*.
+    if !looks_like_user_home(&home, &host.username) {
+        let _ = session
+            .disconnect(Disconnect::ByApplication, "Unexpected home directory", "en")
+            .await;
+        anyhow::bail!(
+            "Server returned an unexpected home directory ({home}). Refusing to install the key."
+        );
+    }
+
+    let ssh_dir = format!("{home}/.ssh");
+    let auth_keys_path = format!("{ssh_dir}/authorized_keys");
+
+    if !sftp.try_exists(&ssh_dir).await.unwrap_or(false) {
+        sftp.create_dir(&ssh_dir)
+            .await
+            .map_err(|err| anyhow::anyhow!("Could not create ~/.ssh: {err}"))?;
+    }
+
+    let existing = if sftp.try_exists(&auth_keys_path).await.unwrap_or(false) {
+        String::from_utf8(sftp.read(&auth_keys_path).await.unwrap_or_default()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    let already_present = existing.lines().any(|line| {
+        public_key_identity(line)
+            .map(|id| id == identity)
+            .unwrap_or(false)
+    });
+
+    if already_present {
+        let _ = session
+            .disconnect(Disconnect::ByApplication, "Key already present", "en")
+            .await;
+        return Ok(InstallPublicKeyResult {
+            status: "already_present".to_string(),
+            message: format!(
+                "Public key already on {}@{} - nothing to change.",
+                host.username, host.hostname
+            ),
+        });
+    }
+
+    let mut next = existing;
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next.push_str(&pubkey_line);
+    next.push('\n');
+
+    use tokio::io::AsyncWriteExt;
+    {
+        let mut file = sftp
+            .create(&auth_keys_path)
+            .await
+            .map_err(|err| anyhow::anyhow!("Could not write authorized_keys: {err}"))?;
+        file.write_all(next.as_bytes()).await?;
+        file.shutdown().await?;
+    }
+
+    let _ = session
+        .disconnect(Disconnect::ByApplication, "Key installed", "en")
+        .await;
+
+    Ok(InstallPublicKeyResult {
+        status: "installed".to_string(),
+        message: format!(
+            "Public key added to {}@{}:~/.ssh/authorized_keys",
+            host.username, host.hostname
+        ),
+    })
+}
+
+pub type SharedSshSessionManager = Arc<tokio::sync::Mutex<SshSessionManager>>;
+
+pub fn init_session_manager() -> SharedSshSessionManager {
+    Arc::new(tokio::sync::Mutex::new(SshSessionManager::new()))
+}

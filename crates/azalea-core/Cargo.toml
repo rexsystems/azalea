@@ -1,0 +1,65 @@
+[package]
+name = "azalea-core"
+version = "0.2.2"
+description = "Azalea's SSH, keys, sync, AI and voice backend, independent of the UI toolkit"
+authors = ["RexSystems"]
+license = "AGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.89"
+
+[build-dependencies]
+dotenvy = "0.15"
+
+[dependencies]
+sentry = { version = "0.36", default-features = false, features = ["backtrace", "contexts", "debug-images", "panic", "reqwest", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+keyring = { version = "3", features = [
+    "apple-native",
+    "windows-native",
+    "sync-secret-service",
+    "crypto-rust",
+] }
+uuid = { version = "1", features = ["v4"] }
+anyhow = "1"
+thiserror = "2"
+russh = "0.65.1"
+russh-sftp = "3"
+rsa = { version = "0.10.0-rc.18", features = ["encoding", "std"] }
+pkcs1 = { version = "0.8.0-rc.4", features = ["pem", "std"] }
+pkcs8 = { version = "0.11", features = ["pem", "std", "encryption"] }
+ssh-key = { version = "=0.7.0-rc.11", features = ["ed25519", "rsa", "ecdsa", "p256", "p384", "p521", "dsa", "encryption"] }
+base64 = "0.22"
+parking_lot = "0.12"
+chrono = "0.4"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+argon2 = "0.5"
+aes-gcm = "0.10"
+sha2 = "0.10"
+dotenvy = "0.15"
+aes = "0.9.3"
+cbc = { version = "0.2", features = ["alloc", "block-padding", "zeroize"] }
+hex = "0.4.3"
+p256 = { version = "0.14", features = ["pem", "pkcs8"] }
+p384 = { version = "0.14", features = ["pem", "pkcs8"] }
+p521 = { version = "0.14", features = ["pem", "pkcs8"] }
+hmac = "0.12"
+sha1 = "0.10"
+futures-util = "0.3.34"
+scraper = "0.24"
+rfd = { version = "0.15", default-features = false, features = ["tokio", "xdg-portal"] }
+open = "5"
+dirs = "6"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+cpal = "0.18.2"
+whisper-rs = { version = "0.16", default-features = false }
+md-5 = "0.10"
+portable-pty = "0.9"
+discord-rich-presence = "1.1"
+
+
