@@ -111,3 +111,8 @@ pub fn vscroll(id: impl Into<ElementId>, inner: Stateful<Div>, window: &mut Wind
     }
     out
 }
+
+/// The scroll handle `vscroll` keeps for `id`, to scroll it from code.
+pub fn vscroll_handle(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    window.use_keyed_state(id.into(), cx, |_, _| ScrollHandle::new()).read(cx).clone()
+}

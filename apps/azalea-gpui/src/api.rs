@@ -106,6 +106,12 @@ pub fn accounts_onboarded(app: &AppHandle) -> R<bool> {
 pub fn set_accounts_onboarded(app: &AppHandle, onboarded: bool) -> R<()> {
     c::accounts::set_accounts_onboarded(reg(app), onboarded)
 }
+pub async fn sync_browser_login(app: &AppHandle) -> R<()> {
+    c::sync::sync_browser_login(app.clone(), sync(app), reg(app), app.state::<c::sync::BrowserLoginState>()).await
+}
+pub async fn reauth_personal_cloud(app: &AppHandle) -> R<()> {
+    c::accounts::reauth_personal_cloud(app.clone(), reg(app), sync(app)).await
+}
 pub async fn sync_status(app: &AppHandle) -> R<SyncStatus> {
     c::sync::sync_status(sync(app), db(app)).await
 }

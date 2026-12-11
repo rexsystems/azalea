@@ -5,6 +5,7 @@ pub mod connect_screen;
 pub mod dialogs;
 pub mod host_drawer;
 pub mod popovers;
+pub mod sync_flow;
 pub mod keys;
 pub mod main_view;
 pub mod popout;

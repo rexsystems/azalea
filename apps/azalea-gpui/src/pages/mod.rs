@@ -33,6 +33,9 @@ pub struct Pages {
     pub snippets: snippets::SnippetsUi,
     pub logs: logs::LogsUi,
     pub popovers: crate::app::popovers::PopoverUi,
+    pub palette: crate::components::command_palette::PaletteUi,
+    /// openVaultDialog: Some(vault_exists) while the vault dialog is requested.
+    pub vault_dialog: Option<bool>,
     pub keys_clear_name: bool,
     pub keys_clear_passphrase: bool,
     pub keys_focus_passphrase: bool,
