@@ -711,7 +711,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .child(add),
         );
 
-    let mut root = div()
+    let root = div()
         .relative()
         .flex()
         .flex_col()
@@ -721,11 +721,17 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .bg(t.bg_base)
         .child(vscroll("keys-scroll", inner, window, cx).flex_1());
 
+    root.into_any_element()
+}
+
+/// The Keychain's dialogs, drawn over the whole window like `fixed inset-0`.
+pub fn dialogs(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+    let mut out = Vec::new();
     // Export private key confirmation.
     if let Some(target) = state.pages.keys.export_private_target.clone() {
         let weak = cx.entity().downgrade();
         let weak2 = weak.clone();
-        root = root.child(confirm_dialog(
+        out.push(confirm_dialog(
             &Confirm::new(
                 "Export private key?",
                 format!(
@@ -753,7 +759,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     if state.pages.keys.install_key_id.is_some() {
         let view = cx.entity();
         let view2 = view.clone();
-        root = root.child(select_host_dialog(
+        out.push(select_host_dialog(
             SelectHostProps {
                 id: "keys-install",
                 title: "Install public key on host".into(),
@@ -782,5 +788,5 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         ));
     }
 
-    root.into_any_element()
+    out
 }

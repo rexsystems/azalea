@@ -36,6 +36,27 @@ pub fn vscroll(id: impl Into<ElementId>, inner: Stateful<Div>, window: &mut Wind
         .min_h_0()
         .overflow_hidden()
         .child(inner.overflow_y_scroll().track_scroll(&handle).flex_1().min_h_0());
+    // The thumb is drawn from the last frame's layout. When this frame's
+    // layout changes whether or how far the content overflows, draw again so
+    // a stale thumb does not linger until the next input event.
+    {
+        let h = handle.clone();
+        let (max0, view0) = (max, view_h);
+        out = out.child(
+            canvas(
+                move |_: Bounds<Pixels>, window, _| {
+                    let shown = max0 > px(0.5) && view0 > px(0.);
+                    let now = h.max_offset().y > px(0.5) && h.bounds().size.height > px(0.);
+                    if shown != now || (now && ((h.max_offset().y - max0).abs() > px(0.5) || (h.bounds().size.height - view0).abs() > px(0.5))) {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0(),
+        );
+    }
     if max > px(0.5) && view_h > px(0.) {
         let content_h = view_h + max;
         let thumb_h = (view_h * (view_h / content_h)).max(px(20.));

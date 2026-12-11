@@ -1,6 +1,7 @@
 //! The pages behind the main navigation.
 
 pub mod home;
+pub mod hosts;
 pub mod keys;
 
 use gpui::{div, prelude::*, AnyElement, Context, IntoElement, Window};
@@ -26,6 +27,7 @@ pub struct Pages {
     pub auth_prompt_changed: bool,
     pub palette_opened: bool,
     pub keys: keys::KeysUi,
+    pub hosts: hosts::HostsUi,
     pub keys_clear_name: bool,
     pub keys_clear_passphrase: bool,
     pub keys_focus_passphrase: bool,
@@ -48,11 +50,11 @@ pub fn render_nav_page(state: &mut AppState, window: &mut Window, cx: &mut Conte
     let columns = crate::prefs::layout() == crate::prefs::LayoutId::Columns;
     let page = state.nav_page;
     if columns && page == NavPage::Home {
-        return placeholder("Hosts", cx);
+        return hosts::render(state, window, cx);
     }
     match page {
         NavPage::Home => home::render(state, window, cx),
-        NavPage::Hosts => placeholder("Hosts", cx),
+        NavPage::Hosts => hosts::render(state, window, cx),
         NavPage::Keys => keys::render(state, window, cx),
         NavPage::Snippets => placeholder("Snippets", cx),
         NavPage::Logs => placeholder("Logs", cx),

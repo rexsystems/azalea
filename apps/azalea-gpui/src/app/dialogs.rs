@@ -11,6 +11,17 @@ use crate::ui::style::Tw;
 
 pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
     let mut out = Vec::new();
+    // Page dialogs (`fixed inset-0` in the web app), only while their page shows.
+    if state.nav_page == crate::pages::NavPage::Keys {
+        out.extend(crate::pages::keys::dialogs(state, window, cx));
+    }
+    let hosts_shown = state.nav_page == crate::pages::NavPage::Hosts
+        || (state.nav_page == crate::pages::NavPage::Home && crate::prefs::layout() == crate::prefs::LayoutId::Columns);
+    if !hosts_shown {
+        state.pages.hosts.close_transient();
+    } else if let Some(el) = crate::pages::hosts::render_select_group(state, cx) {
+        out.push(el);
+    }
     if let Some(el) = render_prompt(state, window, cx) {
         out.push(el);
     }
