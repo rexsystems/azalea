@@ -88,6 +88,33 @@ pub async fn stop_forward(app: &AppHandle, session_id: String, forward_id: Strin
 pub async fn list_active_forwards(app: &AppHandle, session_id: String) -> R<Vec<PortForwardStatus>> {
     c::forwards::list_active_forwards(sessions(app), session_id).await
 }
+// ---------- batch commands ----------
+
+pub use azalea_core::sessions::batch::BatchEvent;
+
+/// run_batch_command: events arrive on `on_event` until the batch completes.
+pub async fn run_batch_command(
+    app: &AppHandle,
+    batch_id: String,
+    host_ids: Vec<String>,
+    command: String,
+    timeout_seconds: Option<u64>,
+    on_event: impl Fn(BatchEvent) + Send + Sync + 'static,
+) -> R<()> {
+    azalea_core::sessions::batch::run_batch_command(
+        db(app),
+        batch_id,
+        host_ids,
+        command,
+        timeout_seconds,
+        azalea_core::host::ipc::Channel::new(on_event),
+    )
+    .await
+}
+pub fn cancel_batch_command(batch_id: String) -> R<()> {
+    azalea_core::sessions::batch::cancel_batch_command(batch_id)
+}
+
 pub fn list_snippets(app: &AppHandle) -> R<Vec<Snippet>> {
     c::snippets::list_snippets(db(app))
 }

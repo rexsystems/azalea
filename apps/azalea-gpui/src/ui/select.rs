@@ -49,6 +49,7 @@ pub struct Select {
     compact: bool,
     prefer_top: bool,
     disabled: bool,
+    muted: Option<Hsla>,
     on_change: Option<OnChange>,
 }
 
@@ -63,6 +64,7 @@ pub fn select(id: impl Into<ElementId>, value: impl Into<SharedString>, options:
         compact: false,
         prefer_top: false,
         disabled: false,
+        muted: None,
         on_change: None,
     }
 }
@@ -88,6 +90,11 @@ impl Select {
         self.prefer_top = true;
         self
     }
+    /// `[--text-muted:…]` on the control.
+    pub fn muted(mut self, c: Hsla) -> Self {
+        self.muted = Some(c);
+        self
+    }
     pub fn disabled(mut self, d: bool) -> Self {
         self.disabled = d;
         self
@@ -107,7 +114,10 @@ fn leading(o: &SelectOption, size: f32, color: Hsla) -> Option<AnyElement> {
 
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = cx.az().clone();
+        let mut t = cx.az().clone();
+        if let Some(m) = self.muted {
+            t.text_muted = m;
+        }
         let open_state = window.use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()),
             cx,

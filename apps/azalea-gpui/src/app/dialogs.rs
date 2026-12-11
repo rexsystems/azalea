@@ -11,6 +11,10 @@ use crate::ui::style::Tw;
 
 pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
     let mut out = Vec::new();
+    // BatchCommandDialog comes first in the web tree, so later dialogs sit above it.
+    if let Some(el) = crate::components::batch_command::render(state, window, cx) {
+        out.push(el);
+    }
     // Page dialogs (`fixed inset-0` in the web app), only while their page shows.
     if state.nav_page == crate::pages::NavPage::Keys {
         out.extend(crate::pages::keys::dialogs(state, window, cx));

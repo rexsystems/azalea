@@ -202,3 +202,68 @@ pub fn set_log_typed(enabled: bool, cx: &mut App) {
     kv::set_flag("azalea-log-typed-commands", enabled);
     cx.refresh_windows();
 }
+
+// ---------- Batch commands (lib/batchSettings.ts) ----------
+
+pub const MAX_BATCH_TIMEOUT_MINUTES: u32 = 10080;
+const BATCH_KEY: &str = "azalea-batch-settings";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchSettings {
+    pub timeout_enabled: bool,
+    pub timeout_minutes: u32,
+}
+
+impl Default for BatchSettings {
+    fn default() -> Self {
+        Self { timeout_enabled: true, timeout_minutes: 60 }
+    }
+}
+
+pub fn valid_batch_timeout_minutes(value: f64) -> bool {
+    value.fract() == 0.0 && value >= 1.0 && value <= MAX_BATCH_TIMEOUT_MINUTES as f64
+}
+
+/// getStoredBatchSettings
+pub fn batch_settings() -> BatchSettings {
+    let parsed = kv::get(BATCH_KEY).and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let Some(serde_json::Value::Object(obj)) = parsed else {
+        return BatchSettings::default();
+    };
+    BatchSettings {
+        timeout_enabled: obj.get("timeoutEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        timeout_minutes: obj
+            .get("timeoutMinutes")
+            .and_then(|v| v.as_f64())
+            .filter(|m| valid_batch_timeout_minutes(*m))
+            .map(|m| m as u32)
+            .unwrap_or(60),
+    }
+}
+
+/// setStoredBatchSettings
+pub fn set_batch_settings(settings: BatchSettings, cx: &mut App) -> Result<(), String> {
+    if !valid_batch_timeout_minutes(settings.timeout_minutes as f64) {
+        return Err("Invalid batch timeout settings.".into());
+    }
+    kv::set_json(BATCH_KEY, &settings);
+    cx.refresh_windows();
+    Ok(())
+}
+
+/// batchTimeoutSeconds
+pub fn batch_timeout_seconds(settings: BatchSettings) -> Option<u64> {
+    settings.timeout_enabled.then(|| settings.timeout_minutes as u64 * 60)
+}
+
+/// batchTimeoutLabel
+pub fn batch_timeout_label(seconds: Option<u64>) -> String {
+    let Some(seconds) = seconds else { return "No timeout".into() };
+    let minutes = seconds / 60;
+    if minutes % 60 == 0 {
+        format!("{} hour{} per host", minutes / 60, if minutes == 60 { "" } else { "s" })
+    } else {
+        format!("{} minute{} per host", minutes, if minutes == 1 { "" } else { "s" })
+    }
+}

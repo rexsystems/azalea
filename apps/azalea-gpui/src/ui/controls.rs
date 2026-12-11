@@ -197,6 +197,8 @@ pub struct Checkbox {
     checked: bool,
     disabled: bool,
     compact: bool,
+    muted: Option<Hsla>,
+    styled: Option<Box<dyn FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>>>,
     on_change: Option<Box<dyn Fn(bool, &mut Window, &mut App)>>,
 }
 
@@ -208,11 +210,26 @@ pub fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, checke
         checked,
         disabled: false,
         compact: false,
+        muted: None,
+        styled: None,
         on_change: None,
     }
 }
 
 impl Checkbox {
+    /// `[--text-muted:…]` on the control: the description color.
+    pub fn muted(mut self, c: Hsla) -> Self {
+        self.muted = Some(c);
+        self
+    }
+    /// Extra classes on the button itself (padding, min height, …).
+    pub fn styled(
+        mut self,
+        f: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> + 'static,
+    ) -> Self {
+        self.styled = Some(Box::new(f));
+        self
+    }
     pub fn description(mut self, d: impl Into<SharedString>) -> Self {
         self.description = Some(d.into());
         self
@@ -267,7 +284,7 @@ impl RenderOnce for Checkbox {
                 div()
                     .mt_0p5()
                     .truncate()
-                    .text_color(t.text_muted)
+                    .text_color(self.muted.unwrap_or(t.text_muted))
                     .map(|d| if compact { d.text_px(11.) } else { d.text_xs_tw() })
                     .child(desc),
             );
@@ -276,6 +293,9 @@ impl RenderOnce for Checkbox {
             row = row.opacity(0.55).cursor_not_allowed();
         } else if let Some(f) = self.on_change {
             row = row.on_click(move |_, window, cx| f(!checked, window, cx));
+        }
+        if let Some(f) = self.styled {
+            row = f(row);
         }
         row.child(boxed).child(text)
     }

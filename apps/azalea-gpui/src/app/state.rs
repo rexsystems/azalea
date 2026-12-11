@@ -362,6 +362,7 @@ impl AppState {
 
     pub fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
         let core = crate::bridge::core(cx);
+        let previous = self.active_account.as_ref().map(|a| a.id.clone());
         match (api::list_accounts(&core), api::active_account(&core)) {
             (Ok(list), Ok(active)) => {
                 self.accounts = list;
@@ -371,6 +372,10 @@ impl AppState {
                 self.accounts = Vec::new();
                 self.active_account = None;
             }
+        }
+        // useEffect(() => setBatchHosts(null), [activeAccount?.id])
+        if self.active_account.as_ref().map(|a| a.id.clone()) != previous {
+            self.batch_hosts = None;
         }
         self.load_workspaces();
         cx.notify();

@@ -1,4 +1,5 @@
 pub mod account_switcher;
+pub mod batch_command;
 pub mod command_palette;
 pub mod context_menu;
 pub mod first_run;

@@ -34,6 +34,7 @@ pub struct Pages {
     pub logs: logs::LogsUi,
     pub popovers: crate::app::popovers::PopoverUi,
     pub palette: crate::components::command_palette::PaletteUi,
+    pub batch: crate::components::batch_command::BatchUi,
     /// openVaultDialog: Some(vault_exists) while the vault dialog is requested.
     pub vault_dialog: Option<bool>,
     pub keys_clear_name: bool,
