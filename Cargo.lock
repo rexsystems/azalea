@@ -762,6 +762,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "include_dir",
+ "markdown",
  "parking_lot",
  "regex",
  "reqwest",

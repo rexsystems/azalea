@@ -141,6 +141,7 @@ fn push_context(id: &str, bytes: &[u8]) {
 /// thread. Returns true when the UI should be told to repaint.
 pub fn feed(id: &str, bytes: &[u8]) -> bool {
     push_context(id, bytes);
+    crate::ai_command::tap_output(id, bytes);
     let Some(shared) = shared(id) else { return false };
     {
         let mut parser = shared.parser.lock();

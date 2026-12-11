@@ -38,6 +38,17 @@ impl SelectOption {
 
 type OnChange = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
+thread_local! {
+    /// Where an open menu was last painted (`[data-azalea-select-menu]`), so
+    /// a popover around a select can tell a click in the menu from one outside.
+    static MENU_BOUNDS: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+}
+
+/// True when `point` falls inside an open select menu.
+pub fn menu_hit(point: gpui::Point<Pixels>) -> bool {
+    MENU_BOUNDS.with(|m| m.get()).is_some_and(|b| b.contains(&point))
+}
+
 #[derive(IntoElement)]
 pub struct Select {
     id: ElementId,
@@ -278,6 +289,7 @@ impl RenderOnce for Select {
                                 *o = false;
                                 cx.notify();
                             });
+                            MENU_BOUNDS.with(|m| m.set(None));
                             if let Some(f) = &on_change {
                                 f(v.clone(), window, cx);
                             }
@@ -319,11 +331,13 @@ impl RenderOnce for Select {
                         if b.contains(&ev.position) {
                             return;
                         }
+                        MENU_BOUNDS.with(|m| m.set(None));
                         close2.update(cx, |o, cx| {
                             *o = false;
                             cx.notify();
                         });
                     })
+                    .child(canvas(|b, _, _| MENU_BOUNDS.with(|m| m.set(Some(b))), |_, _, _, _| {}).absolute().inset_0())
                     .children(items);
                 root = root.child(crate::ui::overlay::anchored_at(point(left, top), menu));
             }

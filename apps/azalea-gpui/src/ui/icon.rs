@@ -192,10 +192,11 @@ pub struct Icon {
     color: Option<Hsla>,
     spin: bool,
     pack: Option<IconPack>,
+    rotate: f32,
 }
 
 pub fn icon(name: IconName) -> Icon {
-    Icon { name, size: 18.0, stroke: 1.75, color: None, spin: false, pack: None }
+    Icon { name, size: 18.0, stroke: 1.75, color: None, spin: false, pack: None, rotate: 0.0 }
 }
 
 impl Icon {
@@ -214,6 +215,11 @@ impl Icon {
     /// Draw from this pack instead of the active one (the Settings previews).
     pub fn pack(mut self, pack: IconPack) -> Self {
         self.pack = Some(pack);
+        self
+    }
+    /// A fixed rotation in degrees (`rotate-180`).
+    pub fn rotate(mut self, degrees: f32) -> Self {
+        self.rotate = degrees;
         self
     }
     /// `animate-spin`, used on Loader2.
@@ -267,6 +273,8 @@ impl RenderOnce for Icon {
                     },
                 )
                 .into_any_element()
+        } else if self.rotate != 0.0 {
+            el.with_transformation(gpui::Transformation::rotate(gpui::radians(self.rotate.to_radians()))).into_any_element()
         } else {
             el.into_any_element()
         }

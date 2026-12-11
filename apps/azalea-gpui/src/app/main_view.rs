@@ -329,6 +329,7 @@ impl AppState {
     pub fn render_terminal_side_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut panels = Vec::new();
         panels.extend(self.render_file_browser(window, cx));
+        panels.extend(self.render_ai_panel(window, cx));
         panels
     }
 

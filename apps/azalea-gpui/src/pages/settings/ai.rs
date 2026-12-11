@@ -25,11 +25,11 @@ thread_local! {
 }
 
 #[derive(Default)]
-struct ModelsState {
+pub(crate) struct ModelsState {
     catalog: Option<(String, Vec<(String, String)>)>,
-    loading: bool,
-    error: Option<String>,
-    revision: u64,
+    pub(crate) loading: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) revision: u64,
     server_config: Option<Value>,
     /// The inputs the load effect last ran with.
     effect_key: Option<String>,
@@ -68,7 +68,7 @@ pub struct AiSettingsUi {
     web: WebUi,
 }
 
-fn models_for(prefs: &AiPrefs, m: &ModelsState) -> Vec<(String, String)> {
+pub(crate) fn models_for(prefs: &AiPrefs, m: &ModelsState) -> Vec<(String, String)> {
     let p = prefs.provider();
     let url = prefs.base_url();
     let scope = format!("{}:{}", prefs.provider_id, url);
@@ -132,12 +132,22 @@ impl AppState {
 
     /// The `useAiModels` load effect.
     fn ai_models_effect(&mut self, prefs: &AiPrefs, cx: &mut Context<Self>) {
+        self.ai_models_effect_for(prefs, |s| &mut s.pages.settings.ai.models, cx);
+    }
+
+    /// `useAiModels` for whichever view keeps `ModelsState` (settings, AI panel).
+    pub(crate) fn ai_models_effect_for(
+        &mut self,
+        prefs: &AiPrefs,
+        pick: fn(&mut AppState) -> &mut ModelsState,
+        cx: &mut Context<Self>,
+    ) {
         let p = prefs.provider();
         let url = prefs.base_url();
         let scope = format!("{}:{}", p.id, url);
         let selfhost = p.id == "selfhost_server";
-        let m = &mut self.pages.settings.ai.models;
         let account = if selfhost { self.active_account.as_ref().map(|a| a.id.clone()).unwrap_or_default() } else { String::new() };
+        let m = pick(self);
         let key = format!("{}|{}|{}|{}|{}", p.id, p.supports_model_list, scope, m.revision, account);
         if m.effect_key.as_deref() == Some(key.as_str()) {
             return;
@@ -172,13 +182,13 @@ impl AppState {
                 }
             };
             let _ = this.update(cx, |this, cx| {
-                if this.pages.settings.ai.models.seq != seq {
+                if pick(this).seq != seq {
                     return;
                 }
                 let mut result = result;
                 if let Ok((_, Some(config))) = &result {
                     let config = config.clone();
-                    this.pages.settings.ai.models.server_config = Some(config.clone());
+                    pick(this).server_config = Some(config.clone());
                     if config["enabled"].as_bool() != Some(true) {
                         result = Err(
                             "Error: AI is disabled on this server. Its administrator can enable it in the dashboard."
@@ -208,7 +218,7 @@ impl AppState {
                         result = Ok((models, None));
                     }
                 }
-                let m = &mut this.pages.settings.ai.models;
+                let m = pick(this);
                 match result {
                     Ok((models, _)) => {
                         if provider_id != "selfhost_server" {

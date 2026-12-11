@@ -2,7 +2,7 @@
 //! live in this file. Larger sections (sync, import, AI, voice, updates)
 //! have their own modules.
 
-mod ai;
+pub(crate) mod ai;
 mod import;
 mod mcp;
 mod sync;

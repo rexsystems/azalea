@@ -495,6 +495,37 @@ pub async fn ai_chat(
     Ok(result.content)
 }
 
+/// `aiChatStream`: deltas arrive on `on_event` until done or error.
+#[allow(clippy::too_many_arguments)]
+pub async fn ai_chat_stream(
+    app: &AppHandle,
+    request_id: String,
+    provider_id: String,
+    dialect: String,
+    base_url: String,
+    model: String,
+    messages: Vec<(String, String)>,
+    on_event: impl Fn(c::ai::AiStreamEvent) + Send + Sync + 'static,
+) -> R<()> {
+    let input: c::ai::AiChatInput = serde_json::from_value(serde_json::json!({
+        "providerId": provider_id,
+        "dialect": dialect,
+        "baseUrl": base_url,
+        "model": model,
+        "messages": messages.into_iter().map(|(role, content)| serde_json::json!({"role": role, "content": content})).collect::<Vec<_>>(),
+    }))
+    .map_err(|e| e.to_string())?;
+    c::ai::ai_chat_stream(
+        request_id,
+        input,
+        azalea_core::host::ipc::Channel::new(on_event),
+        ai_cancels(app),
+        sync(app),
+        accounts(app),
+    )
+    .await
+}
+
 // ---------- MCP (AI tools) ----------
 
 pub use azalea_core::mcp::{McpPrefs, McpStatus};

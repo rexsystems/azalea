@@ -2,6 +2,8 @@ pub mod account_switcher;
 pub mod batch_command;
 pub mod command_palette;
 pub mod context_menu;
+pub mod ai_markdown;
+pub mod ai_panel;
 pub mod file_browser;
 pub mod first_run;
 pub mod host_status;
