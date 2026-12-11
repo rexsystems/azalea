@@ -16,7 +16,10 @@ type Listener = std::net::TcpListener;
 static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
 
 fn endpoint(app: &AppHandle) -> PathBuf {
-    let dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir());
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(unix)]
     {
@@ -76,7 +79,9 @@ pub fn acquire(app: &AppHandle) -> bool {
 
 /// Shows the main window whenever another launch knocks.
 pub fn listen(cx: &mut App) {
-    let Some(listener) = LISTENER.lock().unwrap().take() else { return };
+    let Some(listener) = LISTENER.lock().unwrap().take() else {
+        return;
+    };
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
     std::thread::Builder::new()
         .name("azalea-single-instance".into())
@@ -95,7 +100,7 @@ pub fn listen(cx: &mut App) {
     cx.spawn(async move |cx| {
         use futures::StreamExt;
         while rx.next().await.is_some() {
-            let _ = cx.update(|cx| crate::app::show_main_window(cx));
+            cx.update(crate::app::show_main_window);
         }
     })
     .detach();

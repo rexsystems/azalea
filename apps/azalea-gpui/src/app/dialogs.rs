@@ -9,7 +9,11 @@ use crate::ui::field::{bare_input, field_frame, keyed_input, value};
 use crate::ui::overlay::{backdrop, confirm_dialog, dialog_panel};
 use crate::ui::style::Tw;
 
-pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+pub fn render_dialogs(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
     let mut out = Vec::new();
     // BatchCommandDialog comes first in the web tree, so later dialogs sit above it.
     if let Some(el) = crate::components::batch_command::render(state, window, cx) {
@@ -20,7 +24,8 @@ pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Contex
         out.extend(crate::pages::keys::dialogs(state, window, cx));
     }
     let hosts_shown = state.nav_page == crate::pages::NavPage::Hosts
-        || (state.nav_page == crate::pages::NavPage::Home && crate::prefs::layout() == crate::prefs::LayoutId::Columns);
+        || (state.nav_page == crate::pages::NavPage::Home
+            && crate::prefs::layout() == crate::prefs::LayoutId::Columns);
     if state.nav_page != crate::pages::NavPage::Logs && state.pages.logs.is_loaded() {
         state.pages.logs.reset();
     }
@@ -82,7 +87,11 @@ pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Contex
 }
 
 /// `<PromptDialog>`.
-fn render_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+fn render_prompt(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     let prompt = state.pending_prompt.as_ref()?;
     let t = cx.az().clone();
     let default = prompt.default_value.clone();
@@ -90,7 +99,11 @@ fn render_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<App
     let password = prompt.password;
     let input = keyed_input("prompt-input", window, cx, move |s| {
         let s = s.placeholder(placeholder).default_value(default);
-        if password { s.masked(true) } else { s }
+        if password {
+            s.masked(true)
+        } else {
+            s
+        }
     });
     if std::mem::take(&mut state.pages.prompt_opened) {
         crate::ui::field::focus(&input, window, cx);
@@ -99,7 +112,10 @@ fn render_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<App
     let enabled = !current.trim().is_empty();
     let title = prompt.title.clone();
     let message = prompt.message.clone();
-    let confirm_label = prompt.confirm_label.clone().unwrap_or_else(|| "Save".into());
+    let confirm_label = prompt
+        .confirm_label
+        .clone()
+        .unwrap_or_else(|| "Save".into());
     let submit_input = input.clone();
     let submit = move |this: &mut AppState, window: &mut Window, cx: &mut Context<AppState>| {
         let v = value(&submit_input, cx).trim().to_string();
@@ -114,26 +130,37 @@ fn render_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<App
     let s1 = submit.clone();
     let s2 = submit.clone();
     let panel = dialog_panel(24., cx)
-        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-            match ev.keystroke.key.as_str() {
-                "enter" => {
-                    cx.stop_propagation();
-                    s1(this, window, cx);
+        .capture_key_down(
+            cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                match ev.keystroke.key.as_str() {
+                    "enter" => {
+                        cx.stop_propagation();
+                        s1(this, window, cx);
+                    }
+                    "escape" => {
+                        cx.stop_propagation();
+                        this.pending_prompt = None;
+                        cx.notify();
+                    }
+                    _ => {}
                 }
-                "escape" => {
-                    cx.stop_propagation();
-                    this.pending_prompt = None;
-                    cx.notify();
-                }
-                _ => {}
-            }
-        }))
-        .child(div().text_base_tw().semibold().text_color(t.text).child(title))
-        .children(message.map(|m| div().mt_1().text_sm_tw().text_color(t.text_muted).child(m)))
+            }),
+        )
         .child(
             div()
-                .mt_4()
-                .child(field_frame(&input, window, cx).px_3p5().py_3().child(bare_input(&input, false).text_sm_tw())),
+                .text_base_tw()
+                .semibold()
+                .text_color(t.text)
+                .child(title),
+        )
+        .children(message.map(|m| div().mt_1().text_sm_tw().text_color(t.text_muted).child(m)))
+        .child(
+            div().mt_4().child(
+                field_frame(&input, window, cx)
+                    .px_3p5()
+                    .py_3()
+                    .child(bare_input(&input, false).text_sm_tw()),
+            ),
         )
         .child(
             div()
@@ -182,7 +209,11 @@ impl AppState {
 }
 
 /// `<SelectKeyDialog>`.
-fn render_select_key(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+fn render_select_key(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     use crate::ui::icon::{icon, IconName};
     let picker = state.key_picker.as_ref()?;
     let t = cx.az().clone();
@@ -196,47 +227,86 @@ fn render_select_key(state: &mut AppState, window: &mut Window, cx: &mut Context
             .child("No SSH keys in Keychain. Add a key, then connect again.")
             .into_any_element()
     } else {
-        let list = div().id("select-key-list").flex().flex_col().gap_2().children(keys.iter().map(|key| {
-            let id = key.id.clone();
-            div()
-                .id(gpui::ElementId::Name(format!("select-key-{}", key.id).into()))
-                .flex()
-                .w_full()
-                .items_center()
-                .gap_3()
-                .rounded_xl_tw()
-                .border_1()
-                .px_4()
-                .py_3()
-                .border_color(t.border_subtle)
-                .bg(t.bg_card)
-                .cursor_pointer()
-                .hover(move |s| s.bg(t.bg_card_hover))
-                .on_click(cx.listener(move |this, _, _, cx| this.resolve_key_picker(Some(id.clone()), cx)))
-                .child(icon(IconName::KeyRound).size(18.).color(t.accent))
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(key.name.clone()))
-                        .child(div().truncate().text_xs_tw().text_color(t.text_muted).child(key.fingerprint.clone())),
-                )
-        }));
+        let list = div()
+            .id("select-key-list")
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(keys.iter().map(|key| {
+                let id = key.id.clone();
+                div()
+                    .id(gpui::ElementId::Name(
+                        format!("select-key-{}", key.id).into(),
+                    ))
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    .rounded_xl_tw()
+                    .border_1()
+                    .px_4()
+                    .py_3()
+                    .border_color(t.border_subtle)
+                    .bg(t.bg_card)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(t.bg_card_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.resolve_key_picker(Some(id.clone()), cx)
+                    }))
+                    .child(icon(IconName::KeyRound).size(18.).color(t.accent))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm_tw()
+                                    .medium()
+                                    .text_color(t.text)
+                                    .child(key.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs_tw()
+                                    .text_color(t.text_muted)
+                                    .child(key.fingerprint.clone()),
+                            ),
+                    )
+            }));
         div()
             .mt_4()
             .max_h(crate::ui::r(16.))
             .flex()
             .flex_col()
-            .child(crate::ui::scroll::vscroll("select-key-scroll", list, window, cx))
+            .child(crate::ui::scroll::vscroll(
+                "select-key-scroll",
+                list,
+                window,
+                cx,
+            ))
             .into_any_element()
     };
     let panel = dialog_panel(28., cx)
         .rounded_2xl_tw()
         .border_color(t.border_subtle)
         .shadow(crate::ui::overlay::shadow_2xl(gpui::black().opacity(0.25)))
-        .child(div().text_base_tw().semibold().text_color(t.text).child("Choose SSH key"))
-        .child(div().mt_1().text_sm_tw().text_color(t.text_muted).child(format!(
+        .child(
+            div()
+                .text_base_tw()
+                .semibold()
+                .text_color(t.text)
+                .child("Choose SSH key"),
+        )
+        .child(
+            div()
+                .mt_1()
+                .text_sm_tw()
+                .text_color(t.text_muted)
+                .child(format!(
             "{host_name} has no key saved. Pick one to connect - it will be saved on this host."
-        )))
+        )),
+        )
         .child(body)
         .child(
             div().mt_5().flex().justify_end().child(
@@ -280,7 +350,9 @@ impl AppState {
 
     /// retryConnection
     pub fn retry_connection(&mut self, cx: &mut Context<Self>) {
-        let Some(err) = self.connection_error.take() else { return };
+        let Some(err) = self.connection_error.take() else {
+            return;
+        };
         let host = self.hosts.iter().find(|h| h.id == err.host_id).cloned();
         self.wake_busy = false;
         if !err.session_id.is_empty() {
@@ -294,35 +366,42 @@ impl AppState {
 
     /// tryPasswordAfterAuthFailure
     pub fn try_password_after_auth_failure(&mut self, cx: &mut Context<Self>) {
-        let Some(err) = self.connection_error.clone() else { return };
+        let Some(err) = self.connection_error.clone() else {
+            return;
+        };
         if err.host_id.is_empty() {
             return;
         }
-        let Some(host) = self.hosts.iter().find(|h| h.id == err.host_id).cloned() else { return };
-        let mut prompt = crate::app::state::PendingPrompt::new(format!("Password for {}", host.name), move |password, this, _, cx| {
-            let core = crate::bridge::core(cx);
-            let res = crate::api::update_host(
-                &core,
-                host.id.clone(),
-                crate::api::UpdateHostInput {
-                    password: Some(password),
-                    auth_type: Some("password".into()),
-                    ..Default::default()
-                },
-            );
-            match res {
-                Ok(updated) => {
-                    this.connection_error = None;
-                    this.wake_busy = false;
-                    if !err.session_id.is_empty() {
-                        this.close_tab(err.session_id.clone(), cx);
+        let Some(host) = self.hosts.iter().find(|h| h.id == err.host_id).cloned() else {
+            return;
+        };
+        let mut prompt = crate::app::state::PendingPrompt::new(
+            format!("Password for {}", host.name),
+            move |password, this, _, cx| {
+                let core = crate::bridge::core(cx);
+                let res = crate::api::update_host(
+                    &core,
+                    host.id.clone(),
+                    crate::api::UpdateHostInput {
+                        password: Some(password),
+                        auth_type: Some("password".into()),
+                        ..Default::default()
+                    },
+                );
+                match res {
+                    Ok(updated) => {
+                        this.connection_error = None;
+                        this.wake_busy = false;
+                        if !err.session_id.is_empty() {
+                            this.close_tab(err.session_id.clone(), cx);
+                        }
+                        this.refresh_hosts(cx);
+                        this.connect_host(updated, cx);
                     }
-                    this.refresh_hosts(cx);
-                    this.connect_host(updated, cx);
+                    Err(e) => this.set_status(crate::bridge::clean_err(e), cx),
                 }
-                Err(e) => this.set_status(crate::bridge::clean_err(e), cx),
-            }
-        });
+            },
+        );
         prompt.message = Some(
             "Key auth failed or no password is saved. Enter the SSH password to store it and retry. The key stays as a fallback.".into(),
         );
@@ -334,12 +413,18 @@ impl AppState {
 
     /// wakeAndRetry
     pub fn wake_and_retry(&mut self, cx: &mut Context<Self>) {
-        let Some(err) = self.connection_error.clone() else { return };
+        let Some(err) = self.connection_error.clone() else {
+            return;
+        };
         if self.wake_busy {
             return;
         }
-        let Some(host) = self.hosts.iter().find(|h| h.id == err.host_id).cloned() else { return };
-        let Some(mac) = host.mac_address.clone().filter(|m| !m.is_empty()) else { return };
+        let Some(host) = self.hosts.iter().find(|h| h.id == err.host_id).cloned() else {
+            return;
+        };
+        let Some(mac) = host.mac_address.clone().filter(|m| !m.is_empty()) else {
+            return;
+        };
         self.wake_busy = true;
         self.set_status(format!("Sending wake packet to {}…", host.name), cx);
         let broadcast = crate::util::wol_broadcast_for_host(&host.hostname);
@@ -349,9 +434,14 @@ impl AppState {
                 self.wake_busy = false;
             }
             Ok(()) => {
-                self.set_status(format!("Wake sent. Waiting for {} to come up…", host.name), cx);
+                self.set_status(
+                    format!("Wake sent. Waiting for {} to come up…", host.name),
+                    cx,
+                );
                 cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(std::time::Duration::from_millis(4500)).await;
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(4500))
+                        .await;
                     let _ = this.update(cx, |this, cx| {
                         this.connection_error = None;
                         if !err.session_id.is_empty() {
@@ -368,7 +458,9 @@ impl AppState {
     }
 
     fn can_wake_failed_host(&self) -> bool {
-        let Some(err) = &self.connection_error else { return false };
+        let Some(err) = &self.connection_error else {
+            return false;
+        };
         let has_mac = self
             .hosts
             .iter()
@@ -384,7 +476,11 @@ fn render_connection_error(state: &mut AppState, cx: &mut Context<AppState>) -> 
     let err = state.connection_error.clone()?;
     let open = state.viewing_terminal
         && state.active_tab_id.as_deref() == Some(err.session_id.as_str())
-        && !state.tabs.iter().find(|t| t.id == err.session_id).is_some_and(|t| t.had_connected);
+        && !state
+            .tabs
+            .iter()
+            .find(|t| t.id == err.session_id)
+            .is_some_and(|t| t.had_connected);
     if !open {
         return None;
     }
@@ -396,17 +492,32 @@ fn render_connection_error(state: &mut AppState, cx: &mut Context<AppState>) -> 
         .border_color(t.border_subtle)
         .px_5()
         .py_4()
-        .child(div().text_base_tw().semibold().text_color(t.danger).child("Connection failed"))
-        .child(div().mt_1().text_sm_tw().medium().text_color(t.text).child(err.host_name.clone()))
-        .child(div().mt_2().text_sm_tw().text_color(t.text_secondary).child(err.message.clone()));
-    if can_wake {
-        head = head.child(
+        .child(
             div()
-                .mt_3()
+                .text_base_tw()
+                .semibold()
+                .text_color(t.danger)
+                .child("Connection failed"),
+        )
+        .child(
+            div()
+                .mt_1()
                 .text_sm_tw()
-                .text_color(t.text_muted)
-                .child("The machine may be offline. Send a Wake-on-LAN packet if WoL is enabled on the NIC."),
+                .medium()
+                .text_color(t.text)
+                .child(err.host_name.clone()),
+        )
+        .child(
+            div()
+                .mt_2()
+                .text_sm_tw()
+                .text_color(t.text_secondary)
+                .child(err.message.clone()),
         );
+    if can_wake {
+        head = head.child(div().mt_3().text_sm_tw().text_color(t.text_muted).child(
+            "The machine may be offline. Send a Wake-on-LAN packet if WoL is enabled on the NIC.",
+        ));
     }
     let mut panel = div()
         .id("connection-error")
@@ -432,7 +543,14 @@ fn render_connection_error(state: &mut AppState, cx: &mut Context<AppState>) -> 
                 .overflow_y_scroll()
                 .px_5()
                 .py_3()
-                .child(div().mb_2().text_xs_tw().medium().text_color(t.text_muted).child("Log"))
+                .child(
+                    div()
+                        .mb_2()
+                        .text_xs_tw()
+                        .medium()
+                        .text_color(t.text_muted)
+                        .child("Log"),
+                )
                 .child(
                     div()
                         .rounded_lg_tw()
@@ -617,7 +735,11 @@ impl AppState {
 }
 
 /// `<AuthPromptDialog>`.
-fn render_auth_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+fn render_auth_prompt(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     if state.unknown_host_key.is_some() {
         return None;
     }
@@ -661,20 +783,31 @@ fn render_auth_prompt(state: &mut AppState, window: &mut Window, cx: &mut Contex
     let c2 = collect.clone();
     let mut form = div().mt_4().flex().flex_col().gap_3();
     for (i, field) in prompt.prompts.iter().enumerate() {
-        let label = field.prompt.trim().trim_end_matches(|c: char| c == ':' || c.is_whitespace()).to_string();
-        let label = if label.is_empty() { "Answer".to_string() } else { label };
+        let label = field
+            .prompt
+            .trim()
+            .trim_end_matches(|c: char| c == ':' || c.is_whitespace())
+            .to_string();
+        let label = if label.is_empty() {
+            "Answer".to_string()
+        } else {
+            label
+        };
         form = form.child(
             div()
                 .flex()
                 .flex_col()
                 .gap(gpui::px(6.75))
-                .child(div().text_sm_tw().medium().text_color(t.text_secondary).child(label))
                 .child(
-                    field_frame(&inputs[i], window, cx)
-                        .px_3p5()
-                        .py_2p5()
-                        .child(crate::ui::field::input_slot(bare_input(&inputs[i], false).text_sm_tw())),
-                ),
+                    div()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text_secondary)
+                        .child(label),
+                )
+                .child(field_frame(&inputs[i], window, cx).px_3p5().py_2p5().child(
+                    crate::ui::field::input_slot(bare_input(&inputs[i], false).text_sm_tw()),
+                )),
         );
     }
     form = form.child(
@@ -700,20 +833,34 @@ fn render_auth_prompt(state: &mut AppState, window: &mut Window, cx: &mut Contex
             ),
     );
     let panel = dialog_panel(24., cx)
-        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
-            "enter" => {
-                cx.stop_propagation();
-                let answers = c1(cx);
-                this.answer_auth_prompt(Some(answers), cx);
+        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+            match ev.keystroke.key.as_str() {
+                "enter" => {
+                    cx.stop_propagation();
+                    let answers = c1(cx);
+                    this.answer_auth_prompt(Some(answers), cx);
+                }
+                "escape" => {
+                    cx.stop_propagation();
+                    this.answer_auth_prompt(None, cx);
+                }
+                _ => {}
             }
-            "escape" => {
-                cx.stop_propagation();
-                this.answer_auth_prompt(None, cx);
-            }
-            _ => {}
         }))
-        .child(div().text_base_tw().semibold().text_color(t.text).child(title))
-        .child(div().mt_1().text_sm_tw().text_color(t.text_muted).child(instructions))
+        .child(
+            div()
+                .text_base_tw()
+                .semibold()
+                .text_color(t.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .mt_1()
+                .text_sm_tw()
+                .text_color(t.text_muted)
+                .child(instructions),
+        )
         .child(form);
     let weak = cx.entity().downgrade();
     Some(backdrop(

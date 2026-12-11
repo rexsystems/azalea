@@ -4,13 +4,7 @@
 //! and gives back a future GPUI can await. Backend events arrive on a channel
 //! and are fanned out to listeners registered with [`listen`].
 
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    future::Future,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::RefCell, collections::HashMap, future::Future, rc::Rc, sync::Arc};
 
 use azalea_core::host::{async_runtime, AppHandle, HostBackend};
 use futures::{channel::mpsc, StreamExt};
@@ -46,14 +40,18 @@ impl HostBackend for GpuiBackend {
         // Output goes straight into the terminal on this thread; the UI only
         // hears that it has something new to paint.
         if event == "terminal-output" {
-            if let (Some(id), Some(data)) = (payload["session_id"].as_str(), payload["data"].as_str()) {
+            if let (Some(id), Some(data)) =
+                (payload["session_id"].as_str(), payload["data"].as_str())
+            {
                 if crate::terminal::feed(id, &crate::util::b64_decode(data)) {
                     let _ = self.tx.unbounded_send(ShellMsg::TermDirty(id.to_string()));
                 }
             }
             return;
         }
-        let _ = self.tx.unbounded_send(ShellMsg::Emit(event.to_string(), payload));
+        let _ = self
+            .tx
+            .unbounded_send(ShellMsg::Emit(event.to_string(), payload));
     }
     fn show_main_window(&self) {
         let _ = self.tx.unbounded_send(ShellMsg::ShowMain);
@@ -62,7 +60,9 @@ impl HostBackend for GpuiBackend {
         let _ = self.tx.unbounded_send(ShellMsg::Exit(code));
     }
     fn set_tray(&self, visible: bool, tooltip: &str) {
-        let _ = self.tx.unbounded_send(ShellMsg::SetTray(visible, tooltip.to_string()));
+        let _ = self
+            .tx
+            .unbounded_send(ShellMsg::SetTray(visible, tooltip.to_string()));
     }
 }
 
@@ -109,8 +109,14 @@ pub fn listen(event: &str, f: impl Fn(&Value, &mut App) + 'static) -> Listen {
         let mut bus = bus.borrow_mut();
         bus.next_id += 1;
         let id = bus.next_id;
-        bus.listeners.entry(event.to_string()).or_default().push((id, Rc::new(f)));
-        Listen { event: event.to_string(), id }
+        bus.listeners
+            .entry(event.to_string())
+            .or_default()
+            .push((id, Rc::new(f)));
+        Listen {
+            event: event.to_string(),
+            id,
+        }
     })
 }
 
@@ -138,7 +144,7 @@ pub fn install(app: &AppHandle, cx: &mut App, on_shell: ShellHandler) {
     cx.set_global(Core { app: app.clone() });
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(msg) = rx.next().await {
-            let _ = cx.update(|cx| match msg {
+            cx.update(|cx| match msg {
                 ShellMsg::Emit(event, payload) => dispatch(&event, &payload, cx),
                 ShellMsg::TermDirty(id) => crate::terminal::on_dirty(&id, cx),
                 ShellMsg::TermEvent(id, ev) => crate::terminal::on_event(&id, ev, cx),
@@ -150,6 +156,15 @@ pub fn install(app: &AppHandle, cx: &mut App, on_shell: ShellHandler) {
 }
 
 /// Runs a future on the backend runtime and returns its output.
+/// Starts a backend task without waiting for its result.
+pub fn detach<F, T>(future: F)
+where
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    drop(async_runtime::spawn(future));
+}
+
 pub fn run<F, T>(future: F) -> impl Future<Output = T> + 'static
 where
     F: Future<Output = T> + Send + 'static,
@@ -172,5 +187,7 @@ where
 /// `String(err).replace(/^Error:\s*/, "")` from the web front end.
 pub fn clean_err(err: impl std::fmt::Display) -> String {
     let s = err.to_string();
-    s.strip_prefix("Error:").map(|r| r.trim_start().to_string()).unwrap_or(s)
+    s.strip_prefix("Error:")
+        .map(|r| r.trim_start().to_string())
+        .unwrap_or(s)
 }

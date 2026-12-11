@@ -1,7 +1,7 @@
 //! CommandPalette.tsx: the Ctrl+/ command menu.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, Entity, IntoElement, Window};
 use gpui::Focusable;
+use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, Entity, IntoElement, Window};
 use gpui_component::input::InputState;
 
 use crate::api::AccountKind;
@@ -48,7 +48,14 @@ fn item(
     icon: IconName,
     keywords: impl Into<String>,
 ) -> Item {
-    Item { id, label: label.into(), description: Some(description.into()), group, icon, keywords: keywords.into() }
+    Item {
+        id,
+        label: label.into(),
+        description: Some(description.into()),
+        group,
+        icon,
+        keywords: keywords.into(),
+    }
 }
 
 fn matches(item: &Item, query: &str) -> bool {
@@ -63,7 +70,10 @@ fn matches(item: &Item, query: &str) -> bool {
         item.group
     )
     .to_lowercase();
-    query.to_lowercase().split_whitespace().all(|part| hay.contains(part))
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|part| hay.contains(part))
 }
 
 #[derive(Default)]
@@ -77,8 +87,22 @@ pub struct PaletteUi {
 impl AppState {
     fn palette_items(&self) -> Vec<Item> {
         let mut nav = vec![
-            item(PaletteAction::NavHome, "Home", "Home screen", "Navigate", IconName::Home, "dashboard start"),
-            item(PaletteAction::NavHosts, "Hosts", "SSH hosts list", "Navigate", IconName::Server, "servers ssh"),
+            item(
+                PaletteAction::NavHome,
+                "Home",
+                "Home screen",
+                "Navigate",
+                IconName::Home,
+                "dashboard start",
+            ),
+            item(
+                PaletteAction::NavHosts,
+                "Hosts",
+                "SSH hosts list",
+                "Navigate",
+                IconName::Server,
+                "servers ssh",
+            ),
             item(
                 PaletteAction::NavLogs,
                 "Logs",
@@ -87,8 +111,22 @@ impl AppState {
                 IconName::Clock,
                 "history activity audit last connection commands",
             ),
-            item(PaletteAction::NavKeys, "Keychain", "SSH keys on this device", "Navigate", IconName::KeyRound, "keys ssh identity"),
-            item(PaletteAction::NavSnippets, "Snippets", "Saved commands", "Navigate", IconName::FileCode, "commands saved shell"),
+            item(
+                PaletteAction::NavKeys,
+                "Keychain",
+                "SSH keys on this device",
+                "Navigate",
+                IconName::KeyRound,
+                "keys ssh identity",
+            ),
+            item(
+                PaletteAction::NavSnippets,
+                "Snippets",
+                "Saved commands",
+                "Navigate",
+                IconName::FileCode,
+                "commands saved shell",
+            ),
             item(
                 PaletteAction::NavSettings,
                 "Settings",
@@ -105,12 +143,34 @@ impl AppState {
         let signed_in = self.sync_status.as_ref().is_some_and(|s| s.logged_in);
         let kind = self.active_account.as_ref().map(|a| a.kind.clone());
         let can_sign_in = !signed_in
-            && matches!(kind, Some(AccountKind::Selfhost | AccountKind::Gdrive | AccountKind::Onedrive | AccountKind::Dropbox));
+            && matches!(
+                kind,
+                Some(
+                    AccountKind::Selfhost
+                        | AccountKind::Gdrive
+                        | AccountKind::Onedrive
+                        | AccountKind::Dropbox
+                )
+            );
         let selfhost = matches!(kind, Some(AccountKind::Selfhost));
 
         let mut actions = vec![
-            item(PaletteAction::NewHost, "New host", "Add an SSH server", "Actions", IconName::Plus, "add create server"),
-            item(PaletteAction::NewGroup, "New group", "Organize hosts", "Actions", IconName::Folder, "folder organize"),
+            item(
+                PaletteAction::NewHost,
+                "New host",
+                "Add an SSH server",
+                "Actions",
+                IconName::Plus,
+                "add create server",
+            ),
+            item(
+                PaletteAction::NewGroup,
+                "New group",
+                "Organize hosts",
+                "Actions",
+                IconName::Folder,
+                "folder organize",
+            ),
             item(
                 PaletteAction::LocalTerminal,
                 "Local terminal",
@@ -123,7 +183,11 @@ impl AppState {
         if can_sign_in {
             actions.push(item(
                 PaletteAction::SignIn,
-                if selfhost { "Connect self-hosted account" } else { "Sign in with browser" },
+                if selfhost {
+                    "Connect self-hosted account"
+                } else {
+                    "Sign in with browser"
+                },
                 if selfhost {
                     "Email and password for your sync server"
                 } else {
@@ -146,14 +210,23 @@ impl AppState {
             )
         });
         let hosts = self.hosts.iter().map(|h| {
-            let port = if h.port != 22 { format!(":{}", h.port) } else { String::new() };
+            let port = if h.port != 22 {
+                format!(":{}", h.port)
+            } else {
+                String::new()
+            };
             item(
                 PaletteAction::Host(h.id.clone()),
                 h.name.clone(),
                 format!("{}@{}{}", h.username, h.hostname, port),
                 "Hosts",
                 IconName::Server,
-                format!("{} {} {}", h.hostname, h.username, h.os_id.clone().unwrap_or_default()),
+                format!(
+                    "{} {} {}",
+                    h.hostname,
+                    h.username,
+                    h.os_id.clone().unwrap_or_default()
+                ),
             )
         });
         let keys = self.keys.iter().map(|k| {
@@ -166,7 +239,12 @@ impl AppState {
                 format!("{} {}", k.fingerprint, k.key_type),
             )
         });
-        nav.into_iter().chain(actions).chain(workspaces).chain(hosts).chain(keys).collect()
+        nav.into_iter()
+            .chain(actions)
+            .chain(workspaces)
+            .chain(hosts)
+            .chain(keys)
+            .collect()
     }
 
     pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,7 +266,12 @@ impl AppState {
     }
 
     /// handleCommandPaletteAction
-    pub fn handle_palette_action(&mut self, id: PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn handle_palette_action(
+        &mut self,
+        id: PaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match id {
             PaletteAction::NavHome => self.navigate(NavPage::Home, window, cx),
             PaletteAction::NavHosts => self.navigate(NavPage::Hosts, window, cx),
@@ -223,7 +306,11 @@ impl AppState {
     }
 }
 
-pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+pub fn render(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     if !state.command_palette_open {
         return None;
     }
@@ -233,7 +320,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .palette
         .input
         .get_or_insert_with(|| {
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search hosts, workspaces, keys, actions…"))
+            cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Search hosts, workspaces, keys, actions…")
+            })
         })
         .clone();
     if std::mem::take(&mut state.pages.palette_opened) {
@@ -248,7 +337,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         state.pages.palette.active_index = 0;
     }
     let trimmed = query.trim().to_string();
-    let flat: Vec<Item> = state.palette_items().into_iter().filter(|i| matches(i, &trimmed)).collect();
+    let flat: Vec<Item> = state
+        .palette_items()
+        .into_iter()
+        .filter(|i| matches(i, &trimmed))
+        .collect();
     let active_index = state.pages.palette.active_index;
 
     // Group in first-seen order.
@@ -336,7 +429,13 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                             .text_color(if active { t.accent } else { t.text_muted })
                             .child(icon(it.icon).size(16.)),
                     );
-                let mut text = div().min_w_0().flex_1().child(div().truncate().text_sm_tw().medium().child(it.label.clone()));
+                let mut text = div().min_w_0().flex_1().child(
+                    div()
+                        .truncate()
+                        .text_sm_tw()
+                        .medium()
+                        .child(it.label.clone()),
+                );
                 if let Some(desc) = &it.description {
                     text = text.child(
                         div()
@@ -379,36 +478,42 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .bg(t.bg_panel)
         .shadow(crate::ui::shadow_2xl(rgba8(0, 0, 0, 0.25)))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-            match ev.keystroke.key.as_str() {
-                "escape" => {
-                    cx.stop_propagation();
-                    this.close_palette(window, cx);
-                }
-                "down" => {
-                    cx.stop_propagation();
-                    let p = &mut this.pages.palette;
-                    p.active_index = if n == 0 { 0 } else { (p.active_index + 1) % n };
-                    p.scroll_to_active = true;
-                    cx.notify();
-                }
-                "up" => {
-                    cx.stop_propagation();
-                    let p = &mut this.pages.palette;
-                    p.active_index = if n == 0 { 0 } else { (p.active_index + n - 1) % n };
-                    p.scroll_to_active = true;
-                    cx.notify();
-                }
-                "enter" => {
-                    cx.stop_propagation();
-                    if let Some(id) = flat_ids.get(this.pages.palette.active_index).cloned() {
-                        this.handle_palette_action(id, window, cx);
+        .capture_key_down(
+            cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                match ev.keystroke.key.as_str() {
+                    "escape" => {
+                        cx.stop_propagation();
                         this.close_palette(window, cx);
                     }
+                    "down" => {
+                        cx.stop_propagation();
+                        let p = &mut this.pages.palette;
+                        p.active_index = if n == 0 { 0 } else { (p.active_index + 1) % n };
+                        p.scroll_to_active = true;
+                        cx.notify();
+                    }
+                    "up" => {
+                        cx.stop_propagation();
+                        let p = &mut this.pages.palette;
+                        p.active_index = if n == 0 {
+                            0
+                        } else {
+                            (p.active_index + n - 1) % n
+                        };
+                        p.scroll_to_active = true;
+                        cx.notify();
+                    }
+                    "enter" => {
+                        cx.stop_propagation();
+                        if let Some(id) = flat_ids.get(this.pages.palette.active_index).cloned() {
+                            this.handle_palette_action(id, window, cx);
+                            this.close_palette(window, cx);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
-        }))
+            }),
+        )
         .child(
             div()
                 .flex()
@@ -418,7 +523,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .border_color(t.border_subtle)
                 .px_4()
                 .py_3()
-                .child(div().text_color(t.text_muted).child(icon(IconName::Search).size(18.)))
+                .child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(icon(IconName::Search).size(18.)),
+                )
                 .child(
                     div()
                         .min_w_0()
@@ -477,7 +586,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .px_4()
                 .pt(top)
                 .bg(rgba8(0, 0, 0, 0.55))
-                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| this.close_palette(window, cx)))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
+                )
                 .child(panel),
         )
         .with_priority(3)

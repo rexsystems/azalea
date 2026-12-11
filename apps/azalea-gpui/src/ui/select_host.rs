@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, ElementId, Focusable, KeyDownEvent, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ElementId, Focusable, KeyDownEvent, SharedString, Window,
+};
 
 use crate::api::Host;
 use crate::components::host_status::host_avatar;
@@ -49,11 +51,22 @@ const SEARCH_THRESHOLD: usize = 6;
 pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.az().clone();
     let hide = prefs::hide_host_addresses();
-    let query_state = keyed_input(ElementId::Name(format!("{}-q", p.id).into()), window, cx, |s| {
-        s.placeholder("Search by name, user or address")
-    });
-    let active_state = window.use_keyed_state(ElementId::Name(format!("{}-active", p.id).into()), cx, |_, _| 0usize);
-    let opened = window.use_keyed_state(ElementId::Name(format!("{}-opened", p.id).into()), cx, |_, _| false);
+    let query_state = keyed_input(
+        ElementId::Name(format!("{}-q", p.id).into()),
+        window,
+        cx,
+        |s| s.placeholder("Search by name, user or address"),
+    );
+    let active_state = window.use_keyed_state(
+        ElementId::Name(format!("{}-active", p.id).into()),
+        cx,
+        |_, _| 0usize,
+    );
+    let opened = window.use_keyed_state(
+        ElementId::Name(format!("{}-opened", p.id).into()),
+        cx,
+        |_, _| false,
+    );
 
     let show_sessions = !p.sessions.is_empty() && p.on_select_session.is_some();
     let total = if show_sessions { p.sessions.len() } else { 0 } + p.hosts.len();
@@ -67,11 +80,15 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
     }
     let q = value(&query_state, cx).trim().to_lowercase();
     let inc = |v: &str| v.to_lowercase().contains(&q);
-    let session_entries: Vec<Entry> = if show_sessions { p.sessions.clone() } else { Vec::new() }
-        .into_iter()
-        .filter(|s| q.is_empty() || inc(&s.title) || inc(&s.subtitle))
-        .map(Entry::Session)
-        .collect();
+    let session_entries: Vec<Entry> = if show_sessions {
+        p.sessions.clone()
+    } else {
+        Vec::new()
+    }
+    .into_iter()
+    .filter(|s| q.is_empty() || inc(&s.title) || inc(&s.subtitle))
+    .map(Entry::Session)
+    .collect();
     let mut hosts: Vec<Host> = p
         .hosts
         .iter()
@@ -91,7 +108,10 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
             .then_with(|| crate::util::locale_cmp(&a.name, &b.name))
     });
     let n_sessions = session_entries.len();
-    let entries: Vec<Entry> = session_entries.into_iter().chain(hosts.into_iter().map(Entry::Host)).collect();
+    let entries: Vec<Entry> = session_entries
+        .into_iter()
+        .chain(hosts.into_iter().map(Entry::Host))
+        .collect();
     let mut active = *active_state.read(cx);
     if active >= entries.len().max(1) {
         active = entries.len().saturating_sub(1);
@@ -101,19 +121,20 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
     let on_select = p.on_select.clone();
     let on_session = p.on_select_session.clone();
     let busy = p.busy;
-    let choose: Rc<dyn Fn(&Entry, &mut Window, &mut App)> = Rc::new(move |e: &Entry, window, cx| {
-        if busy {
-            return;
-        }
-        match e {
-            Entry::Session(s) => {
-                if let Some(f) = &on_session {
-                    f(s.id.clone(), window, cx)
-                }
+    let choose: Rc<dyn Fn(&Entry, &mut Window, &mut App)> =
+        Rc::new(move |e: &Entry, window, cx| {
+            if busy {
+                return;
             }
-            Entry::Host(h) => on_select(h.clone(), window, cx),
-        }
-    });
+            match e {
+                Entry::Session(s) => {
+                    if let Some(f) = &on_session {
+                        f(s.id.clone(), window, cx)
+                    }
+                }
+                Entry::Host(h) => on_select(h.clone(), window, cx),
+            }
+        });
 
     let heading: SharedString = match &p.result {
         Some((true, _)) => "Key installed".into(),
@@ -123,7 +144,8 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
 
     let render_entry = |entry: &Entry, index: usize| -> AnyElement {
         let is_active = index == active;
-        let (name, detail, meta, avatar): (String, String, Option<String>, AnyElement) = match entry {
+        let (name, detail, meta, avatar): (String, String, Option<String>, AnyElement) = match entry
+        {
             Entry::Session(s) => (
                 s.title.clone(),
                 if s.local {
@@ -158,7 +180,10 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
         let choose = choose.clone();
         let hover_state = active_state.clone();
         div()
-            .id(ElementId::NamedInteger("select-host-row".into(), index as u64))
+            .id(ElementId::NamedInteger(
+                "select-host-row".into(),
+                index as u64,
+            ))
             .flex()
             .w_full()
             .min_w_0()
@@ -168,7 +193,11 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
             .px(r(0.625))
             .py(r(0.5))
             .cursor_pointer()
-            .bg(if is_active { t.bg_card_hover } else { gpui::transparent_black() })
+            .bg(if is_active {
+                t.bg_card_hover
+            } else {
+                gpui::transparent_black()
+            })
             .on_mouse_move(move |_, _, cx| {
                 if *hover_state.read(cx) != index {
                     hover_state.update(cx, |a, cx| {
@@ -183,15 +212,41 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
                 div()
                     .min_w_0()
                     .flex_1()
-                    .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(name))
-                    .child(div().truncate().text_xs_tw().text_color(t.text_muted).child(detail)),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm_tw()
+                            .medium()
+                            .text_color(t.text)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs_tw()
+                            .text_color(t.text_muted)
+                            .child(detail),
+                    ),
             )
-            .children(meta.map(|m| div().flex_none().text_xs_tw().text_color(t.text_muted).child(m)))
+            .children(meta.map(|m| {
+                div()
+                    .flex_none()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child(m)
+            }))
             .into_any_element()
     };
 
     let section = |label: &'static str| {
-        div().px(r(0.625)).pb(r(0.25)).pt(r(0.5)).text_xs_tw().medium().text_color(t.text_muted).child(label)
+        div()
+            .px(r(0.625))
+            .pb(r(0.25))
+            .pt(r(0.5))
+            .text_xs_tw()
+            .medium()
+            .text_color(t.text_muted)
+            .child(label)
     };
 
     let mut panel = div()
@@ -215,9 +270,19 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
                 .px_5()
                 .pb_3()
                 .pt_5()
-                .child(div().text_base_tw().semibold().text_color(t.text).child(heading.clone()))
+                .child(
+                    div()
+                        .text_base_tw()
+                        .semibold()
+                        .text_color(t.text)
+                        .child(heading.clone()),
+                )
                 .when(p.result.is_none(), |d| {
-                    d.children(p.message.clone().map(|m| div().mt_1().text_sm_tw().text_color(t.text_muted).child(m)))
+                    d.children(
+                        p.message
+                            .clone()
+                            .map(|m| div().mt_1().text_sm_tw().text_color(t.text_muted).child(m)),
+                    )
                 }),
         );
 
@@ -280,11 +345,18 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
                                 .text_color(t.text_muted)
                                 .child(icon(IconName::Search).size(15.)),
                         )
-                        .child(div().flex_1().child(bare_input(&query_state, false).text_sm_tw())),
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(bare_input(&query_state, false).text_sm_tw()),
+                        ),
                 ),
             );
         }
-        let list_inner = div().id(ElementId::Name(format!("{}-list", p.id).into())).px(r(0.625)).py(r(0.375));
+        let list_inner = div()
+            .id(ElementId::Name(format!("{}-list", p.id).into()))
+            .px(r(0.625))
+            .py(r(0.375));
         let list_inner = if total == 0 {
             list_inner.child(
                 div()
@@ -325,11 +397,16 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
         };
         panel = panel
             .child(
-                vscroll(ElementId::Name(format!("{}-scroll", p.id).into()), list_inner, window, cx)
-                    .flex_1()
-                    .border_t_1()
-                    .border_b_1()
-                    .border_color(t.border_subtle),
+                vscroll(
+                    ElementId::Name(format!("{}-scroll", p.id).into()),
+                    list_inner,
+                    window,
+                    cx,
+                )
+                .flex_1()
+                .border_t_1()
+                .border_b_1()
+                .border_color(t.border_subtle),
             )
             .child(
                 div()
@@ -340,11 +417,13 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
                     .gap_3()
                     .px_5()
                     .py_3()
-                    .child(div().text_xs_tw().text_color(t.text_muted).child(if entries.len() > 1 {
-                        "↑ ↓ to move, Enter to pick"
-                    } else {
-                        ""
-                    }))
+                    .child(div().text_xs_tw().text_color(t.text_muted).child(
+                        if entries.len() > 1 {
+                            "↑ ↓ to move, Enter to pick"
+                        } else {
+                            ""
+                        },
+                    ))
                     .child(
                         button(ElementId::Name(format!("{}-cancel", p.id).into()))
                             .secondary()
@@ -401,4 +480,3 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
         panel,
     )
 }
-

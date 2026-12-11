@@ -7,14 +7,21 @@ pub struct SelfHostUrls {
 
 fn is_private_ipv4(host: &str) -> bool {
     let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() != 4 || parts.iter().any(|p| p.is_empty() || p.len() > 3 || !p.bytes().all(|b| b.is_ascii_digit())) {
+    if parts.len() != 4
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || p.len() > 3 || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
         return false;
     }
     let o: Vec<u32> = parts.iter().map(|p| p.parse().unwrap_or(999)).collect();
     if o.iter().any(|n| *n > 255) {
         return false;
     }
-    o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168) || (o[0] == 100 && (64..=127).contains(&o[1]))
+    o[0] == 10
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 168)
+        || (o[0] == 100 && (64..=127).contains(&o[1]))
 }
 
 /// resolveSelfHostUrls
@@ -33,10 +40,22 @@ pub fn resolve(input: &str) -> Result<SelfHostUrls, String> {
         raw = format!("https://{raw}");
     }
     let mut url = url::Url::parse(&raw).map_err(|_| "Invalid server URL.".to_string())?;
-    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
-        return Err("Server URLs must not contain credentials, query parameters or fragments.".into());
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(
+            "Server URLs must not contain credentials, query parameters or fragments.".into(),
+        );
     }
-    let host = url.host_str().unwrap_or("").to_ascii_lowercase().trim_start_matches('[').trim_end_matches(']').to_string();
+    let host = url
+        .host_str()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
     let ula = regex::Regex::new(r"(?i)^(?:fc|fd)[\da-f:]+$").unwrap();
     let is_local = host == "localhost"
         || host == "127.0.0.1"
@@ -56,15 +75,27 @@ pub fn resolve(input: &str) -> Result<SelfHostUrls, String> {
     let path = url.path().trim_end_matches('/').to_string();
     let port = url.port().map(|p| p.to_string()).unwrap_or_default();
     if path == "/api" || path.ends_with("/api") || (!path.is_empty() && path != "/") {
-        return Ok(SelfHostUrls { base_url: format!("{origin}{path}"), web_url: Some(origin) });
+        return Ok(SelfHostUrls {
+            base_url: format!("{origin}{path}"),
+            web_url: Some(origin),
+        });
     }
     if port == "9843" {
-        return Ok(SelfHostUrls { base_url: format!("{origin}/api"), web_url: Some(origin) });
+        return Ok(SelfHostUrls {
+            base_url: format!("{origin}/api"),
+            web_url: Some(origin),
+        });
     }
     if is_local || port == "9482" || port == "8787" {
-        return Ok(SelfHostUrls { base_url: origin, web_url: None });
+        return Ok(SelfHostUrls {
+            base_url: origin,
+            web_url: None,
+        });
     }
-    Ok(SelfHostUrls { base_url: format!("{origin}/api"), web_url: Some(origin) })
+    Ok(SelfHostUrls {
+        base_url: format!("{origin}/api"),
+        web_url: Some(origin),
+    })
 }
 
 #[cfg(test)]

@@ -76,7 +76,11 @@ pub struct TerminalSettings {
 
 impl Default for TerminalSettings {
     fn default() -> Self {
-        Self { select_to_copy: true, right_click_to_paste: true, font_size: 16.0 }
+        Self {
+            select_to_copy: true,
+            right_click_to_paste: true,
+            font_size: 16.0,
+        }
     }
 }
 
@@ -96,7 +100,9 @@ const TERMINAL_KEY: &str = "azalea-terminal-settings";
 
 pub fn terminal_settings() -> TerminalSettings {
     let d = TerminalSettings::default();
-    match kv::get(TERMINAL_KEY).and_then(|raw| serde_json::from_str::<PartialTerminalSettings>(&raw).ok()) {
+    match kv::get(TERMINAL_KEY)
+        .and_then(|raw| serde_json::from_str::<PartialTerminalSettings>(&raw).ok())
+    {
         Some(p) => TerminalSettings {
             select_to_copy: p.select_to_copy.unwrap_or(d.select_to_copy),
             right_click_to_paste: p.right_click_to_paste.unwrap_or(d.right_click_to_paste),
@@ -213,7 +219,10 @@ pub struct BatchSettings {
 
 impl Default for BatchSettings {
     fn default() -> Self {
-        Self { timeout_enabled: true, timeout_minutes: 60 }
+        Self {
+            timeout_enabled: true,
+            timeout_minutes: 60,
+        }
     }
 }
 
@@ -223,12 +232,16 @@ pub fn valid_batch_timeout_minutes(value: f64) -> bool {
 
 /// getStoredBatchSettings
 pub fn batch_settings() -> BatchSettings {
-    let parsed = kv::get(BATCH_KEY).and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let parsed =
+        kv::get(BATCH_KEY).and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
     let Some(serde_json::Value::Object(obj)) = parsed else {
         return BatchSettings::default();
     };
     BatchSettings {
-        timeout_enabled: obj.get("timeoutEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        timeout_enabled: obj
+            .get("timeoutEnabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
         timeout_minutes: obj
             .get("timeoutMinutes")
             .and_then(|v| v.as_f64())
@@ -250,16 +263,28 @@ pub fn set_batch_settings(settings: BatchSettings, cx: &mut App) -> Result<(), S
 
 /// batchTimeoutSeconds
 pub fn batch_timeout_seconds(settings: BatchSettings) -> Option<u64> {
-    settings.timeout_enabled.then(|| settings.timeout_minutes as u64 * 60)
+    settings
+        .timeout_enabled
+        .then(|| settings.timeout_minutes as u64 * 60)
 }
 
 /// batchTimeoutLabel
 pub fn batch_timeout_label(seconds: Option<u64>) -> String {
-    let Some(seconds) = seconds else { return "No timeout".into() };
+    let Some(seconds) = seconds else {
+        return "No timeout".into();
+    };
     let minutes = seconds / 60;
     if minutes % 60 == 0 {
-        format!("{} hour{} per host", minutes / 60, if minutes == 60 { "" } else { "s" })
+        format!(
+            "{} hour{} per host",
+            minutes / 60,
+            if minutes == 60 { "" } else { "s" }
+        )
     } else {
-        format!("{} minute{} per host", minutes, if minutes == 1 { "" } else { "s" })
+        format!(
+            "{} minute{} per host",
+            minutes,
+            if minutes == 1 { "" } else { "s" }
+        )
     }
 }

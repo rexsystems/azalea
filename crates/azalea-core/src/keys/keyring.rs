@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-
 use crate::sync::crypto::{decrypt, encrypt, VaultKey, KEY_LEN};
 
 const SERVICE_NAME: &str = "azalea";

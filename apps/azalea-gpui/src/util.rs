@@ -154,7 +154,9 @@ pub struct GroupedHosts {
 
 /// JavaScript's `localeCompare` for plain names: case-insensitive first.
 pub fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
+    a.to_lowercase()
+        .cmp(&b.to_lowercase())
+        .then_with(|| b.cmp(a))
 }
 
 pub fn group_hosts_by_group(hosts: &[Host], groups: &[HostGroup]) -> Vec<GroupedHosts> {
@@ -171,10 +173,17 @@ pub fn group_hosts_by_group(hosts: &[Host], groups: &[HostGroup]) -> Vec<Grouped
             hosts: in_group,
         });
     }
-    let mut ungrouped: Vec<Host> = hosts.iter().filter(|h| h.group_id.is_none()).cloned().collect();
+    let mut ungrouped: Vec<Host> = hosts
+        .iter()
+        .filter(|h| h.group_id.is_none())
+        .cloned()
+        .collect();
     ungrouped.sort_by(|a, b| locale_cmp(&a.name, &b.name));
     if !ungrouped.is_empty() {
-        result.push(GroupedHosts { group: None, hosts: ungrouped });
+        result.push(GroupedHosts {
+            group: None,
+            hosts: ungrouped,
+        });
     }
     result
 }
@@ -207,7 +216,11 @@ fn is_valid_ipv6(value: &str) -> bool {
         .strip_prefix('[')
         .and_then(|v| v.strip_suffix(']'))
         .unwrap_or(value);
-    if !normalized.contains(':') || !normalized.chars().all(|c| c.is_ascii_hexdigit() || c == ':') {
+    if !normalized.contains(':')
+        || !normalized
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == ':')
+    {
         return false;
     }
     normalized.split("::").count() <= 2
@@ -234,7 +247,9 @@ pub fn is_valid_hostname(hostname: &str) -> bool {
         let bytes = label.as_bytes();
         bytes[0].is_ascii_alphanumeric()
             && bytes[bytes.len() - 1].is_ascii_alphanumeric()
-            && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
     })
 }
 
@@ -336,5 +351,7 @@ pub fn b64(data: &[u8]) -> String {
 
 pub fn b64_decode(data: &str) -> Vec<u8> {
     use base64::Engine;
-    base64::engine::general_purpose::STANDARD.decode(data).unwrap_or_default()
+    base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .unwrap_or_default()
 }

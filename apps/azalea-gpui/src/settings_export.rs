@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 use crate::{custom_css, prefs, theme};
 
-
 /// collectAppSettings
 pub fn collect_app_settings(cx: &App) -> Value {
     let terminal = prefs::terminal_settings();
@@ -24,8 +23,14 @@ pub fn collect_app_settings(cx: &App) -> Value {
 
 /// applyImportedSettings
 pub fn apply_imported_settings(settings: Option<&Value>, cx: &mut App) {
-    let Some(settings) = settings.and_then(Value::as_object) else { return };
-    if let Some(id) = settings.get("theme").and_then(Value::as_str).and_then(theme::ThemeId::parse) {
+    let Some(settings) = settings.and_then(Value::as_object) else {
+        return;
+    };
+    if let Some(id) = settings
+        .get("theme")
+        .and_then(Value::as_str)
+        .and_then(theme::ThemeId::parse)
+    {
         theme::set_theme(id, cx);
     }
     match settings.get("connectScreen").and_then(Value::as_str) {
@@ -51,7 +56,11 @@ pub fn apply_imported_settings(settings: Option<&Value>, cx: &mut App) {
     }
     if let Some(custom) = settings.get("customCss").and_then(Value::as_object) {
         let enabled = custom.get("enabled").is_some_and(truthy);
-        let css = custom.get("css").and_then(Value::as_str).unwrap_or("").to_string();
+        let css = custom
+            .get("css")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         custom_css::set_stored(custom_css::CustomCssSettings { enabled, css }, cx);
     }
     if let Some(ai) = settings.get("ai").filter(|v| v.is_object()) {

@@ -8,7 +8,9 @@ use crate::bridge;
 use crate::ui::overlay::Confirm;
 
 fn clean(err: &str) -> String {
-    err.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or_else(|| err.to_string())
+    err.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or_else(|| err.to_string())
 }
 
 /// `await closeAllSessions()` from inside a spawned task.
@@ -59,8 +61,10 @@ impl AppState {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             close_all(&this, cx).await;
-            let created =
-                bridge::run(async move { api::add_account(&core, kind, label, base_url, web_url).await }).await?;
+            let created = bridge::run(async move {
+                api::add_account(&core, kind, label, base_url, web_url).await
+            })
+            .await?;
             let _ = this.update(cx, |this, cx| {
                 this.refresh_profile_data(cx);
                 this.set_status(format!("Added {}.", created.label), cx);
@@ -74,11 +78,16 @@ impl AppState {
         if account.kind != AccountKind::Selfhost {
             return;
         }
-        let Some(base) = account.base_url.clone() else { return };
+        let Some(base) = account.base_url.clone() else {
+            return;
+        };
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let web = account.web_url.clone();
-            let Ok(probe) = bridge::run(async move { api::probe_selfhost(base, web).await }).await else { return };
+            let Ok(probe) = bridge::run(async move { api::probe_selfhost(base, web).await }).await
+            else {
+                return;
+            };
             let name = probe.instance_name.trim().to_string();
             if name.is_empty() || name == account.label {
                 return;
@@ -94,21 +103,35 @@ impl AppState {
     }
 
     /// handleConnectPersonalCloud
-    pub fn connect_personal_cloud(&mut self, provider: &'static str, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    pub fn connect_personal_cloud(
+        &mut self,
+        provider: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         let previous = self.active_account.as_ref().map(|a| a.id.clone());
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             close_all(&this, cx).await;
-            let result = bridge::run(async move { api::connect_personal_cloud(&core, provider).await }).await?;
+            let result =
+                bridge::run(async move { api::connect_personal_cloud(&core, provider).await })
+                    .await?;
             let _ = this.update(cx, |this, cx| {
                 let account = result.account.clone();
                 this.active_account = Some(account.clone());
                 this.refresh_profile_data(cx);
                 this.set_status(
-                    format!("Connected to {}. Your previous profile is available in the account menu.", account.label),
+                    format!(
+                        "Connected to {}. Your previous profile is available in the account menu.",
+                        account.label
+                    ),
                     cx,
                 );
-                this.open_vault_dialog(account.label.clone(), result.email.clone().unwrap_or_default(), result.vault_exists, cx);
+                this.open_vault_dialog(
+                    account.label.clone(),
+                    result.email.clone().unwrap_or_default(),
+                    result.vault_exists,
+                    cx,
+                );
                 if previous.as_ref().is_some_and(|p| *p != account.id) {
                     this.sync_dialogs.pending_copy_from_id = previous.clone();
                 }
@@ -131,17 +154,25 @@ impl AppState {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             close_all(&this, cx).await;
-            let result =
-                bridge::run(async move { api::connect_selfhost(&core, label, base_url, web_url, email, password).await })
-                    .await?;
+            let result = bridge::run(async move {
+                api::connect_selfhost(&core, label, base_url, web_url, email, password).await
+            })
+            .await?;
             let _ = this.update(cx, |this, cx| {
                 let account = result.account.clone();
                 this.active_account = Some(account.clone());
                 this.refresh_profile_data(cx);
                 this.set_status(format!("Connected to {}.", account.label), cx);
                 this.refresh_selfhost_label(account.clone(), cx);
-                this.open_vault_dialog(account.label.clone(), result.email.clone(), result.vault_exists, cx);
-                if previous.as_ref().is_some_and(|p| *p != account.id) && result.vault_exists != Some(true) {
+                this.open_vault_dialog(
+                    account.label.clone(),
+                    result.email.clone(),
+                    result.vault_exists,
+                    cx,
+                );
+                if previous.as_ref().is_some_and(|p| *p != account.id)
+                    && result.vault_exists != Some(true)
+                {
                     this.sync_dialogs.pending_copy_from_id = previous.clone();
                 }
             });
@@ -166,7 +197,9 @@ impl AppState {
                 api::add_account(&core2, "selfhost", label, Some(base_url), Some(web_url)).await
             })
             .await?;
-            let _ = this.update(cx, |this, cx| this.set_status("Opening browser to sign in…", cx));
+            let _ = this.update(cx, |this, cx| {
+                this.set_status("Opening browser to sign in…", cx)
+            });
             let core2 = core.clone();
             let login = bridge::run(async move {
                 api::sync_browser_login(&core2).await?;
@@ -190,7 +223,9 @@ impl AppState {
                             status.vault_exists,
                             cx,
                         );
-                        if previous.as_ref().is_some_and(|p| *p != created.id) && status.vault_exists != Some(true) {
+                        if previous.as_ref().is_some_and(|p| *p != created.id)
+                            && status.vault_exists != Some(true)
+                        {
                             this.sync_dialogs.pending_copy_from_id = previous.clone();
                         }
                     });
@@ -207,10 +242,18 @@ impl AppState {
     }
 
     /// handleRemoveAccount
-    pub fn remove_account(&mut self, id: String, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    pub fn remove_account(
+        &mut self,
+        id: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         let target = self.accounts.iter().find(|a| a.id == id);
         if target.is_some_and(|a| a.kind == AccountKind::Offline) {
-            let offline = self.accounts.iter().filter(|a| a.kind == AccountKind::Offline).count();
+            let offline = self
+                .accounts
+                .iter()
+                .filter(|a| a.kind == AccountKind::Offline)
+                .count();
             if offline <= 1 {
                 self.set_status("Must keep at least one local profile.", cx);
                 return Task::ready(Ok(()));
@@ -230,7 +273,12 @@ impl AppState {
     }
 
     /// handlePasswordLogin
-    pub fn password_login(&mut self, email: String, password: String, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    pub fn password_login(
+        &mut self,
+        email: String,
+        password: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let core2 = core.clone();
@@ -250,10 +298,20 @@ impl AppState {
                     this.refresh_selfhost_label(a, cx);
                 }
                 this.set_status("Signed in.", cx);
-                let offline = account.as_ref().is_some_and(|a| a.kind == AccountKind::Offline);
+                let offline = account
+                    .as_ref()
+                    .is_some_and(|a| a.kind == AccountKind::Offline);
                 if !offline && status.vault_exists == Some(false) {
-                    let label = account.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| "this profile".into());
-                    this.open_vault_dialog(label, status.email.clone().unwrap_or(email), Some(false), cx);
+                    let label = account
+                        .as_ref()
+                        .map(|a| a.label.clone())
+                        .unwrap_or_else(|| "this profile".into());
+                    this.open_vault_dialog(
+                        label,
+                        status.email.clone().unwrap_or(email),
+                        Some(false),
+                        cx,
+                    );
                 }
             });
             Ok(())
@@ -261,14 +319,22 @@ impl AppState {
     }
 
     /// handleCopyAccountData
-    pub fn copy_account_data(&mut self, from_id: String, replace: bool, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn copy_account_data(
+        &mut self,
+        from_id: String,
+        replace: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let core = bridge::core(cx);
         let result = api::copy_account_data(&core, from_id, replace)?;
         self.refresh_hosts(cx);
         self.refresh_groups(cx);
         self.refresh_keys(cx);
         self.set_status(
-            format!("Copied {} hosts, {} keys from other profile.", result.hosts_imported, result.keys_imported),
+            format!(
+                "Copied {} hosts, {} keys from other profile.",
+                result.hosts_imported, result.keys_imported
+            ),
             cx,
         );
         Ok(())
@@ -279,10 +345,15 @@ impl AppState {
         if self.sync_dialogs.post_connect.is_some() {
             return;
         }
-        let Some(from_id) = self.sync_dialogs.pending_copy_from_id.take() else { return };
+        let Some(from_id) = self.sync_dialogs.pending_copy_from_id.take() else {
+            return;
+        };
         let source = self.accounts.iter().find(|a| a.id == from_id);
         let message = match source {
-            Some(s) => format!("Bring hosts and keys from \"{}\" into the profile you just connected?", s.label),
+            Some(s) => format!(
+                "Bring hosts and keys from \"{}\" into the profile you just connected?",
+                s.label
+            ),
             None => "Copy hosts and keys from your previous profile into this one?".to_string(),
         };
         self.confirm(

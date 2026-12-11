@@ -35,7 +35,9 @@ pub struct FirstRunUi {
 }
 
 fn clean(err: &str) -> String {
-    err.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or_else(|| err.to_string())
+    err.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or_else(|| err.to_string())
 }
 
 impl AppState {
@@ -94,7 +96,13 @@ impl AppState {
 
     /// continueSelfhost
     fn first_run_continue_selfhost(&mut self, cx: &mut Context<Self>) {
-        let url = self.pages.first_run.server_url.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+        let url = self
+            .pages
+            .first_run
+            .server_url
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
         if self.pages.first_run.busy || url.trim().is_empty() {
             return;
         }
@@ -106,7 +114,9 @@ impl AppState {
             let probe = match crate::selfhost_url::resolve(&url) {
                 Ok(urls) => {
                     let (b, w) = (urls.base_url.clone(), urls.web_url.clone());
-                    bridge::run(async move { api::probe_selfhost(b, w).await }).await.map(|p| (urls, p))
+                    bridge::run(async move { api::probe_selfhost(b, w).await })
+                        .await
+                        .map(|p| (urls, p))
                 }
                 Err(e) => Err(e),
             };
@@ -117,7 +127,11 @@ impl AppState {
                     return;
                 }
             };
-            let web = if probe.has_web_ui { probe.web_url.clone().or(urls.web_url.clone()) } else { None };
+            let web = if probe.has_web_ui {
+                probe.web_url.clone().or(urls.web_url.clone())
+            } else {
+                None
+            };
             let _ = this.update(cx, |this, _| {
                 let ui = &mut this.pages.first_run;
                 ui.resolved_base = Some(urls.base_url.clone());
@@ -126,11 +140,18 @@ impl AppState {
             });
             if probe.has_web_ui {
                 let Some(web) = web else {
-                    let _ = this.update(cx, |this, cx| this.first_run_fail("Web UI URL missing.".into(), cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.first_run_fail("Web UI URL missing.".into(), cx)
+                    });
                     return;
                 };
                 let task = this.update(cx, |this, cx| {
-                    this.connect_selfhost_browser(probe.instance_name.clone(), urls.base_url.clone(), web, cx)
+                    this.connect_selfhost_browser(
+                        probe.instance_name.clone(),
+                        urls.base_url.clone(),
+                        web,
+                        cx,
+                    )
                 });
                 let Ok(task) = task else { return };
                 let result = match task.await {
@@ -157,9 +178,15 @@ impl AppState {
     /// finishSelfhost
     fn first_run_finish_selfhost(&mut self, cx: &mut Context<Self>) {
         let ui = &self.pages.first_run;
-        let (Some(base), Some(name)) = (ui.resolved_base.clone(), ui.instance_name.clone()) else { return };
+        let (Some(base), Some(name)) = (ui.resolved_base.clone(), ui.instance_name.clone()) else {
+            return;
+        };
         let email = ui.email.as_ref().map(|e| value(e, cx)).unwrap_or_default();
-        let password = ui.password.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+        let password = ui
+            .password
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
         if ui.busy || email.trim().is_empty() || password.is_empty() {
             return;
         }
@@ -210,22 +237,42 @@ fn choice(
                 .hover(move |s| s.bg(t.bg_card_hover))
                 .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
         })
-        .child(div().mt(r(0.125)).text_color(t.text_secondary).child(icon_el))
+        .child(
+            div()
+                .mt(r(0.125))
+                .text_color(t.text_secondary)
+                .child(icon_el),
+        )
         .child(
             div()
                 .child(div().text_sm_tw().medium().text_color(t.text).child(title))
-                .child(div().mt(r(0.125)).text_xs_tw().text_color(t.text_muted).child(description)),
+                .child(
+                    div()
+                        .mt(r(0.125))
+                        .text_xs_tw()
+                        .text_color(t.text_muted)
+                        .child(description),
+                ),
         )
         .into_any_element()
 }
 
 fn provider(file: &'static str, size: f32) -> AnyElement {
-    img(SharedString::from(format!("provider-icons/{file}.svg"))).size(gpui::px(size)).flex_none().into_any_element()
+    img(SharedString::from(format!("provider-icons/{file}.svg")))
+        .size(gpui::px(size))
+        .flex_none()
+        .into_any_element()
 }
 
 fn error_line(error: &Option<String>, cx: &gpui::App) -> Option<AnyElement> {
     let t = cx.az();
-    error.as_ref().map(|e| div().text_sm_tw().text_color(t.danger).child(e.clone()).into_any_element())
+    error.as_ref().map(|e| {
+        div()
+            .text_sm_tw()
+            .text_color(t.danger)
+            .child(e.clone())
+            .into_any_element()
+    })
 }
 
 fn input(
@@ -239,7 +286,11 @@ fn input(
     if let Some(e) = slot {
         return e.clone();
     }
-    let e = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(masked));
+    let e = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .masked(masked)
+    });
     cx.subscribe(&e, move |this, _, ev: &InputEvent, cx| {
         if let InputEvent::PressEnter { .. } = ev {
             on_enter(this, cx);
@@ -253,13 +304,22 @@ fn input(
 pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
     let t = cx.az().clone();
     let ui = &mut state.pages.first_run;
-    let server = input(&mut ui.server_url, false, "https://sync.example.com or http://IP:9482", window, cx, |this, cx| {
-        this.first_run_continue_selfhost(cx)
+    let server = input(
+        &mut ui.server_url,
+        false,
+        "https://sync.example.com or http://IP:9482",
+        window,
+        cx,
+        |this, cx| this.first_run_continue_selfhost(cx),
+    );
+    let ui = &mut state.pages.first_run;
+    let email = input(&mut ui.email, false, "", window, cx, |this, cx| {
+        this.first_run_finish_selfhost(cx)
     });
     let ui = &mut state.pages.first_run;
-    let email = input(&mut ui.email, false, "", window, cx, |this, cx| this.first_run_finish_selfhost(cx));
-    let ui = &mut state.pages.first_run;
-    let password = input(&mut ui.password, true, "", window, cx, |this, cx| this.first_run_finish_selfhost(cx));
+    let password = input(&mut ui.password, true, "", window, cx, |this, cx| {
+        this.first_run_finish_selfhost(cx)
+    });
     let ui = &mut state.pages.first_run;
     let step = ui.step;
     let busy = ui.busy;
@@ -282,7 +342,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     let subtitle = match step {
         Step::Choose => "Choose where encrypted sync lives - or stay local.".to_string(),
         Step::Selfhost => "URL of your azalea-server.".to_string(),
-        Step::SelfhostLogin => format!("Sign in to {}.", ui.instance_name.as_deref().unwrap_or("your server")),
+        Step::SelfhostLogin => format!(
+            "Sign in to {}.",
+            ui.instance_name.as_deref().unwrap_or("your server")
+        ),
     };
     let error = ui.error.clone();
 
@@ -291,7 +354,15 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             .flex()
             .flex_col()
             .gap_2()
-            .child(choice("fr-gdrive", provider("google-drive", 20.), "Google Drive", "Temporarily unavailable", true, |_, _| {}, cx))
+            .child(choice(
+                "fr-gdrive",
+                provider("google-drive", 20.),
+                "Google Drive",
+                "Temporarily unavailable",
+                true,
+                |_, _| {},
+                cx,
+            ))
             .child(choice(
                 "fr-onedrive",
                 provider("onedrive", 20.),
@@ -348,7 +419,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .disabled(busy)
                                 .icon(IconName::ArrowLeft, 16.)
                                 .label("Back")
-                                .on_click(cx.listener(|this, _, _, cx| this.first_run_set_step(Step::Choose, cx))),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.first_run_set_step(Step::Choose, cx)
+                                })),
                         )
                         .child(
                             button("fr-continue")
@@ -356,7 +429,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .flex_1()
                                 .disabled(busy || empty)
                                 .label(if busy { "Checking…" } else { "Continue" })
-                                .on_click(cx.listener(|this, _, _, cx| this.first_run_continue_selfhost(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.first_run_continue_selfhost(cx)
+                                })),
                         ),
                 )
                 .into_any_element()
@@ -380,7 +455,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .disabled(busy)
                                 .icon(IconName::ArrowLeft, 16.)
                                 .label("Back")
-                                .on_click(cx.listener(|this, _, _, cx| this.first_run_set_step(Step::Selfhost, cx))),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.first_run_set_step(Step::Selfhost, cx)
+                                })),
                         )
                         .child(
                             button("fr-connect")
@@ -388,7 +465,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .flex_1()
                                 .disabled(busy || !ready)
                                 .label(if busy { "Connecting…" } else { "Connect" })
-                                .on_click(cx.listener(|this, _, _, cx| this.first_run_finish_selfhost(cx))),
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.first_run_finish_selfhost(cx)
+                                    }),
+                                ),
                         ),
                 )
                 .into_any_element()
@@ -424,8 +505,21 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .flex_col()
                                 .items_center()
                                 .child(mask("icons/logo-mono.svg", 40.).text_color(t.text))
-                                .child(div().mt_4().text_2xl().semibold().text_color(t.text).child("Welcome to Azalea"))
-                                .child(div().mt_2().text_sm_tw().text_color(t.text_muted).child(subtitle)),
+                                .child(
+                                    div()
+                                        .mt_4()
+                                        .text_2xl()
+                                        .semibold()
+                                        .text_color(t.text)
+                                        .child("Welcome to Azalea"),
+                                )
+                                .child(
+                                    div()
+                                        .mt_2()
+                                        .text_sm_tw()
+                                        .text_color(t.text_muted)
+                                        .child(subtitle),
+                                ),
                         )
                         .child(body),
                 ),

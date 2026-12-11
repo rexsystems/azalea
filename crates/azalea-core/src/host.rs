@@ -127,12 +127,8 @@ impl AppHandle {
     }
 
     pub fn state<T: Send + Sync + 'static>(&self) -> State<'static, T> {
-        self.try_state::<T>().unwrap_or_else(|| {
-            panic!(
-                "state not managed for type {}",
-                std::any::type_name::<T>()
-            )
-        })
+        self.try_state::<T>()
+            .unwrap_or_else(|| panic!("state not managed for type {}", std::any::type_name::<T>()))
     }
 
     pub fn path(&self) -> PathResolver {
@@ -472,11 +468,19 @@ pub mod opener {
     pub struct Opener;
 
     impl Opener {
-        pub fn open_url(&self, url: impl AsRef<str>, _with: Option<&str>) -> Result<(), super::Error> {
+        pub fn open_url(
+            &self,
+            url: impl AsRef<str>,
+            _with: Option<&str>,
+        ) -> Result<(), super::Error> {
             open::that_detached(url.as_ref()).map_err(|e| super::Error(e.to_string()))
         }
 
-        pub fn open_path(&self, path: impl AsRef<str>, _with: Option<&str>) -> Result<(), super::Error> {
+        pub fn open_path(
+            &self,
+            path: impl AsRef<str>,
+            _with: Option<&str>,
+        ) -> Result<(), super::Error> {
             open::that_detached(path.as_ref()).map_err(|e| super::Error(e.to_string()))
         }
     }

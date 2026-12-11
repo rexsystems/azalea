@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, point, prelude::*, px, AnyElement, App, Bounds, BoxShadow, ElementId, Hsla, IntoElement, Pixels,
-    RenderOnce, SharedString, Window,
+    canvas, div, point, prelude::*, px, AnyElement, App, Bounds, BoxShadow, ElementId, Hsla,
+    IntoElement, Pixels, RenderOnce, SharedString, Window,
 };
 
 use crate::theme::{css, ActiveAz};
@@ -22,7 +22,12 @@ pub struct SelectOption {
 }
 
 pub fn opt(value: impl Into<SharedString>, label: impl Into<SharedString>) -> SelectOption {
-    SelectOption { value: value.into(), label: label.into(), icon: None, swatch: None }
+    SelectOption {
+        value: value.into(),
+        label: label.into(),
+        icon: None,
+        swatch: None,
+    }
 }
 
 impl SelectOption {
@@ -42,7 +47,9 @@ thread_local! {
 
 /// True when `point` falls inside an open select menu.
 pub fn menu_hit(point: gpui::Point<Pixels>) -> bool {
-    MENU_BOUNDS.with(|m| m.get()).is_some_and(|b| b.contains(&point))
+    MENU_BOUNDS
+        .with(|m| m.get())
+        .is_some_and(|b| b.contains(&point))
 }
 
 #[derive(IntoElement)]
@@ -60,7 +67,11 @@ pub struct Select {
     on_change: Option<OnChange>,
 }
 
-pub fn select(id: impl Into<ElementId>, value: impl Into<SharedString>, options: Vec<SelectOption>) -> Select {
+pub fn select(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    options: Vec<SelectOption>,
+) -> Select {
     Select {
         id: id.into(),
         label: None,
@@ -114,9 +125,17 @@ impl Select {
 
 fn leading(o: &SelectOption, size: f32, color: Hsla) -> Option<AnyElement> {
     if let Some(c) = o.swatch {
-        return Some(div().size(px(10.)).rounded_full().bg(c).flex_none().into_any_element());
+        return Some(
+            div()
+                .size(px(10.))
+                .rounded_full()
+                .bg(c)
+                .flex_none()
+                .into_any_element(),
+        );
     }
-    o.icon.map(|i| icon(i).size(size).color(color).into_any_element())
+    o.icon
+        .map(|i| icon(i).size(size).color(color).into_any_element())
 }
 
 impl RenderOnce for Select {
@@ -145,18 +164,31 @@ impl RenderOnce for Select {
             .as_ref()
             .map(|o| o.label.clone())
             .or(self.placeholder.clone())
-            .or_else(|| self.options.iter().find(|o| o.value.is_empty()).map(|o| o.label.clone()))
+            .or_else(|| {
+                self.options
+                    .iter()
+                    .find(|o| o.value.is_empty())
+                    .map(|o| o.label.clone())
+            })
             .unwrap_or_else(|| "Select...".into());
         let lead_icon: Option<AnyElement> = selected
             .as_ref()
             .and_then(|o| leading(o, if compact { 12. } else { 16. }, t.text_muted))
-            .or_else(|| self.icon.map(|i| icon(i).size(if compact { 12. } else { 16. }).into_any_element()));
+            .or_else(|| {
+                self.icon.map(|i| {
+                    icon(i)
+                        .size(if compact { 12. } else { 16. })
+                        .into_any_element()
+                })
+            });
         let has_lead = lead_icon.is_some();
 
         let cell = bounds_cell.read(cx).clone();
         let tracker = {
             let cell = cell.clone();
-            canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {}).absolute().inset_0()
+            canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+                .absolute()
+                .inset_0()
         };
 
         let toggle = open_state.clone();
@@ -169,9 +201,17 @@ impl RenderOnce for Select {
             .justify_between()
             .gap(r(0.5))
             .border_1()
-            .text_color(if selected.is_some() { t.text } else { t.text_muted })
+            .text_color(if selected.is_some() {
+                t.text
+            } else {
+                t.text_muted
+            })
             .pl(if has_lead {
-                if compact { r(1.75) } else { r(2.5) }
+                if compact {
+                    r(1.75)
+                } else {
+                    r(2.5)
+                }
             } else if compact {
                 r(0.625)
             } else {
@@ -188,19 +228,28 @@ impl RenderOnce for Select {
             .child(tracker)
             .child(div().min_w_0().truncate().child(display))
             .child(
-                div()
-                    .flex_none()
-                    .text_color(t.text_muted)
-                    .child(icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(if compact {
-                        12.
+                div().flex_none().text_color(t.text_muted).child(
+                    icon(if open {
+                        IconName::ChevronUp
                     } else {
-                        16.
-                    })),
+                        IconName::ChevronDown
+                    })
+                    .size(if compact { 12. } else { 16. }),
+                ),
             );
         trigger = if compact {
-            trigger.rounded_full().py(r(0.375)).pr(r(0.5)).text_px(12.).medium()
+            trigger
+                .rounded_full()
+                .py(r(0.375))
+                .pr(r(0.5))
+                .text_px(12.)
+                .medium()
         } else {
-            trigger.rounded_lg_tw().py(r(0.75)).pr(r(0.875)).text_sm_tw()
+            trigger
+                .rounded_lg_tw()
+                .py(r(0.75))
+                .pr(r(0.875))
+                .text_sm_tw()
         };
         if self.disabled {
             trigger = trigger.opacity(0.5);
@@ -228,7 +277,12 @@ impl RenderOnce for Select {
             );
         }
 
-        let mut root = div().relative().flex().flex_col().gap(if compact { r(0.125) } else { r(0.375) });
+        let mut root =
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(if compact { r(0.125) } else { r(0.375) });
         if let Some(label) = self.label.clone() {
             root = root.child(
                 div()
@@ -253,14 +307,23 @@ impl RenderOnce for Select {
                 } else {
                     below < px(96.) && above > below
                 };
-                let max_h = (if place_top { above - gap } else { below - gap }).min(px(208.)).max(px(96.));
+                let max_h = (if place_top { above - gap } else { below - gap })
+                    .min(px(208.))
+                    .max(px(96.));
                 let width = b.size.width;
                 let left = b.left().min(viewport.width - width - pad);
-                let row_h = if compact { px(12. * 1.5) + r(1.).to_pixels(window.rem_size()) } else {
-                    r(0.9375 * 1.25 / 0.875).to_pixels(window.rem_size()) + r(1.25).to_pixels(window.rem_size())
+                let row_h = if compact {
+                    px(12. * 1.5) + r(1.).to_pixels(window.rem_size())
+                } else {
+                    r(0.9375 * 1.25 / 0.875).to_pixels(window.rem_size())
+                        + r(1.25).to_pixels(window.rem_size())
                 };
                 let est_h = (row_h * self.options.len() as f32 + px(10.)).min(max_h);
-                let top = if place_top { b.top() - gap - est_h } else { b.bottom() + gap };
+                let top = if place_top {
+                    b.top() - gap - est_h
+                } else {
+                    b.bottom() + gap
+                };
                 let on_change = self.on_change.clone();
                 let value = self.value.clone();
                 let close = open_state.clone();
@@ -278,7 +341,11 @@ impl RenderOnce for Select {
                         .items_center()
                         .gap(r(0.625))
                         .text_color(if active { t.text } else { t.text_secondary })
-                        .bg(if active { t.accent_muted } else { gpui::transparent_black() })
+                        .bg(if active {
+                            t.accent_muted
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .hover(move |s| s.bg(t.bg_card_hover))
                         .on_click(move |_, window, cx| {
                             close.update(cx, |o, cx| {
@@ -295,7 +362,11 @@ impl RenderOnce for Select {
                     } else {
                         row.px(r(0.75)).py(r(0.625)).text_sm_tw()
                     };
-                    if let Some(l) = leading(o, if compact { 12. } else { 16. }, if active { t.accent } else { t.text_muted }) {
+                    if let Some(l) = leading(
+                        o,
+                        if compact { 12. } else { 16. },
+                        if active { t.accent } else { t.text_muted },
+                    ) {
                         row = row.child(div().flex_none().flex().items_center().child(l));
                     }
                     row = row.child(div().min_w_0().flex_1().truncate().child(o.label.clone()));
@@ -305,7 +376,10 @@ impl RenderOnce for Select {
                     row
                 });
                 let menu = div()
-                    .id(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "menu".into()))
+                    .id(ElementId::NamedChild(
+                        std::sync::Arc::new(self.id.clone()),
+                        "menu".into(),
+                    ))
                     .occlude()
                     .w(width)
                     .max_h(max_h)
@@ -333,7 +407,14 @@ impl RenderOnce for Select {
                             cx.notify();
                         });
                     })
-                    .child(canvas(|b, _, _| MENU_BOUNDS.with(|m| m.set(Some(b))), |_, _, _, _| {}).absolute().inset_0())
+                    .child(
+                        canvas(
+                            |b, _, _| MENU_BOUNDS.with(|m| m.set(Some(b))),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
                     .children(items);
                 root = root.child(crate::ui::overlay::anchored_at(point(left, top), menu));
             }

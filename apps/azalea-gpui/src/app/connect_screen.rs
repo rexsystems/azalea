@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, relative, Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, SharedString,
-    Task, Window,
+    div, prelude::*, px, relative, Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla,
+    SharedString, Task, Window,
 };
 
 use crate::app::{AppState, ReconnectInfo, ReconnectPhase, TabStatus};
@@ -53,12 +53,22 @@ const FILL_MS: f32 = 520.;
 const NODE: f32 = 2.75; // --connect-node-size, rem
 
 fn build_steps(logs: &[String], status: Status) -> Vec<Step> {
-    let mk = |label, description, icon, state| Step { label, description, icon, state };
+    let mk = |label, description, icon, state| Step {
+        label,
+        description,
+        icon,
+        state,
+    };
     if status == Status::Connected {
         return vec![
             mk("Reach", "TCP open", IconName::Network, StepState::Done),
             mk("Auth", "Credentials", IconName::KeyRound, StepState::Done),
-            mk("Shell", "Session", IconName::SquareTerminal, StepState::Done),
+            mk(
+                "Shell",
+                "Session",
+                IconName::SquareTerminal,
+                StepState::Done,
+            ),
         ];
     }
     let joined = logs.join("\n").to_lowercase();
@@ -81,7 +91,12 @@ fn build_steps(logs: &[String], status: Status) -> Vec<Step> {
         }
     };
     vec![
-        mk("Reach", "TCP open", IconName::Network, mark(tcp, true, !tcp)),
+        mk(
+            "Reach",
+            "TCP open",
+            IconName::Network,
+            mark(tcp, true, !tcp),
+        ),
         mk(
             "Auth",
             "Credentials",
@@ -92,7 +107,11 @@ fn build_steps(logs: &[String], status: Status) -> Vec<Step> {
             "Shell",
             "Session",
             IconName::SquareTerminal,
-            mark(shell_ok, shell_started || auth_ok, shell_started && !shell_ok),
+            mark(
+                shell_ok,
+                shell_started || auth_ok,
+                shell_started && !shell_ok,
+            ),
         ),
     ]
 }
@@ -112,7 +131,13 @@ fn ms_since(i: Instant) -> f32 {
 }
 
 fn ring(spread: f32, color: Hsla) -> BoxShadow {
-    BoxShadow { color, offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(spread), inset: false }
+    BoxShadow {
+        color,
+        offset: gpui::point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(spread),
+        inset: false,
+    }
 }
 
 impl AppState {
@@ -157,7 +182,9 @@ impl AppState {
         // Steps tick over one at a time, 260ms apart.
         if anim.shown_done < target_done && anim.step_timer.is_none() {
             anim.step_timer = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(STEP_MS)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(STEP_MS))
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     if let Some(a) = this.connect_anim.as_mut() {
                         a.step_timer = None;
@@ -174,17 +201,22 @@ impl AppState {
             anim.shown_done = target_done;
         }
         // Connected: hold, fade out, then clear the overlay.
-        if status == Status::Connected && anim.shown_done >= steps.len() && anim.exit_task.is_none() {
+        if status == Status::Connected && anim.shown_done >= steps.len() && anim.exit_task.is_none()
+        {
             let tab_id = anim.tab_id.clone();
             anim.exit_task = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(EXIT_HOLD_MS)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(EXIT_HOLD_MS))
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     if let Some(a) = this.connect_anim.as_mut() {
                         a.exit_at = Some(Instant::now());
                     }
                     cx.notify();
                 });
-                cx.background_executor().timer(Duration::from_millis(EXIT_MS as u64)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(EXIT_MS as u64))
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     if this.connect_overlay_tab_id.as_deref() == Some(tab_id.as_str()) {
                         this.connect_overlay_tab_id = None;
@@ -213,7 +245,10 @@ impl AppState {
                     StepState::Failed
                 } else if i < shown_done {
                     StepState::Done
-                } else if i == shown_done && shown_done < steps.len() && !(status == Status::Error && i == target_done) {
+                } else if i == shown_done
+                    && shown_done < steps.len()
+                    && !(status == Status::Error && i == target_done)
+                {
                     StepState::Active
                 } else {
                     StepState::Pending
@@ -223,7 +258,10 @@ impl AppState {
 
         let t = cx.az().clone();
         let all_done = shown_done >= steps.len();
-        let active_label = visual.iter().position(|s| *s == StepState::Active).map(|i| steps[i].label);
+        let active_label = visual
+            .iter()
+            .position(|s| *s == StepState::Active)
+            .map(|i| steps[i].label);
         let headline = if status == Status::Error {
             "Could not connect"
         } else if status == Status::Connected && all_done {
@@ -244,14 +282,25 @@ impl AppState {
             t.text_secondary
         };
         let headline_text: SharedString = if status == Status::Error {
-            tab.error.clone().unwrap_or_else(|| headline.to_string()).into()
+            tab.error
+                .clone()
+                .unwrap_or_else(|| headline.to_string())
+                .into()
         } else if status == Status::Connected && all_done {
             headline.into()
         } else {
             format!("{headline}…").into()
         };
-        let port_suffix = if tab.port == 22 { String::new() } else { format!(":{}", tab.port) };
-        let os_id = self.hosts.iter().find(|h| h.id == tab.host_id).and_then(|h| h.os_id.clone());
+        let port_suffix = if tab.port == 22 {
+            String::new()
+        } else {
+            format!(":{}", tab.port)
+        };
+        let os_id = self
+            .hosts
+            .iter()
+            .find(|h| h.id == tab.host_id)
+            .and_then(|h| h.os_id.clone());
 
         let green = css("#86efac");
         let red = css("#fca5a5");
@@ -261,40 +310,48 @@ impl AppState {
         let columns = steps.iter().zip(visual.iter()).map(|(step, state)| {
             let node_px = r(NODE);
             let base = ring(4., t.bg_base);
-            let (border, bg, fg, shadows, glyph): (Hsla, Hsla, Hsla, Vec<BoxShadow>, AnyElement) = match state {
-                StepState::Done => (
-                    gpui::transparent_black(),
-                    css("rgba(52, 211, 153, 0.2)"),
-                    css("#34d399"),
-                    vec![base],
-                    icon(IconName::Check).size(18.).stroke(2.75).into_any_element(),
-                ),
-                StepState::Failed => (
-                    gpui::transparent_black(),
-                    css("rgba(248, 113, 113, 0.2)"),
-                    css("#f87171"),
-                    vec![base],
-                    icon(IconName::X).size(18.).stroke(2.75).into_any_element(),
-                ),
-                StepState::Active => {
-                    let mut halo = t.accent;
-                    halo.a *= 0.22;
-                    (
-                        mix(t.accent, t.border_subtle, 0.65),
-                        t.accent_muted,
-                        t.accent,
-                        vec![ring(7., halo), base],
-                        icon(IconName::Loader2).size(18.).stroke(2.25).spin().into_any_element(),
-                    )
-                }
-                StepState::Pending => (
-                    t.border_subtle,
-                    t.bg_card,
-                    t.text_muted,
-                    vec![base],
-                    icon(step.icon).size(18.).stroke(2.).into_any_element(),
-                ),
-            };
+            let (border, bg, fg, shadows, glyph): (Hsla, Hsla, Hsla, Vec<BoxShadow>, AnyElement) =
+                match state {
+                    StepState::Done => (
+                        gpui::transparent_black(),
+                        css("rgba(52, 211, 153, 0.2)"),
+                        css("#34d399"),
+                        vec![base],
+                        icon(IconName::Check)
+                            .size(18.)
+                            .stroke(2.75)
+                            .into_any_element(),
+                    ),
+                    StepState::Failed => (
+                        gpui::transparent_black(),
+                        css("rgba(248, 113, 113, 0.2)"),
+                        css("#f87171"),
+                        vec![base],
+                        icon(IconName::X).size(18.).stroke(2.75).into_any_element(),
+                    ),
+                    StepState::Active => {
+                        let mut halo = t.accent;
+                        halo.a *= 0.22;
+                        (
+                            mix(t.accent, t.border_subtle, 0.65),
+                            t.accent_muted,
+                            t.accent,
+                            vec![ring(7., halo), base],
+                            icon(IconName::Loader2)
+                                .size(18.)
+                                .stroke(2.25)
+                                .spin()
+                                .into_any_element(),
+                        )
+                    }
+                    StepState::Pending => (
+                        t.border_subtle,
+                        t.bg_card,
+                        t.text_muted,
+                        vec![base],
+                        icon(step.icon).size(18.).stroke(2.).into_any_element(),
+                    ),
+                };
             let label_color = match state {
                 StepState::Active => t.text,
                 StepState::Done => green,
@@ -339,42 +396,64 @@ impl AppState {
                         .items_center()
                         .gap(r(0.125))
                         .px(r(0.25))
-                        .child(div().text_px(15.).semibold().text_color(label_color).child(step.label))
-                        .child(div().text_px(11.).text_color(desc_color).child(step.description)),
+                        .child(
+                            div()
+                                .text_px(15.)
+                                .semibold()
+                                .text_color(label_color)
+                                .child(step.label),
+                        )
+                        .child(
+                            div()
+                                .text_px(11.)
+                                .text_color(desc_color)
+                                .child(step.description),
+                        ),
                 )
         });
 
         // .connect-step-separator: from one node's edge to the next, 6px clear.
         // Gaps are a column wide: give each one twice the edge spacers' weight.
         let seps = {
-            let mut row = div().absolute().top(rpx(NODE / 2.) - px(1.5)).left_0().right_0().h(px(3.)).flex();
+            let mut row = div()
+                .absolute()
+                .top(rpx(NODE / 2.) - px(1.5))
+                .left_0()
+                .right_0()
+                .h(px(3.))
+                .flex();
             row = row.child(div().flex_basis(px(0.)).map(|d| grow(d, 1.)));
             for i in 0..n.saturating_sub(1) {
                 let filled = visual[i] == StepState::Done;
                 let frac = if filled {
-                    fill_at[i].map(|f| ease_out(ms_since(f) / FILL_MS)).unwrap_or(1.)
+                    fill_at[i]
+                        .map(|f| ease_out(ms_since(f) / FILL_MS))
+                        .unwrap_or(1.)
                 } else {
                     0.
                 };
                 row = row.child(
-                    div().relative().flex_basis(px(0.)).map(|d| grow(d, 2.)).h_full().child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(rpx(NODE / 2.) + px(6.))
-                            .right(rpx(NODE / 2.) + px(6.))
-                            .rounded_full()
-                            .overflow_hidden()
-                            .bg(t.border_subtle)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(frac))
-                                    .rounded_full()
-                                    .bg(mix(css("#34d399"), t.accent, 0.8)),
-                            ),
-                    ),
+                    div()
+                        .relative()
+                        .flex_basis(px(0.))
+                        .map(|d| grow(d, 2.))
+                        .h_full()
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(rpx(NODE / 2.) + px(6.))
+                                .right(rpx(NODE / 2.) + px(6.))
+                                .rounded_full()
+                                .overflow_hidden()
+                                .bg(t.border_subtle)
+                                .child(div().h_full().w(relative(frac)).rounded_full().bg(mix(
+                                    css("#34d399"),
+                                    t.accent,
+                                    0.8,
+                                ))),
+                        ),
                 );
             }
             row.child(div().flex_basis(px(0.)).map(|d| grow(d, 1.)))
@@ -384,9 +463,15 @@ impl AppState {
         let live = status == Status::Connecting || (status == Status::Connected && !all_done);
         let visible_logs: Vec<String> = tab.logs.iter().rev().take(8).rev().cloned().collect();
         let log_body: AnyElement = if status == Status::Error && tab.error.is_some() {
-            div().text_color(red).child(tab.error.clone().unwrap_or_default()).into_any_element()
+            div()
+                .text_color(red)
+                .child(tab.error.clone().unwrap_or_default())
+                .into_any_element()
         } else if status == Status::Connected && all_done {
-            div().text_color(t.text).child("Shell ready").into_any_element()
+            div()
+                .text_color(t.text)
+                .child("Shell ready")
+                .into_any_element()
         } else if !visible_logs.is_empty() {
             let last = visible_logs.len() - 1;
             div()
@@ -402,7 +487,10 @@ impl AppState {
                 }))
                 .into_any_element()
         } else {
-            div().text_color(t.text_muted).child("Waiting for handshake…").into_any_element()
+            div()
+                .text_color(t.text_muted)
+                .child("Waiting for handshake…")
+                .into_any_element()
         };
 
         let inset = {
@@ -411,7 +499,11 @@ impl AppState {
             c
         };
         let screen_opacity = entered * (1. - exiting.unwrap_or(0.));
-        let stage_opacity = if exiting.is_some() { 1. - exiting.unwrap_or(0.) } else { 1. };
+        let stage_opacity = if exiting.is_some() {
+            1. - exiting.unwrap_or(0.)
+        } else {
+            1.
+        };
 
         Some(
             div()
@@ -437,7 +529,12 @@ impl AppState {
                         .w_full()
                         .max_w(r(36.))
                         .opacity(stage_opacity)
-                        .child(div().mb(r(1.75)).opacity(entered).child(host_os_icon(os_id.as_deref(), 88., 22., cx)))
+                        .child(div().mb(r(1.75)).opacity(entered).child(host_os_icon(
+                            os_id.as_deref(),
+                            88.,
+                            22.,
+                            cx,
+                        )))
                         .child(
                             div()
                                 .max_w_full()
@@ -459,22 +556,24 @@ impl AppState {
                                 .text_color(t.text_muted)
                                 .child(format!("{}@{}{}", tab.username, tab.hostname, port_suffix)),
                         )
-                        .child(div().mt(r(1.5)).text_lg_tw().medium().text_color(headline_tone).child(headline_text))
                         .child(
                             div()
-                                .relative()
-                                .mt(r(2.5))
-                                .w_full()
-                                .px(r(0.5))
-                                .child(
-                                    div()
-                                        .relative()
-                                        .flex()
-                                        .w_full()
-                                        .items_start()
-                                        .child(seps)
-                                        .children(columns),
-                                ),
+                                .mt(r(1.5))
+                                .text_lg_tw()
+                                .medium()
+                                .text_color(headline_tone)
+                                .child(headline_text),
+                        )
+                        .child(
+                            div().relative().mt(r(2.5)).w_full().px(r(0.5)).child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .w_full()
+                                    .items_start()
+                                    .child(seps)
+                                    .children(columns),
+                            ),
                         )
                         .child(
                             div()
@@ -499,7 +598,13 @@ impl AppState {
                                         .flex()
                                         .items_center()
                                         .gap(r(0.625))
-                                        .child(div().text_xs_tw().medium().text_color(t.text_muted).child("Session"))
+                                        .child(
+                                            div()
+                                                .text_xs_tw()
+                                                .medium()
+                                                .text_color(t.text_muted)
+                                                .child("Session"),
+                                        )
                                         .when(live, |d| {
                                             d.child(
                                                 div()
@@ -508,10 +613,12 @@ impl AppState {
                                                     .bg(t.accent)
                                                     .with_animation(
                                                         "connect-live",
-                                                        Animation::new(Duration::from_millis(1400)).repeat(),
+                                                        Animation::new(Duration::from_millis(1400))
+                                                            .repeat(),
                                                         |d, delta| {
                                                             // 0.35 → 1 → 0.35, ease-in-out.
-                                                            let p = (delta * std::f32::consts::TAU).cos();
+                                                            let p = (delta * std::f32::consts::TAU)
+                                                                .cos();
                                                             d.opacity(0.35 + 0.65 * (1. - p) / 2.)
                                                         },
                                                     ),
@@ -534,22 +641,32 @@ impl AppState {
     }
 
     /// ReconnectOverlay over a pane that lost its connection.
-    pub fn render_reconnect_overlay_impl(&mut self, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_reconnect_overlay_impl(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let tab = self.tabs.iter().find(|t| t.id == id)?.clone();
-        let info = self.reconnect_ui.get(id).cloned().unwrap_or_else(|| ReconnectInfo {
-            attempt: self.reconnect_attempts.get(id).copied().unwrap_or(1),
-            next_retry_at: crate::util::now_ms(),
-            phase: if matches!(tab.status, TabStatus::Connecting | TabStatus::Reconnecting) {
-                ReconnectPhase::Reconnecting
-            } else {
-                ReconnectPhase::Disconnected
-            },
-            last_error: tab.error.clone(),
-        });
+        let info = self
+            .reconnect_ui
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| ReconnectInfo {
+                attempt: self.reconnect_attempts.get(id).copied().unwrap_or(1),
+                next_retry_at: crate::util::now_ms(),
+                phase: if matches!(tab.status, TabStatus::Connecting | TabStatus::Reconnecting) {
+                    ReconnectPhase::Reconnecting
+                } else {
+                    ReconnectPhase::Disconnected
+                },
+                last_error: tab.error.clone(),
+            });
         // The 250ms clock behind the countdown.
         if self.reconnect_tick.is_none() {
             self.reconnect_tick = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     this.reconnect_tick = None;
                     cx.notify();
@@ -557,8 +674,14 @@ impl AppState {
             }));
         }
         let (title, detail) = match info.phase {
-            ReconnectPhase::Disconnected => ("Disconnected", "Session dropped. Waiting before the next check…"),
-            ReconnectPhase::Checking => ("Checking if host is up…", "Probing reachability before reconnecting."),
+            ReconnectPhase::Disconnected => (
+                "Disconnected",
+                "Session dropped. Waiting before the next check…",
+            ),
+            ReconnectPhase::Checking => (
+                "Checking if host is up…",
+                "Probing reachability before reconnecting.",
+            ),
             ReconnectPhase::Reconnecting => ("Reconnecting…", "Opening a new SSH session."),
         };
         let remaining_ms = (info.next_retry_at - crate::util::now_ms()).max(0);
@@ -616,8 +739,19 @@ impl AppState {
                                 .items_center()
                                 .gap(r(0.375))
                                 .text_center()
-                                .child(div().text_sm_tw().semibold().text_color(t.text).child(title))
-                                .child(div().text_xs_tw().text_color(t.text_muted).child(tab.title.clone()))
+                                .child(
+                                    div()
+                                        .text_sm_tw()
+                                        .semibold()
+                                        .text_color(t.text)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs_tw()
+                                        .text_color(t.text_muted)
+                                        .child(tab.title.clone()),
+                                )
                                 .child(
                                     div()
                                         .text_xs_tw()
@@ -640,7 +774,11 @@ impl AppState {
                         .child(div().text_xs_tw().text_color(t.text_muted).child(format!(
                             "Attempt {}{}",
                             info.attempt.max(1),
-                            if show_countdown { format!(" · next try in {remaining_sec}s") } else { String::new() }
+                            if show_countdown {
+                                format!(" · next try in {remaining_sec}s")
+                            } else {
+                                String::new()
+                            }
                         )))
                         .child(
                             div()
@@ -679,7 +817,9 @@ impl AppState {
                                         .child("Retry now")
                                         .on_click(move |_, _, cx| {
                                             let id = retry_id.clone();
-                                            view2.update(cx, |this, cx| this.retry_reconnect_now(&id, cx));
+                                            view2.update(cx, |this, cx| {
+                                                this.retry_reconnect_now(&id, cx)
+                                            });
                                         }),
                                 ),
                         ),

@@ -21,7 +21,10 @@ pub fn init(data_dir: PathBuf) {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok())
         .unwrap_or_default();
-    let _ = STORE.set(Store { path, map: Mutex::new(map) });
+    let _ = STORE.set(Store {
+        path,
+        map: Mutex::new(map),
+    });
 }
 
 fn store() -> &'static Store {

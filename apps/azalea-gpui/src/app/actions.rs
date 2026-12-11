@@ -12,7 +12,12 @@ use crate::util::{self, HostFormInitial, HostFormValues};
 impl AppState {
     // ---------- drawer ----------
 
-    pub fn open_add_drawer(&mut self, group_id: Option<String>, initial: Option<HostFormInitial>, cx: &mut gpui::Context<Self>) {
+    pub fn open_add_drawer(
+        &mut self,
+        group_id: Option<String>,
+        initial: Option<HostFormInitial>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.editing_host = None;
         self.drawer_initial = initial;
         self.default_group_id = group_id;
@@ -50,7 +55,12 @@ impl AppState {
     }
 
     /// handleHostSubmit
-    pub fn submit_host(&mut self, values: HostFormValues, connect_after: bool, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn submit_host(
+        &mut self,
+        values: HostFormValues,
+        connect_after: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let core = bridge::core(cx);
         let password = (!values.password.is_empty()).then(|| values.password.clone());
         let mac = values.mac_address.trim().to_string();
@@ -105,7 +115,9 @@ impl AppState {
     pub fn request_delete_host(&mut self, host: Host, cx: &mut Context<Self>) {
         let message = format!("\"{}\" will be removed permanently.", host.name);
         self.confirm(
-            Confirm::new("Delete host?", message).confirm_label("Delete").danger(),
+            Confirm::new("Delete host?", message)
+                .confirm_label("Delete")
+                .danger(),
             move |this, _, cx| {
                 let core = bridge::core(cx);
                 let _ = api::delete_host(&core, host.id.clone());
@@ -129,7 +141,9 @@ impl AppState {
         }
         let title = format!("Delete {} hosts?", targets.len());
         self.confirm(
-            Confirm::new(title, "Selected hosts will be removed permanently.").confirm_label("Delete").danger(),
+            Confirm::new(title, "Selected hosts will be removed permanently.")
+                .confirm_label("Delete")
+                .danger(),
             move |this, _, cx| {
                 let core = bridge::core(cx);
                 for h in &targets {
@@ -148,7 +162,9 @@ impl AppState {
     }
 
     pub fn wake_host(&mut self, host: &Host, cx: &mut Context<Self>) {
-        let Some(mac) = host.mac_address.clone() else { return };
+        let Some(mac) = host.mac_address.clone() else {
+            return;
+        };
         let broadcast = util::wol_broadcast_for_host(&host.hostname);
         match api::wake_on_lan(mac, broadcast) {
             Ok(()) => self.set_status(format!("Wake packet sent to {}", host.name), cx),
@@ -157,14 +173,21 @@ impl AppState {
     }
 
     pub fn copy_ssh_command(host: &Host, cx: &mut Context<Self>) {
-        let port = if host.port != 0 && host.port != 22 { format!(" -p {}", host.port) } else { String::new() };
-        cx.write_to_clipboard(ClipboardItem::new_string(format!("ssh{port} {}@{}", host.username, host.hostname)));
+        let port = if host.port != 0 && host.port != 22 {
+            format!(" -p {}", host.port)
+        } else {
+            String::new()
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(format!(
+            "ssh{port} {}@{}",
+            host.username, host.hostname
+        )));
     }
 
     /// Quick connect: open the add drawer pre-filled from `user@host:port`.
     pub fn quick_connect(&mut self, query: &str, cx: &mut Context<Self>) {
         let parsed = util::parse_quick_connect(query);
-        if parsed.hostname.as_deref().map_or(true, str::is_empty) {
+        if parsed.hostname.as_deref().is_none_or(str::is_empty) {
             return;
         }
         self.open_add_drawer(None, Some(parsed), cx);
@@ -209,9 +232,14 @@ impl AppState {
     }
 
     pub fn delete_group(&mut self, group: HostGroup, cx: &mut Context<Self>) {
-        let message = format!("\"{}\" will be deleted. Servers in this group will be ungrouped.", group.name);
+        let message = format!(
+            "\"{}\" will be deleted. Servers in this group will be ungrouped.",
+            group.name
+        );
         self.confirm(
-            Confirm::new("Delete group?", message).confirm_label("Delete").danger(),
+            Confirm::new("Delete group?", message)
+                .confirm_label("Delete")
+                .danger(),
             move |this, _, cx| {
                 let core = bridge::core(cx);
                 let _ = api::delete_group(&core, group.id.clone());

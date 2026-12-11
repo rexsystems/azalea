@@ -36,18 +36,30 @@ pub fn stored() -> CustomCssSettings {
 }
 
 pub fn set_stored(settings: CustomCssSettings, cx: &mut gpui::App) {
-    let next = CustomCssSettings { enabled: settings.enabled, css: sanitize(&settings.css) };
+    let next = CustomCssSettings {
+        enabled: settings.enabled,
+        css: sanitize(&settings.css),
+    };
     kv::set_json(STORAGE_KEY, &next);
     crate::theme::reload(cx);
 }
 
 pub fn set_enabled_flag(enabled: bool, cx: &mut gpui::App) {
     let stored = stored();
-    set_stored(CustomCssSettings { enabled, css: stored.css }, cx);
+    set_stored(
+        CustomCssSettings {
+            enabled,
+            css: stored.css,
+        },
+        cx,
+    );
 }
 
 pub fn sanitize(css: &str) -> String {
-    css.replace('\u{0}', "").chars().take(MAX_CSS_CHARS).collect()
+    css.replace('\u{0}', "")
+        .chars()
+        .take(MAX_CSS_CHARS)
+        .collect()
 }
 
 /// Returns `(theme, name, value)` for every custom property declared in the
@@ -58,27 +70,33 @@ pub fn variables(css: &str) -> Vec<(Option<String>, String, String)> {
     let mut rest = text.as_str();
     while let Some(open) = rest.find('{') {
         let selector = rest[..open].trim();
-        let Some(close) = rest[open..].find('}') else { break };
+        let Some(close) = rest[open..].find('}') else {
+            break;
+        };
         let body = &rest[open + 1..open + close];
         rest = &rest[open + close + 1..];
         for sel in selector.split(',') {
             let sel = sel.trim();
-            let theme = sel
-                .find("data-theme")
-                .and_then(|i| {
-                    let after = &sel[i..];
-                    let q = after.find(['"', '\''])?;
-                    let quote = after[q..].chars().next()?;
-                    let end = after[q + 1..].find(quote)?;
-                    Some(after[q + 1..q + 1 + end].to_string())
-                });
+            let theme = sel.find("data-theme").and_then(|i| {
+                let after = &sel[i..];
+                let q = after.find(['"', '\''])?;
+                let quote = after[q..].chars().next()?;
+                let end = after[q + 1..].find(quote)?;
+                Some(after[q + 1..q + 1 + end].to_string())
+            });
             let applies_all = theme.is_none()
-                && (sel == "html" || sel == ":root" || sel == "*" || sel.starts_with("html") || sel.starts_with(":root"));
+                && (sel == "html"
+                    || sel == ":root"
+                    || sel == "*"
+                    || sel.starts_with("html")
+                    || sel.starts_with(":root"));
             if theme.is_none() && !applies_all {
                 continue;
             }
             for decl in body.split(';') {
-                let Some((name, value)) = decl.split_once(':') else { continue };
+                let Some((name, value)) = decl.split_once(':') else {
+                    continue;
+                };
                 let name = name.trim();
                 if let Some(var) = name.strip_prefix("--") {
                     out.push((theme.clone(), var.to_string(), value.trim().to_string()));
@@ -113,6 +131,9 @@ mod tests {
             "html { --accent: #ff6b6b; --bg-base: #0a0a0c; }\n[data-theme=\"noir\"] { --accent: #a3e635; }\n.x { --text: red; }",
         );
         assert_eq!(vars.len(), 3);
-        assert_eq!(vars[2], (Some("noir".into()), "accent".into(), "#a3e635".into()));
+        assert_eq!(
+            vars[2],
+            (Some("noir".into()), "accent".into(), "#a3e635".into())
+        );
     }
 }

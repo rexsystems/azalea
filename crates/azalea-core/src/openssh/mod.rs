@@ -8,10 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 use crate::host::async_runtime::JoinHandle;
 use crate::host::{AppHandle, State};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 
 use crate::store::SharedDatabase;
 

@@ -79,13 +79,20 @@ pub fn create_port_forward(app: &AppHandle, input: CreatePortForwardInput) -> R<
 pub fn delete_port_forward(app: &AppHandle, id: String) -> R<()> {
     c::forwards::delete_port_forward(db(app), id)
 }
-pub async fn start_forward(app: &AppHandle, session_id: String, forward_id: String) -> R<PortForwardStatus> {
+pub async fn start_forward(
+    app: &AppHandle,
+    session_id: String,
+    forward_id: String,
+) -> R<PortForwardStatus> {
     c::forwards::start_forward(app.clone(), db(app), sessions(app), session_id, forward_id).await
 }
 pub async fn stop_forward(app: &AppHandle, session_id: String, forward_id: String) -> R<()> {
     c::forwards::stop_forward(app.clone(), sessions(app), session_id, forward_id).await
 }
-pub async fn list_active_forwards(app: &AppHandle, session_id: String) -> R<Vec<PortForwardStatus>> {
+pub async fn list_active_forwards(
+    app: &AppHandle,
+    session_id: String,
+) -> R<Vec<PortForwardStatus>> {
     c::forwards::list_active_forwards(sessions(app), session_id).await
 }
 // ---------- batch commands ----------
@@ -133,8 +140,10 @@ pub fn accounts_onboarded(app: &AppHandle) -> R<bool> {
 pub fn set_accounts_onboarded(app: &AppHandle, onboarded: bool) -> R<()> {
     c::accounts::set_accounts_onboarded(reg(app), onboarded)
 }
-static BROWSER_LOGIN_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static BROWSER_LOGIN_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BROWSER_LOGIN_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+static BROWSER_LOGIN_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// `isBrowserLoginPending()`: true while a browser sign-in waits for its callback.
 pub fn is_browser_login_pending() -> bool {
@@ -145,8 +154,13 @@ pub async fn sync_browser_login(app: &AppHandle) -> R<()> {
     use std::sync::atomic::Ordering;
     let generation = BROWSER_LOGIN_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     BROWSER_LOGIN_PENDING.store(true, Ordering::SeqCst);
-    let result =
-        c::sync::sync_browser_login(app.clone(), sync(app), reg(app), app.state::<c::sync::BrowserLoginState>()).await;
+    let result = c::sync::sync_browser_login(
+        app.clone(),
+        sync(app),
+        reg(app),
+        app.state::<c::sync::BrowserLoginState>(),
+    )
+    .await;
     if BROWSER_LOGIN_GENERATION.load(Ordering::SeqCst) == generation {
         BROWSER_LOGIN_PENDING.store(false, Ordering::SeqCst);
     }
@@ -179,7 +193,15 @@ pub async fn resize_terminal(app: &AppHandle, session_id: String, cols: u32, row
     if is_local_session(&session_id) {
         c::local_terminal::resize_local_terminal(locals(app), session_id, cols as u16, rows as u16)
     } else {
-        c::ssh::resize_terminal(sessions(app), TerminalResizeInput { session_id, cols, rows }).await
+        c::ssh::resize_terminal(
+            sessions(app),
+            TerminalResizeInput {
+                session_id,
+                cols,
+                rows,
+            },
+        )
+        .await
     }
 }
 
@@ -198,7 +220,10 @@ pub fn move_host_to_group(app: &AppHandle, host_id: String, group_id: Option<Str
     c::groups::move_host_to_group(db(app), MoveHostInput { host_id, group_id })
 }
 pub fn wake_on_lan(mac_address: String, broadcast: Option<String>) -> R<()> {
-    c::wol::wake_on_lan(WakeOnLanInput { mac_address, broadcast })
+    c::wol::wake_on_lan(WakeOnLanInput {
+        mac_address,
+        broadcast,
+    })
 }
 pub async fn probe_hosts(app: &AppHandle, host_ids: Vec<String>) -> R<Vec<c::probe::HostProbe>> {
     c::probe::probe_hosts(db(app), host_ids).await
@@ -210,10 +235,30 @@ pub async fn prepare_ssh(app: &AppHandle, host_id: String) -> R<String> {
     c::ssh::prepare_ssh(db(app), sessions(app), host_id).await
 }
 pub async fn start_ssh(app: &AppHandle, session_id: String, cols: u32, rows: u32) -> R<()> {
-    c::ssh::start_ssh(app.clone(), db(app), sessions(app), ConnectInput { host_id: session_id, cols, rows }).await
+    c::ssh::start_ssh(
+        app.clone(),
+        db(app),
+        sessions(app),
+        ConnectInput {
+            host_id: session_id,
+            cols,
+            rows,
+        },
+    )
+    .await
 }
 pub async fn reconnect_ssh(app: &AppHandle, session_id: String, cols: u32, rows: u32) -> R<()> {
-    c::ssh::reconnect_ssh(app.clone(), db(app), sessions(app), ReconnectInput { session_id, cols, rows }).await
+    c::ssh::reconnect_ssh(
+        app.clone(),
+        db(app),
+        sessions(app),
+        ReconnectInput {
+            session_id,
+            cols,
+            rows,
+        },
+    )
+    .await
 }
 pub async fn disconnect_ssh(app: &AppHandle, session_id: String) -> R<()> {
     c::ssh::disconnect_ssh(sessions(app), session_id).await
@@ -243,8 +288,14 @@ pub fn respond_auth_prompt(session_id: String, answers: Option<Vec<String>>) -> 
     c::known_hosts::respond_auth_prompt(session_id, answers)
 }
 
-pub async fn log_session_command(app: &AppHandle, session_id: String, command: String, source: String) -> R<()> {
-    azalea_core::activity::log_session_command(db(app), sessions(app), session_id, command, source).await
+pub async fn log_session_command(
+    app: &AppHandle,
+    session_id: String,
+    command: String,
+    source: String,
+) -> R<()> {
+    azalea_core::activity::log_session_command(db(app), sessions(app), session_id, command, source)
+        .await
 }
 
 // ---------- keys ----------
@@ -252,8 +303,20 @@ pub async fn log_session_command(app: &AppHandle, session_id: String, command: S
 pub fn generate_key(app: &AppHandle, name: String, algorithm: Option<String>) -> R<SshKeyRecord> {
     c::keys::generate_key(db(app), CreateKeyInput { name, algorithm })
 }
-pub fn import_key(app: &AppHandle, name: String, private_key_pem: String, passphrase: Option<String>) -> R<SshKeyRecord> {
-    c::keys::import_key(db(app), ImportKeyInput { name, private_key_pem, passphrase })
+pub fn import_key(
+    app: &AppHandle,
+    name: String,
+    private_key_pem: String,
+    passphrase: Option<String>,
+) -> R<SshKeyRecord> {
+    c::keys::import_key(
+        db(app),
+        ImportKeyInput {
+            name,
+            private_key_pem,
+            passphrase,
+        },
+    )
 }
 pub fn delete_key(app: &AppHandle, id: String) -> R<()> {
     c::keys::delete_key(db(app), id)
@@ -261,8 +324,17 @@ pub fn delete_key(app: &AppHandle, id: String) -> R<()> {
 pub async fn export_private_key(app: &AppHandle, id: String) -> R<String> {
     c::keys::export_private_key(app.clone(), db(app), id).await
 }
-pub async fn install_public_key(app: &AppHandle, key_id: String, host_id: String) -> R<InstallPublicKeyResult> {
-    c::keys::install_public_key(app.clone(), db(app), InstallPublicKeyInput { key_id, host_id }).await
+pub async fn install_public_key(
+    app: &AppHandle,
+    key_id: String,
+    host_id: String,
+) -> R<InstallPublicKeyResult> {
+    c::keys::install_public_key(
+        app.clone(),
+        db(app),
+        InstallPublicKeyInput { key_id, host_id },
+    )
+    .await
 }
 
 // ---------- snippets ----------
@@ -282,12 +354,23 @@ pub fn delete_snippet(app: &AppHandle, id: String) -> R<()> {
 pub use c::files::{DialogFilter, PickedTextFile};
 
 pub fn filter(name: &str, extensions: &[&str]) -> DialogFilter {
-    DialogFilter { name: name.into(), extensions: extensions.iter().map(|e| e.to_string()).collect() }
+    DialogFilter {
+        name: name.into(),
+        extensions: extensions.iter().map(|e| e.to_string()).collect(),
+    }
 }
-pub async fn pick_text_file(app: &AppHandle, filters: Vec<DialogFilter>) -> R<Option<PickedTextFile>> {
+pub async fn pick_text_file(
+    app: &AppHandle,
+    filters: Vec<DialogFilter>,
+) -> R<Option<PickedTextFile>> {
     c::files::pick_text_file(app.clone(), filters).await
 }
-pub async fn save_text_file(app: &AppHandle, default_name: String, filters: Vec<DialogFilter>, contents: String) -> R<Option<String>> {
+pub async fn save_text_file(
+    app: &AppHandle,
+    default_name: String,
+    filters: Vec<DialogFilter>,
+    contents: String,
+) -> R<Option<String>> {
     c::files::save_text_file(app.clone(), default_name, filters, contents).await
 }
 
@@ -318,7 +401,10 @@ pub fn desktop_prefs_get(app: &AppHandle) -> DesktopPrefsStatus {
         app.state::<azalea_core::discord::DiscordPresence>(),
     )
 }
-pub fn desktop_prefs_set(app: &AppHandle, preferences: DesktopPreferences) -> R<DesktopPrefsStatus> {
+pub fn desktop_prefs_set(
+    app: &AppHandle,
+    preferences: DesktopPreferences,
+) -> R<DesktopPrefsStatus> {
     azalea_core::desktop_prefs::desktop_prefs_set(
         app.clone(),
         app.state::<azalea_core::desktop_prefs::DesktopPrefs>(),
@@ -346,7 +432,11 @@ pub fn import_ssh_dir(
 ) -> R<ImportSshDirResult> {
     c::ssh_import::import_ssh_dir(
         db(app),
-        c::ssh_import::ImportSshDirInput { key_paths, hosts, passphrase },
+        c::ssh_import::ImportSshDirInput {
+            key_paths,
+            hosts,
+            passphrase,
+        },
     )
 }
 
@@ -411,7 +501,9 @@ fn voice_view(status: azalea_core::voice::Status) -> R<VoiceStatus> {
         .map_err(|e| e.to_string())
 }
 
-fn voice_state(app: &AppHandle) -> azalea_core::host::State<'static, azalea_core::voice::VoiceAssistant> {
+fn voice_state(
+    app: &AppHandle,
+) -> azalea_core::host::State<'static, azalea_core::voice::VoiceAssistant> {
     app.state::<azalea_core::voice::VoiceAssistant>()
 }
 
@@ -419,9 +511,12 @@ pub fn voice_status(app: &AppHandle) -> R<VoiceStatus> {
     voice_view(azalea_core::voice::voice_status(voice_state(app)))
 }
 pub async fn voice_set_preferences(app: &AppHandle, prefs: VoicePrefsView) -> R<VoiceStatus> {
-    let prefs: VoicePreferences =
-        serde_json::to_value(prefs).and_then(serde_json::from_value).map_err(|e| e.to_string())?;
-    voice_view(azalea_core::voice::voice_set_preferences(app.clone(), voice_state(app), prefs).await?)
+    let prefs: VoicePreferences = serde_json::to_value(prefs)
+        .and_then(serde_json::from_value)
+        .map_err(|e| e.to_string())?;
+    voice_view(
+        azalea_core::voice::voice_set_preferences(app.clone(), voice_state(app), prefs).await?,
+    )
 }
 pub async fn voice_download_model(app: &AppHandle) -> R<VoiceStatus> {
     voice_view(azalea_core::voice::voice_download_model(app.clone(), voice_state(app)).await?)
@@ -459,7 +554,11 @@ pub fn ai_api_key_present(provider_id: String) -> R<bool> {
 pub fn ai_chat_cancel(app: &AppHandle, request_id: String) -> R<()> {
     c::ai::ai_chat_cancel(request_id, ai_cancels(app))
 }
-pub async fn ai_list_models(app: &AppHandle, provider_id: String, base_url: String) -> R<Vec<AiModelInfo>> {
+pub async fn ai_list_models(
+    app: &AppHandle,
+    provider_id: String,
+    base_url: String,
+) -> R<Vec<AiModelInfo>> {
     c::ai::ai_list_models(provider_id, base_url, sync(app), accounts(app)).await
 }
 pub async fn ai_server_config(app: &AppHandle) -> R<serde_json::Value> {
@@ -552,20 +651,45 @@ pub async fn sync_logout(app: &AppHandle) -> R<()> {
     c::sync::sync_logout(sync(app), db(app), reg(app)).await
 }
 pub async fn sync_password_login(app: &AppHandle, email: String, password: String) -> R<()> {
-    c::sync::sync_password_login(sync(app), reg(app), c::sync::PasswordLoginInput { email, password }).await
+    c::sync::sync_password_login(
+        sync(app),
+        reg(app),
+        c::sync::PasswordLoginInput { email, password },
+    )
+    .await
 }
-pub async fn sync_setup_passphrase(app: &AppHandle, passphrase: String, settings: serde_json::Value) -> R<String> {
+pub async fn sync_setup_passphrase(
+    app: &AppHandle,
+    passphrase: String,
+    settings: serde_json::Value,
+) -> R<String> {
     c::sync::sync_setup_passphrase(sync(app), db(app), passphrase, Some(settings)).await
 }
-pub async fn sync_unlock(app: &AppHandle, passphrase: Option<String>, recovery_key: Option<String>) -> R<i64> {
-    c::sync::sync_unlock(sync(app), db(app), c::sync::UnlockInput { passphrase, recovery_key }).await
+pub async fn sync_unlock(
+    app: &AppHandle,
+    passphrase: Option<String>,
+    recovery_key: Option<String>,
+) -> R<i64> {
+    c::sync::sync_unlock(
+        sync(app),
+        db(app),
+        c::sync::UnlockInput {
+            passphrase,
+            recovery_key,
+        },
+    )
+    .await
 }
 /// The preview as the web app saw it: `{status, remote_version, local, remote}`.
 pub async fn sync_preview(app: &AppHandle, settings: serde_json::Value) -> R<serde_json::Value> {
     let preview = c::sync::sync_preview(sync(app), db(app), Some(settings)).await?;
     serde_json::to_value(preview).map_err(|e| e.to_string())
 }
-pub async fn sync_now(app: &AppHandle, settings: serde_json::Value, resolution: Option<String>) -> R<serde_json::Value> {
+pub async fn sync_now(
+    app: &AppHandle,
+    settings: serde_json::Value,
+    resolution: Option<String>,
+) -> R<serde_json::Value> {
     let outcome = c::sync::sync_now(sync(app), db(app), Some(settings), resolution).await?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
@@ -580,7 +704,10 @@ pub use azalea_core::sync::{ConnectSelfhostResult, SelfHostProbe};
 pub use c::accounts::ConnectPersonalCloudResult;
 
 pub async fn probe_selfhost(base_url: String, web_url: Option<String>) -> R<SelfHostProbe> {
-    c::sync::probe_selfhost(input(serde_json::json!({ "base_url": base_url, "web_url": web_url }))?).await
+    c::sync::probe_selfhost(input(
+        serde_json::json!({ "base_url": base_url, "web_url": web_url }),
+    )?)
+    .await
 }
 pub async fn connect_selfhost(
     app: &AppHandle,
@@ -595,7 +722,10 @@ pub async fn connect_selfhost(
     }))?;
     c::accounts::connect_selfhost(app.clone(), reg(app), db(app), sync(app), i).await
 }
-pub async fn connect_personal_cloud(app: &AppHandle, provider: &str) -> R<ConnectPersonalCloudResult> {
+pub async fn connect_personal_cloud(
+    app: &AppHandle,
+    provider: &str,
+) -> R<ConnectPersonalCloudResult> {
     let i = input(serde_json::json!({ "provider": provider }))?;
     c::accounts::connect_personal_cloud(app.clone(), reg(app), db(app), sync(app), i).await
 }
@@ -606,7 +736,9 @@ pub async fn add_account(
     base_url: Option<String>,
     web_url: Option<String>,
 ) -> R<AccountRecord> {
-    let i = input(serde_json::json!({ "kind": kind, "label": label, "base_url": base_url, "web_url": web_url }))?;
+    let i = input(
+        serde_json::json!({ "kind": kind, "label": label, "base_url": base_url, "web_url": web_url }),
+    )?;
     c::accounts::add_account(app.clone(), reg(app), db(app), sync(app), i).await
 }
 pub fn rename_account(app: &AppHandle, id: String, label: String) -> R<AccountRecord> {
@@ -625,11 +757,28 @@ pub fn copy_account_data(app: &AppHandle, from_id: String, replace: bool) -> R<I
 
 // ---------- SFTP (FileBrowserPanel) ----------
 
-pub async fn sftp_list(app: &AppHandle, session_id: String, path: Option<String>) -> R<SftpListResult> {
+pub async fn sftp_list(
+    app: &AppHandle,
+    session_id: String,
+    path: Option<String>,
+) -> R<SftpListResult> {
     c::sftp::sftp_list(sessions(app), SftpListInput { session_id, path }).await
 }
-pub async fn sftp_download(app: &AppHandle, session_id: String, remote_path: String, local_path: String) -> R<u64> {
-    c::sftp::sftp_download(app.clone(), db(app), sessions(app), session_id, remote_path, local_path).await
+pub async fn sftp_download(
+    app: &AppHandle,
+    session_id: String,
+    remote_path: String,
+    local_path: String,
+) -> R<u64> {
+    c::sftp::sftp_download(
+        app.clone(),
+        db(app),
+        sessions(app),
+        session_id,
+        remote_path,
+        local_path,
+    )
+    .await
 }
 pub async fn sftp_upload(
     app: &AppHandle,
@@ -638,7 +787,16 @@ pub async fn sftp_upload(
     remote_path: String,
     transfer_id: String,
 ) -> R<u64> {
-    c::sftp::sftp_upload(app.clone(), db(app), sessions(app), session_id, local_path, remote_path, transfer_id).await
+    c::sftp::sftp_upload(
+        app.clone(),
+        db(app),
+        sessions(app),
+        session_id,
+        local_path,
+        remote_path,
+        transfer_id,
+    )
+    .await
 }
 pub async fn sftp_cancel_transfer(transfer_id: String) -> R<()> {
     c::sftp::sftp_cancel_transfer(transfer_id).await
@@ -646,6 +804,11 @@ pub async fn sftp_cancel_transfer(transfer_id: String) -> R<()> {
 pub async fn sftp_read_text(app: &AppHandle, session_id: String, remote_path: String) -> R<String> {
     c::sftp::sftp_read_text(sessions(app), session_id, remote_path).await
 }
-pub async fn sftp_write_text(app: &AppHandle, session_id: String, remote_path: String, contents: String) -> R<u64> {
+pub async fn sftp_write_text(
+    app: &AppHandle,
+    session_id: String,
+    remote_path: String,
+    contents: String,
+) -> R<u64> {
     c::sftp::sftp_write_text(db(app), sessions(app), session_id, remote_path, contents).await
 }

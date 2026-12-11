@@ -93,7 +93,9 @@ pub fn maybe_ping() {
     }
     let body = ping_body(&get_or_create_install_id(), crate::APP_VERSION);
     azalea_core::host::async_runtime::spawn(async move {
-        let Ok(client) = reqwest::Client::builder().build() else { return };
+        let Ok(client) = reqwest::Client::builder().build() else {
+            return;
+        };
         let sent = client
             .post(format!("{TELEMETRY_BASE_URL}/v1/ping"))
             .json(&body)

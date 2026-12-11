@@ -16,7 +16,13 @@ pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static
 pub fn brighten(c: Hsla, f: f32) -> Hsla {
     let rgb = c.to_rgb();
     let clamp = |v: f32| (v * f).clamp(0.0, 1.0);
-    gpui::Rgba { r: clamp(rgb.r), g: clamp(rgb.g), b: clamp(rgb.b), a: rgb.a }.into()
+    gpui::Rgba {
+        r: clamp(rgb.r),
+        g: clamp(rgb.g),
+        b: clamp(rgb.b),
+        a: rgb.a,
+    }
+    .into()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -174,7 +180,8 @@ impl RenderOnce for Button {
                 .border_1()
                 .border_color(gpui::hsla(0., 0.91, 0.71, 0.2)),
         };
-        let home = (self.home_primary && self.variant == Variant::Primary).then(|| crate::theme::home_action_primary(cx));
+        let home = (self.home_primary && self.variant == Variant::Primary)
+            .then(|| crate::theme::home_action_primary(cx));
         if let Some((bg, _, fg)) = home {
             el = el.bg(bg).text_color(fg);
         }
@@ -209,7 +216,11 @@ pub struct Checkbox {
     on_change: Option<Box<dyn Fn(bool, &mut Window, &mut App)>>,
 }
 
-pub fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, checked: bool) -> Checkbox {
+pub fn checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+) -> Checkbox {
     Checkbox {
         id: id.into(),
         label: label.into(),
@@ -261,7 +272,11 @@ impl RenderOnce for Checkbox {
         let compact = self.compact;
         let checked = self.checked;
         let mut row = div().id(self.id).flex().w_full().cursor_pointer();
-        row = if compact { row.items_center().gap_2() } else { row.items_start().gap_3() };
+        row = if compact {
+            row.items_center().gap_2()
+        } else {
+            row.items_start().gap_3()
+        };
         let mut boxed = div()
             .flex()
             .flex_none()
@@ -277,13 +292,23 @@ impl RenderOnce for Checkbox {
             boxed.mt_0p5().size_5().rounded_md_tw()
         };
         if checked {
-            boxed = boxed.child(icon(IconName::Tick).size(if compact { 9. } else { 12. }).stroke(2.5));
+            boxed = boxed.child(
+                icon(IconName::Tick)
+                    .size(if compact { 9. } else { 12. })
+                    .stroke(2.5),
+            );
         }
         let mut text = div().min_w_0().child(
             div()
                 .medium()
                 .text_color(t.text)
-                .map(|d| if compact { d.text_size(px(12.)).line_height(px(12. * 1.25)) } else { d.text_sm_tw() })
+                .map(|d| {
+                    if compact {
+                        d.text_size(px(12.)).line_height(px(12. * 1.25))
+                    } else {
+                        d.text_sm_tw()
+                    }
+                })
                 .child(self.label),
         );
         if let Some(desc) = self.description {
@@ -292,7 +317,13 @@ impl RenderOnce for Checkbox {
                     .mt_0p5()
                     .truncate()
                     .text_color(self.muted.unwrap_or(t.text_muted))
-                    .map(|d| if compact { d.text_px(11.) } else { d.text_xs_tw() })
+                    .map(|d| {
+                        if compact {
+                            d.text_px(11.)
+                        } else {
+                            d.text_xs_tw()
+                        }
+                    })
                     .child(desc),
             );
         }
@@ -366,7 +397,11 @@ pub fn switch_track(checked: bool, cx: &App) -> gpui::Div {
         .w_12()
         .flex_none()
         .rounded_full()
-        .bg(if checked { t.accent } else { mix(t.text_muted, t.bg_input, 0.4) });
+        .bg(if checked {
+            t.accent
+        } else {
+            mix(t.text_muted, t.bg_input, 0.4)
+        });
     if !checked {
         track = track.shadow(vec![BoxShadow {
             color: t.border,
@@ -384,7 +419,11 @@ pub fn switch_track(checked: bool, cx: &App) -> gpui::Div {
             .size_6()
             .rounded_full()
             .shadow_sm()
-            .bg(if checked { t.accent_fg } else { t.text_secondary }),
+            .bg(if checked {
+                t.accent_fg
+            } else {
+                t.text_secondary
+            }),
     )
 }
 
@@ -407,11 +446,21 @@ impl RenderOnce for SettingToggle {
             .border_color(t.border_subtle)
             .bg(t.bg_card)
             .hover(|s| s.bg(t.bg_card_hover));
-        let mut text = div()
-            .min_w_0()
-            .child(div().text_base_tw().medium().text_color(t.text).child(self.label));
+        let mut text = div().min_w_0().child(
+            div()
+                .text_base_tw()
+                .medium()
+                .text_color(t.text)
+                .child(self.label),
+        );
         if let Some(desc) = self.description {
-            text = text.child(div().mt_1().text_sm_tw().text_color(self.muted.unwrap_or(t.text_muted)).child(desc));
+            text = text.child(
+                div()
+                    .mt_1()
+                    .text_sm_tw()
+                    .text_color(self.muted.unwrap_or(t.text_muted))
+                    .child(desc),
+            );
         }
         if self.disabled {
             row = row.opacity(0.6).cursor_not_allowed();

@@ -68,11 +68,19 @@ impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.az().clone();
         let track = window
-            .use_keyed_state(ElementId::Name(format!("{}-track", self.id).into()), cx, |_, _| Rc::new(Track::default()))
+            .use_keyed_state(
+                ElementId::Name(format!("{}-track", self.id).into()),
+                cx,
+                |_, _| Rc::new(Track::default()),
+            )
             .read(cx)
             .clone();
         let (min, max, step) = (self.min, self.max, self.step);
-        let pct = if max == min { 0. } else { (self.value - min) / (max - min) };
+        let pct = if max == min {
+            0.
+        } else {
+            (self.value - min) / (max - min)
+        };
         let label: SharedString = (self.format)(self.value).into();
 
         let record = track.clone();
@@ -104,7 +112,13 @@ impl RenderOnce for Slider {
                     .w_full()
                     .rounded_full()
                     .bg(t.bg_card)
-                    .child(div().h_full().w(gpui::relative(pct)).rounded_full().bg(t.accent)),
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(pct))
+                            .rounded_full()
+                            .bg(t.accent),
+                    ),
             )
             .child(
                 div()

@@ -60,7 +60,12 @@ pub struct OpenMenu {
 }
 
 impl AppState {
-    pub fn open_menu(&mut self, position: Point<Pixels>, sections: Vec<MenuSection>, cx: &mut Context<Self>) {
+    pub fn open_menu(
+        &mut self,
+        position: Point<Pixels>,
+        sections: Vec<MenuSection>,
+        cx: &mut Context<Self>,
+    ) {
         self.context_menu = Some(OpenMenu { position, sections });
         cx.notify();
     }
@@ -71,7 +76,11 @@ impl AppState {
         }
     }
 
-    pub fn render_context_menu(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_context_menu(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.context_menu.as_ref()?;
         let t = cx.az().clone();
         let mut panel = div()
@@ -91,8 +100,16 @@ impl AppState {
             }
             for (ii, entry) in section.0.iter().enumerate() {
                 let action = entry.action.clone();
-                let base = if entry.danger { t.danger } else { t.text_secondary };
-                let hover_bg = if entry.danger { crate::theme::rgba8(127, 29, 29, 0.3) } else { t.bg_card_hover };
+                let base = if entry.danger {
+                    t.danger
+                } else {
+                    t.text_secondary
+                };
+                let hover_bg = if entry.danger {
+                    crate::theme::rgba8(127, 29, 29, 0.3)
+                } else {
+                    t.bg_card_hover
+                };
                 let hover_fg = if entry.danger { css("#fca5a5") } else { t.text };
                 let mut row = div()
                     .id(SharedString::from(format!("menu-{si}-{ii}-{}", entry.id)))
@@ -114,7 +131,13 @@ impl AppState {
                             .justify_center()
                             .child(icon(name).size(16.))
                     }))
-                    .child(div().min_w_0().flex_1().truncate().child(entry.label.clone()));
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .child(entry.label.clone()),
+                    );
                 if entry.disabled {
                     row = row.opacity(0.4).cursor_not_allowed();
                 } else {

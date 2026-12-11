@@ -4,9 +4,9 @@
 
 pub(crate) mod ai;
 mod import;
+mod index;
 mod mcp;
 mod sync;
-mod index;
 mod update;
 mod voice;
 
@@ -15,11 +15,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{
-    canvas, div, point, prelude::*, px, Animation, AnimationExt, AnyElement, Bounds, Context, ElementId,
-    Entity, IntoElement, Pixels, SharedString, Task, Window,
-};
 use gpui::Focusable;
+use gpui::{
+    canvas, div, point, prelude::*, px, Animation, AnimationExt, AnyElement, Bounds, Context,
+    ElementId, Entity, IntoElement, Pixels, SharedString, Task, Window,
+};
 use gpui_component::input::{InputState, Textarea, TextareaState};
 
 use crate::api::{self, DesktopPrefsStatus, PresenceMode};
@@ -114,7 +114,12 @@ impl AppState {
         }
     }
 
-    fn settings_open_result(&mut self, entry: &index::Entry, window: &mut Window, cx: &mut Context<Self>) {
+    fn settings_open_result(
+        &mut self,
+        entry: &index::Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(search) = self.pages.settings.search.clone() {
             set_value(&search, "", window, cx);
         }
@@ -183,9 +188,12 @@ impl AppState {
             return;
         }
         self.confirm(
-            Confirm::new("Replace all data?", "This removes every host, key, and group before importing the backup.")
-                .confirm_label("Replace all")
-                .danger(),
+            Confirm::new(
+                "Replace all data?",
+                "This removes every host, key, and group before importing the backup.",
+            )
+            .confirm_label("Replace all")
+            .danger(),
             |this, _, cx| this.run_import(true, cx),
             cx,
         );
@@ -199,8 +207,14 @@ impl AppState {
             let picked = bridge::run({
                 let core = core.clone();
                 async move {
-                    api::pick_text_file(&core, vec![api::filter("Backup / Import", &["json", "tbk", "conf", "cfg", "txt"])])
-                        .await
+                    api::pick_text_file(
+                        &core,
+                        vec![api::filter(
+                            "Backup / Import",
+                            &["json", "tbk", "conf", "cfg", "txt"],
+                        )],
+                    )
+                    .await
                 }
             })
             .await;
@@ -211,11 +225,18 @@ impl AppState {
                         let is_backup = data.contains("\"format\": \"azalea-backup\"")
                             || data.contains("\"format\":\"azalea-backup\"");
                         let result = if is_backup {
-                            api::import_backup(&core, data, replace)
-                                .map(|r| (r.hosts_imported, r.keys_imported, r.groups_imported, r.settings))
+                            api::import_backup(&core, data, replace).map(|r| {
+                                (
+                                    r.hosts_imported,
+                                    r.keys_imported,
+                                    r.groups_imported,
+                                    r.settings,
+                                )
+                            })
                         } else {
-                            api::import_data_file(&core, data, replace)
-                                .map(|r| (r.hosts_imported, r.keys_imported, r.groups_imported, None))
+                            api::import_data_file(&core, data, replace).map(|r| {
+                                (r.hosts_imported, r.keys_imported, r.groups_imported, None)
+                            })
                         };
                         match result {
                             Ok((hosts, keys, groups, settings)) => {
@@ -223,9 +244,15 @@ impl AppState {
                                 this.refresh_groups(cx);
                                 this.refresh_keys(cx);
                                 if is_backup {
-                                    crate::settings_export::apply_imported_settings(settings.as_ref(), cx);
+                                    crate::settings_export::apply_imported_settings(
+                                        settings.as_ref(),
+                                        cx,
+                                    );
                                 }
-                                this.set_status(format!("Imported {hosts} hosts, {keys} keys, {groups} groups"), cx);
+                                this.set_status(
+                                    format!("Imported {hosts} hosts, {keys} keys, {groups} groups"),
+                                    cx,
+                                );
                             }
                             Err(err) => this.set_status(err, cx),
                         }
@@ -241,13 +268,17 @@ impl AppState {
     }
 
     fn settings_save_batch_minutes(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = self.pages.settings.batch_minutes.clone() else { return };
+        let Some(input) = self.pages.settings.batch_minutes.clone() else {
+            return;
+        };
         let raw = value(&input, cx);
         let parsed = js_number(&raw);
         let ui = &mut self.pages.settings;
         if !prefs::valid_batch_timeout_minutes(parsed) {
-            ui.batch_duration_error =
-                Some(format!("Enter a whole number from 1 to {} minutes.", prefs::MAX_BATCH_TIMEOUT_MINUTES));
+            ui.batch_duration_error = Some(format!(
+                "Enter a whole number from 1 to {} minutes.",
+                prefs::MAX_BATCH_TIMEOUT_MINUTES
+            ));
             cx.notify();
             return;
         }
@@ -292,7 +323,12 @@ fn grid(cols: usize, gap: f32, items: Vec<gpui::Stateful<gpui::Div>>) -> AnyElem
         }
         rows.push(row);
     }
-    div().flex().flex_col().gap(r(gap)).children(rows).into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .gap(r(gap))
+        .children(rows)
+        .into_any_element()
 }
 
 fn panel_header(title: &str, description: impl Into<SharedString>, cx: &App) -> AnyElement {
@@ -300,8 +336,21 @@ fn panel_header(title: &str, description: impl Into<SharedString>, cx: &App) -> 
     div()
         .mb_2()
         .min_w_0()
-        .child(div().text_xl_tw().semibold().text_color(t.text).child(title.to_string()))
-        .child(div().mt_1().text_sm_tw().line_height(r(1.421875)).text_color(t.text_muted).child(description.into()))
+        .child(
+            div()
+                .text_xl_tw()
+                .semibold()
+                .text_color(t.text)
+                .child(title.to_string()),
+        )
+        .child(
+            div()
+                .mt_1()
+                .text_sm_tw()
+                .line_height(r(1.421875))
+                .text_color(t.text_muted)
+                .child(description.into()),
+        )
         .into_any_element()
 }
 
@@ -320,13 +369,23 @@ fn setting_row(
         .min_w_0()
         .child(div().text_sm_tw().medium().text_color(t.text).child(label));
     if let Some(d) = description {
-        text = text.child(div().mt_1().text_xs_tw().line_height(r(1.21875)).text_color(t.text_muted).child(d));
+        text = text.child(
+            div()
+                .mt_1()
+                .text_xs_tw()
+                .line_height(r(1.21875))
+                .text_color(t.text_muted)
+                .child(d),
+        );
     }
     let geometry = ctx.geometry.clone();
     let tab = ctx.tab;
     let measure = canvas(
         move |bounds, _, _| {
-            geometry.rows.borrow_mut().insert(label.to_string(), (tab, bounds));
+            geometry
+                .rows
+                .borrow_mut()
+                .insert(label.to_string(), (tab, bounds));
         },
         |_, _, _, _| {},
     )
@@ -346,17 +405,26 @@ fn setting_row(
         let min_w = if ctx.bp.lg { 14. } else { 12. };
         row.flex_row()
             .gap(r(2.5))
-            .child(text.flex_none().w(r(label_w)).min_w(r(min_w)).flex_shrink_0())
+            .child(
+                text.flex_none()
+                    .w(r(label_w))
+                    .min_w(r(min_w))
+                    .flex_shrink_0(),
+            )
             .child(div().min_w_0().flex_1().child(content))
     } else {
-        row.flex_col().gap_3().child(text).child(div().min_w_0().child(content))
+        row.flex_col()
+            .gap_3()
+            .child(text)
+            .child(div().min_w_0().child(content))
     };
     match &ctx.flash {
         Some((name, seq)) if name == label => {
             let tint = t.accent_muted;
             row.with_animation(
                 ElementId::Name(format!("settings-flash-{seq}").into()),
-                Animation::new(Duration::from_millis(1600)).with_easing(|x| 1. - (1. - x) * (1. - x)),
+                Animation::new(Duration::from_millis(1600))
+                    .with_easing(|x| 1. - (1. - x) * (1. - x)),
                 move |el, delta| el.bg(with_alpha(tint, tint.a * (1. - delta))),
             )
             .into_any_element()
@@ -399,7 +467,14 @@ fn layout_preview(id: prefs::LayoutId, cx: &App) -> AnyElement {
     let t = cx.az().clone();
     let line = t.border;
     let bar = |l: f32, top: f32, w: f32, h: f32, c| {
-        div().absolute().left(r(l)).top(r(top)).w(r(w)).h(r(h)).rounded(r(0.125)).bg(c)
+        div()
+            .absolute()
+            .left(r(l))
+            .top(r(top))
+            .w(r(w))
+            .h(r(h))
+            .rounded(r(0.125))
+            .bg(c)
     };
     let panel = |d: gpui::Div| d.bg(t.bg_panel).border_color(t.border_subtle);
     let mut el = div()
@@ -430,13 +505,48 @@ fn layout_preview(id: prefs::LayoutId, cx: &App) -> AnyElement {
                         .child(div().h_1().w_3().rounded(r(0.125)).bg(line))
                         .child(div().ml_1().h_1().w_5().rounded(r(0.125)).bg(t.accent)),
                 )
-                .child(panel(div()).absolute().left_8().right_8().top_6().h_2().rounded(r(0.125)).border_1())
-                .child(div().absolute().left_8().right_8().top_10().h_1().rounded(r(0.125)).bg(line))
-                .child(div().absolute().left_8().right_8().top_12().h_1().rounded(r(0.125)).bg(line));
+                .child(
+                    panel(div())
+                        .absolute()
+                        .left_8()
+                        .right_8()
+                        .top_6()
+                        .h_2()
+                        .rounded(r(0.125))
+                        .border_1(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_8()
+                        .right_8()
+                        .top_10()
+                        .h_1()
+                        .rounded(r(0.125))
+                        .bg(line),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_8()
+                        .right_8()
+                        .top_12()
+                        .h_1()
+                        .rounded(r(0.125))
+                        .bg(line),
+                );
         }
         prefs::LayoutId::Columns => {
             el = el
-                .child(panel(div()).absolute().top_0().bottom_0().left_0().w(r(0.625)).border_r_1())
+                .child(
+                    panel(div())
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(r(0.625))
+                        .border_r_1(),
+                )
                 .child(
                     panel(div())
                         .absolute()
@@ -445,9 +555,36 @@ fn layout_preview(id: prefs::LayoutId, cx: &App) -> AnyElement {
                         .left(r(0.625))
                         .w_9()
                         .border_r_1()
-                        .child(div().absolute().left_1().right_1().top_2().h_1().rounded(r(0.125)).bg(line))
-                        .child(div().absolute().left_1().right_1().top_4().h_1().rounded(r(0.125)).bg(t.accent))
-                        .child(div().absolute().left_1().right_1().top_6().h_1().rounded(r(0.125)).bg(line)),
+                        .child(
+                            div()
+                                .absolute()
+                                .left_1()
+                                .right_1()
+                                .top_2()
+                                .h_1()
+                                .rounded(r(0.125))
+                                .bg(line),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_1()
+                                .right_1()
+                                .top_4()
+                                .h_1()
+                                .rounded(r(0.125))
+                                .bg(t.accent),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_1()
+                                .right_1()
+                                .top_6()
+                                .h_1()
+                                .rounded(r(0.125))
+                                .bg(line),
+                        ),
                 )
                 .child(bar(4., 0.5, 2.5, 0.375, line))
                 .child(bar(4., 1.25, 3.5, 0.25, line));
@@ -462,12 +599,57 @@ fn layout_preview(id: prefs::LayoutId, cx: &App) -> AnyElement {
                         .left_0()
                         .w_9()
                         .border_r_1()
-                        .child(div().absolute().left(r(0.375)).right(r(0.375)).top_2().h_1().rounded(r(0.125)).bg(line))
-                        .child(div().absolute().left(r(0.375)).right(r(0.375)).top_4().h_1().rounded(r(0.125)).bg(line)),
+                        .child(
+                            div()
+                                .absolute()
+                                .left(r(0.375))
+                                .right(r(0.375))
+                                .top_2()
+                                .h_1()
+                                .rounded(r(0.125))
+                                .bg(line),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(r(0.375))
+                                .right(r(0.375))
+                                .top_4()
+                                .h_1()
+                                .rounded(r(0.125))
+                                .bg(line),
+                        ),
                 )
-                .child(panel(div()).absolute().left(r(2.75)).top_2().h_4().w_8().rounded(r(0.125)).border_1())
-                .child(panel(div()).absolute().left(r(5.)).top_2().h_4().w_8().rounded(r(0.125)).border_1())
-                .child(panel(div()).absolute().left(r(2.75)).top_8().h_5().w(r(4.25)).rounded(r(0.125)).border_1());
+                .child(
+                    panel(div())
+                        .absolute()
+                        .left(r(2.75))
+                        .top_2()
+                        .h_4()
+                        .w_8()
+                        .rounded(r(0.125))
+                        .border_1(),
+                )
+                .child(
+                    panel(div())
+                        .absolute()
+                        .left(r(5.))
+                        .top_2()
+                        .h_4()
+                        .w_8()
+                        .rounded(r(0.125))
+                        .border_1(),
+                )
+                .child(
+                    panel(div())
+                        .absolute()
+                        .left(r(2.75))
+                        .top_8()
+                        .h_5()
+                        .w(r(4.25))
+                        .rounded(r(0.125))
+                        .border_1(),
+                );
         }
     }
     el.into_any_element()
@@ -475,7 +657,11 @@ fn layout_preview(id: prefs::LayoutId, cx: &App) -> AnyElement {
 
 const DISCORD_OPTIONS: &[(PresenceMode, &str, &str)] = &[
     (PresenceMode::Off, "Off", "Nothing is shared with Discord."),
-    (PresenceMode::Basic, "Basic", "Shows that you use Azalea and for how long."),
+    (
+        PresenceMode::Basic,
+        "Basic",
+        "Shows that you use Azalea and for how long.",
+    ),
     (
         PresenceMode::Activity,
         "Activity",
@@ -485,8 +671,14 @@ const DISCORD_OPTIONS: &[(PresenceMode, &str, &str)] = &[
 
 impl AppState {
     /// The Account tab's dialogs (SyncSection renders them `fixed`), while that tab shows.
-    pub fn settings_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let show = self.settings_mounted && self.nav_page == crate::pages::NavPage::Settings && !self.viewing_terminal;
+    pub fn settings_dialogs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let show = self.settings_mounted
+            && self.nav_page == crate::pages::NavPage::Settings
+            && !self.viewing_terminal;
         if !show || self.pages.settings.tab != Tab::Account {
             return Vec::new();
         }
@@ -494,7 +686,11 @@ impl AppState {
     }
 
     /// The settings page, kept mounted once opened (App.tsx settingsPane).
-    pub fn render_settings_pane_impl(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_settings_pane_impl(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.settings_mounted {
             return None;
         }
@@ -513,7 +709,12 @@ impl AppState {
 fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
     let t = cx.az().clone();
     let vw = window.viewport_size().width;
-    let bp = Bp { sm: vw >= px(640.), md: vw >= px(768.), lg: vw >= px(1024.), xl: vw >= px(1280.) };
+    let bp = Bp {
+        sm: vw >= px(640.),
+        md: vw >= px(768.),
+        lg: vw >= px(1024.),
+        xl: vw >= px(1280.),
+    };
 
     // First mount: what the component reads in its initial state and effects.
     if !state.pages.settings.mounted {
@@ -528,7 +729,9 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
     if std::mem::take(&mut state.focus_settings_sync) {
         state.settings_select_tab(Tab::Account, window, cx);
     }
-    if std::mem::take(&mut state.focus_settings_import) | std::mem::take(&mut state.pages.focus_settings_import) {
+    if std::mem::take(&mut state.focus_settings_import)
+        | std::mem::take(&mut state.pages.focus_settings_import)
+    {
         state.settings_select_tab(Tab::Import, window, cx);
     }
     if std::mem::take(&mut state.focus_settings_ai) {
@@ -539,12 +742,18 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
         .pages
         .settings
         .search
-        .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder("Search settings")))
+        .get_or_insert_with(|| {
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"))
+        })
         .clone();
     let query = value(&search, cx);
     state.pages.settings.query = query.clone();
     let searching = !query.trim().is_empty();
-    let results: Vec<&'static index::Entry> = if searching { index::search(&query) } else { Vec::new() };
+    let results: Vec<&'static index::Entry> = if searching {
+        index::search(&query)
+    } else {
+        Vec::new()
+    };
 
     let tab = state.pages.settings.tab;
 
@@ -585,13 +794,19 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
     let handle = vscroll_handle(SCROLL_ID, window, cx);
     state.pages.settings.scroll = Some(handle.clone());
     if let Some((row, frames)) = state.pages.settings.reveal.take() {
-        let found = geometry.rows.borrow().get(&row).filter(|(t, _)| *t == tab).map(|(_, b)| *b);
+        let found = geometry
+            .rows
+            .borrow()
+            .get(&row)
+            .filter(|(t, _)| *t == tab)
+            .map(|(_, b)| *b);
         match found {
             Some(bounds) if !row.is_empty() => {
                 let container = handle.bounds();
                 let scrolled = -handle.offset().y;
                 let max = handle.max_offset().y;
-                let target = (bounds.origin.y - container.origin.y + scrolled - px(16.)).clamp(px(0.), max.max(px(0.)));
+                let target = (bounds.origin.y - container.origin.y + scrolled - px(16.))
+                    .clamp(px(0.), max.max(px(0.)));
                 handle.set_offset(point(handle.offset().x, -target));
                 let ui = &mut state.pages.settings;
                 ui.flash_seq += 1;
@@ -633,20 +848,22 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
         .text_color(t.text)
         .capture_key_down({
             let search = search.clone();
-            cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
-                "enter" => {
-                    let q = value(&search, cx);
-                    if let Some(first) = index::search(&q).first() {
-                        cx.stop_propagation();
-                        this.settings_open_result(first, window, cx);
+            cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                match ev.keystroke.key.as_str() {
+                    "enter" => {
+                        let q = value(&search, cx);
+                        if let Some(first) = index::search(&q).first() {
+                            cx.stop_propagation();
+                            this.settings_open_result(first, window, cx);
+                        }
                     }
+                    "escape" => {
+                        cx.stop_propagation();
+                        set_value(&search, "", window, cx);
+                        cx.notify();
+                    }
+                    _ => {}
                 }
-                "escape" => {
-                    cx.stop_propagation();
-                    set_value(&search, "", window, cx);
-                    cx.notify();
-                }
-                _ => {}
             })
         })
         .child(
@@ -664,23 +881,30 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
         .when(searching, |d| {
             let search = search.clone();
             d.child(
-                div().absolute().right(r(0.375)).top_0().bottom_0().flex().items_center().child(
-                    div()
-                        .id("settings-search-clear")
-                        .flex()
-                        .size_6()
-                        .items_center()
-                        .justify_center()
-                        .rounded_md_tw()
-                        .cursor_pointer()
-                        .text_color(t.text_muted)
-                        .hover(move |s| s.bg(t.bg_card_hover))
-                        .on_click(cx.listener(move |_, _, window, cx| {
-                            set_value(&search, "", window, cx);
-                            cx.notify();
-                        }))
-                        .child(icon(IconName::X).size(14.)),
-                ),
+                div()
+                    .absolute()
+                    .right(r(0.375))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("settings-search-clear")
+                            .flex()
+                            .size_6()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md_tw()
+                            .cursor_pointer()
+                            .text_color(t.text_muted)
+                            .hover(move |s| s.bg(t.bg_card_hover))
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                set_value(&search, "", window, cx);
+                                cx.notify();
+                            }))
+                            .child(icon(IconName::X).size(14.)),
+                    ),
             )
         });
 
@@ -720,7 +944,9 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
                 .children(results.iter().enumerate().map(|(i, entry)| {
                     let entry: &'static index::Entry = entry;
                     div()
-                        .id(ElementId::Name(format!("settings-result-{}-{}", entry.tab.label(), entry.title).into()))
+                        .id(ElementId::Name(
+                            format!("settings-result-{}-{}", entry.tab.label(), entry.title).into(),
+                        ))
                         .flex()
                         .w_full()
                         .min_w_0()
@@ -731,15 +957,36 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
                         .cursor_pointer()
                         .when(i > 0, |d| d.border_t_1().border_color(t.border_subtle))
                         .hover(move |s| s.bg(t.bg_card_hover))
-                        .on_click(cx.listener(move |this, _, window, cx| this.settings_open_result(entry, window, cx)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.settings_open_result(entry, window, cx)
+                        }))
                         .child(
                             div()
                                 .min_w_0()
                                 .flex_1()
-                                .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(entry.title))
-                                .child(div().truncate().text_xs_tw().text_color(t.text_muted).child(entry.description)),
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_sm_tw()
+                                        .medium()
+                                        .text_color(t.text)
+                                        .child(entry.title),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs_tw()
+                                        .text_color(t.text_muted)
+                                        .child(entry.description),
+                                ),
                         )
-                        .child(div().flex_none().text_xs_tw().text_color(t.text_muted).child(entry.tab.label()))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs_tw()
+                                .text_color(t.text_muted)
+                                .child(entry.tab.label()),
+                        )
                 }))
         };
         column = column.child(div().mb_6().child(section));
@@ -768,15 +1015,20 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
             .when(bp.md, |d| d.top(sticky).w(r(11.)).flex_none().flex_col())
             .when(!bp.md, |d| d.pb_1())
             .child(
-                canvas(move |b, _, _| list_geom.tab_list_h.set(b.size.height), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
+                canvas(
+                    move |b, _, _| list_geom.tab_list_h.set(b.size.height),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             );
         for item in Tab::ALL {
             let active = tab == item;
             tabs = tabs.child(
                 div()
-                    .id(ElementId::Name(format!("settings-tab-{}", item.label()).into()))
+                    .id(ElementId::Name(
+                        format!("settings-tab-{}", item.label()).into(),
+                    ))
                     .flex_none()
                     .rounded_lg_tw()
                     .px_3()
@@ -785,8 +1037,13 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
                     .medium()
                     .cursor_pointer()
                     .when(active, |d| d.bg(t.nav_active).text_color(t.text))
-                    .when(!active, |d| d.text_color(t.text_muted).hover(move |s| s.bg(t.bg_card_hover)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.settings_select_tab(item, window, cx)))
+                    .when(!active, |d| {
+                        d.text_color(t.text_muted)
+                            .hover(move |s| s.bg(t.bg_card_hover))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.settings_select_tab(item, window, cx)
+                    }))
                     .child(item.label()),
             );
         }
@@ -815,7 +1072,14 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
         }
     }
 
-    let inner = div().id("settings-shell").flex().flex_col().pt_6().px_6().pb_12().child(column);
+    let inner = div()
+        .id("settings-shell")
+        .flex()
+        .flex_col()
+        .pt_6()
+        .px_6()
+        .pb_12()
+        .child(column);
     div()
         .flex()
         .min_h_0()
@@ -827,7 +1091,12 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
         .into_any_element()
 }
 
-fn render_tab(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn render_tab(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     match ctx.tab {
         Tab::Appearance => appearance(state, ctx, window, cx),
         Tab::Connect => connect(ctx, cx),
@@ -842,9 +1111,18 @@ fn render_tab(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
     }
 }
 
-fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn appearance(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
-    let mut out = div().child(panel_header("Appearance", "Theme, icons, desktop, and optional custom CSS.", cx));
+    let mut out = div().child(panel_header(
+        "Appearance",
+        "Theme, icons, desktop, and optional custom CSS.",
+        cx,
+    ));
 
     if let Some(desktop) = state.pages.settings.desktop.clone() {
         let prefs_now = desktop.preferences.clone();
@@ -865,7 +1143,13 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
                 "The system tray is unavailable in this desktop session. Closing the window will quit Azalea.",
             ));
         }
-        out = out.child(setting_row("Desktop", Some("What happens when you close the main window."), content, ctx, cx));
+        out = out.child(setting_row(
+            "Desktop",
+            Some("What happens when you close the main window."),
+            content,
+            ctx,
+            cx,
+        ));
     }
 
     out = out.child(setting_row(
@@ -884,16 +1168,26 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
         .map(|l| {
             let selected = current_layout == l.id;
             let id = l.id;
-            option_card(ElementId::Name(format!("settings-layout-{}", l.id.as_str()).into()), selected, cx)
-                .on_click(move |_, _, cx| prefs::set_layout(id, cx))
-                .child(layout_preview(l.id, cx))
-                .child(
-                    div()
-                        .px_3()
-                        .py_2p5()
-                        .child(div().text_sm_tw().medium().text_color(t.text).child(l.name))
-                        .child(div().mt(r(0.125)).text_xs_tw().text_color(t.text_muted).child(l.description)),
-                )
+            option_card(
+                ElementId::Name(format!("settings-layout-{}", l.id.as_str()).into()),
+                selected,
+                cx,
+            )
+            .on_click(move |_, _, cx| prefs::set_layout(id, cx))
+            .child(layout_preview(l.id, cx))
+            .child(
+                div()
+                    .px_3()
+                    .py_2p5()
+                    .child(div().text_sm_tw().medium().text_color(t.text).child(l.name))
+                    .child(
+                        div()
+                            .mt(r(0.125))
+                            .text_xs_tw()
+                            .text_color(t.text_muted)
+                            .child(l.description),
+                    ),
+            )
         })
         .collect();
     out = out.child(setting_row(
@@ -924,7 +1218,9 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
                     .child(text)
             };
             div()
-                .id(ElementId::Name(format!("settings-theme-{}", th.id.as_str()).into()))
+                .id(ElementId::Name(
+                    format!("settings-theme-{}", th.id.as_str()).into(),
+                ))
                 .overflow_hidden()
                 .rounded_2xl_tw()
                 .border_1()
@@ -942,7 +1238,15 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
                         .bg(theme::css(th.preview))
                         .when(selected, |d| d.child(badge("Active").right_2())),
                 )
-                .child(div().px_3().py_2p5().text_sm_tw().medium().text_color(t.text).child(th.name))
+                .child(
+                    div()
+                        .px_3()
+                        .py_2p5()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child(th.name),
+                )
         })
         .collect();
     let theme_cols = if ctx.bp.xl {
@@ -952,7 +1256,13 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
     } else {
         2
     };
-    out = out.child(setting_row("Theme", Some("Color scheme for the whole UI."), grid(theme_cols, 0.75, themes), ctx, cx));
+    out = out.child(setting_row(
+        "Theme",
+        Some("Color scheme for the whole UI."),
+        grid(theme_cols, 0.75, themes),
+        ctx,
+        cx,
+    ));
 
     let current_pack = crate::ui::icon::icon_pack(cx);
     let packs: Vec<_> = ICON_PACKS
@@ -961,24 +1271,34 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
             let selected = current_pack == p.id;
             let id = p.id;
             let preview = |name| icon(name).size(18.).pack(id);
-            option_card(ElementId::Name(format!("settings-icons-{}", p.id.as_str()).into()), selected, cx)
-                .px(r(0.875))
-                .py(r(0.875))
-                .on_click(move |_, _, cx| crate::ui::icon::set_icon_pack(id, cx))
-                .child(
-                    div()
-                        .mb(r(0.625))
-                        .flex()
-                        .items_center()
-                        .gap(r(0.625))
-                        .text_color(t.text)
-                        .child(preview(IconName::Home))
-                        .child(preview(IconName::Server))
-                        .child(preview(IconName::KeyRound))
-                        .child(preview(IconName::Settings)),
-                )
-                .child(div().text_sm_tw().medium().text_color(t.text).child(p.name))
-                .child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(p.description))
+            option_card(
+                ElementId::Name(format!("settings-icons-{}", p.id.as_str()).into()),
+                selected,
+                cx,
+            )
+            .px(r(0.875))
+            .py(r(0.875))
+            .on_click(move |_, _, cx| crate::ui::icon::set_icon_pack(id, cx))
+            .child(
+                div()
+                    .mb(r(0.625))
+                    .flex()
+                    .items_center()
+                    .gap(r(0.625))
+                    .text_color(t.text)
+                    .child(preview(IconName::Home))
+                    .child(preview(IconName::Server))
+                    .child(preview(IconName::KeyRound))
+                    .child(preview(IconName::Settings)),
+            )
+            .child(div().text_sm_tw().medium().text_color(t.text).child(p.name))
+            .child(
+                div()
+                    .mt_1()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child(p.description),
+            )
         })
         .collect();
     let _ = IconPack::Hugeicons;
@@ -996,7 +1316,11 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
         .settings
         .css_draft
         .get_or_insert_with(|| {
-            cx.new(|cx| TextareaState::new(window, cx).rows(12).placeholder(crate::custom_css::PLACEHOLDER))
+            cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(12)
+                    .placeholder(crate::custom_css::PLACEHOLDER)
+            })
         })
         .clone();
     let text = draft.read(cx).value().to_string();
@@ -1035,7 +1359,11 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
                 .px(r(0.875))
                 .py_3()
                 .bg(t.bg_input)
-                .border_color(if css_focused { t.accent } else { t.border_subtle })
+                .border_color(if css_focused {
+                    t.accent
+                } else {
+                    t.border_subtle
+                })
                 .text_color(t.text)
                 .child(
                     Textarea::new(&draft)
@@ -1068,23 +1396,30 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
                         })
                     }
                 }))
-                .child(button("settings-css-clear").ghost().label("Clear").on_click({
-                    let view = cx.entity();
-                    move |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            crate::custom_css::set_stored(Default::default(), cx);
-                            if let Some(d) = this.pages.settings.css_draft.clone() {
-                                d.update(cx, |s, cx| s.set_value("", window, cx));
+                .child(
+                    button("settings-css-clear")
+                        .ghost()
+                        .label("Clear")
+                        .on_click({
+                            let view = cx.entity();
+                            move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    crate::custom_css::set_stored(Default::default(), cx);
+                                    if let Some(d) = this.pages.settings.css_draft.clone() {
+                                        d.update(cx, |s, cx| s.set_value("", window, cx));
+                                    }
+                                    let ui = &mut this.pages.settings;
+                                    ui.css_text.clear();
+                                    ui.css_enabled = false;
+                                    ui.css_saved = false;
+                                    cx.notify();
+                                })
                             }
-                            let ui = &mut this.pages.settings;
-                            ui.css_text.clear();
-                            ui.css_enabled = false;
-                            ui.css_saved = false;
-                            cx.notify();
-                        })
-                    }
-                }))
-                .when(ui.css_saved, |d| d.child(div().text_xs_tw().text_color(t.text_muted).child("Applied"))),
+                        }),
+                )
+                .when(ui.css_saved, |d| {
+                    d.child(div().text_xs_tw().text_color(t.text_muted).child("Applied"))
+                }),
         );
     out = out.child(setting_row(
         "Custom CSS",
@@ -1099,15 +1434,37 @@ fn appearance(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut 
 fn connect(ctx: &RowCtx, cx: &mut Context<AppState>) -> AnyElement {
     let t = cx.az().clone();
     let current = prefs::connect_screen();
-    let options = div().flex().flex_col().gap_3().children(prefs::CONNECT_SCREEN_OPTIONS.iter().map(|o| {
-        let id = o.id;
-        option_card(ElementId::Name(format!("settings-connect-{}", o.id.as_str()).into()), current == o.id, cx)
-            .px(r(0.875))
-            .py(r(0.875))
-            .on_click(move |_, _, cx| prefs::set_connect_screen(id, cx))
-            .child(div().text_sm_tw().medium().text_color(t.text).child(o.label))
-            .child(div().mt(r(0.375)).text_xs_tw().line_height(r(1.21875)).text_color(t.text_muted).child(o.description))
-    }));
+    let options =
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(prefs::CONNECT_SCREEN_OPTIONS.iter().map(|o| {
+                let id = o.id;
+                option_card(
+                    ElementId::Name(format!("settings-connect-{}", o.id.as_str()).into()),
+                    current == o.id,
+                    cx,
+                )
+                .px(r(0.875))
+                .py(r(0.875))
+                .on_click(move |_, _, cx| prefs::set_connect_screen(id, cx))
+                .child(
+                    div()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child(o.label),
+                )
+                .child(
+                    div()
+                        .mt(r(0.375))
+                        .text_xs_tw()
+                        .line_height(r(1.21875))
+                        .text_color(t.text_muted)
+                        .child(o.description),
+                )
+            }));
     let view = cx.entity();
     div()
         .child(panel_header("Connect experience", "What you see while an SSH session starts.", cx))
@@ -1137,7 +1494,12 @@ fn connect(ctx: &RowCtx, cx: &mut Context<AppState>) -> AnyElement {
         .into_any_element()
 }
 
-fn terminal(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn terminal(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let settings = prefs::terminal_settings();
     let clipboard = div()
@@ -1145,22 +1507,30 @@ fn terminal(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Co
         .flex_col()
         .gap_2()
         .child(
-            setting_toggle("settings-select-copy", "Select to copy", settings.select_to_copy)
-                .description("Copies selected text to the clipboard.")
-                .on_change(move |v, _, cx| {
-                    let mut next = prefs::terminal_settings();
-                    next.select_to_copy = v;
-                    prefs::set_terminal_settings(next, cx);
-                }),
+            setting_toggle(
+                "settings-select-copy",
+                "Select to copy",
+                settings.select_to_copy,
+            )
+            .description("Copies selected text to the clipboard.")
+            .on_change(move |v, _, cx| {
+                let mut next = prefs::terminal_settings();
+                next.select_to_copy = v;
+                prefs::set_terminal_settings(next, cx);
+            }),
         )
         .child(
-            setting_toggle("settings-right-paste", "Right-click to paste", settings.right_click_to_paste)
-                .description("Pastes from the clipboard on right-click.")
-                .on_change(move |v, _, cx| {
-                    let mut next = prefs::terminal_settings();
-                    next.right_click_to_paste = v;
-                    prefs::set_terminal_settings(next, cx);
-                }),
+            setting_toggle(
+                "settings-right-paste",
+                "Right-click to paste",
+                settings.right_click_to_paste,
+            )
+            .description("Pastes from the clipboard on right-click.")
+            .on_change(move |v, _, cx| {
+                let mut next = prefs::terminal_settings();
+                next.right_click_to_paste = v;
+                prefs::set_terminal_settings(next, cx);
+            }),
         );
     let font = slider("settings-font-size", settings.font_size, 12., 26.)
         .format(|v| format!("{}px", v as i32))
@@ -1239,9 +1609,19 @@ fn terminal(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Co
     }
 
     div()
-        .child(panel_header("Terminal", "Clipboard, font size, and batch command limits.", cx))
+        .child(panel_header(
+            "Terminal",
+            "Clipboard, font size, and batch command limits.",
+            cx,
+        ))
         .child(setting_row("Clipboard", None, clipboard, ctx, cx))
-        .child(setting_row("Font size", Some("Terminal text size in pixels."), font, ctx, cx))
+        .child(setting_row(
+            "Font size",
+            Some("Terminal text size in pixels."),
+            font,
+            ctx,
+            cx,
+        ))
         .child(setting_row(
             "Batch commands",
             Some("Defaults for commands sent to multiple hosts."),
@@ -1266,9 +1646,16 @@ fn backup(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> Any
                 .disabled(busy)
                 .icon(IconName::Download, 16.)
                 .label("Export Azalea backup")
-                .on_click(move |_, _, cx| view.update(cx, |this, cx| this.handle_export_backup(cx))),
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.handle_export_backup(cx))
+                }),
         )
-        .child(div().text_xs_tw().text_color(t.text_muted).child("Import a backup or OpenSSH files from the Import tab."));
+        .child(
+            div()
+                .text_xs_tw()
+                .text_color(t.text_muted)
+                .child("Import a backup or OpenSSH files from the Import tab."),
+        );
     div()
         .child(panel_header(
             "Backup & restore",
@@ -1314,7 +1701,12 @@ fn privacy(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> An
             cx,
         ));
 
-    let discord = state.pages.settings.desktop.clone().and_then(|d| d.discord.map(|s| (d.preferences, s)));
+    let discord = state
+        .pages
+        .settings
+        .desktop
+        .clone()
+        .and_then(|d| d.discord.map(|s| (d.preferences, s)));
     let activity = setting_row(
         "Activity log",
         Some("The Logs page lists connections, commands and file changes. It stays on this device, is never synced and is kept for 90 days."),
@@ -1336,19 +1728,30 @@ fn privacy(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> An
                 let id = *id;
                 let prefs_now = preferences.clone();
                 let view = cx.entity();
-                option_card(ElementId::Name(format!("settings-discord-{label}").into()), selected, cx)
-                    .px(r(0.875))
-                    .py_3()
-                    .when(disabled, |d| d.opacity(0.5).cursor_not_allowed())
-                    .when(!disabled, |d| {
-                        d.on_click(move |_, _, cx| {
-                            let mut next = prefs_now.clone();
-                            next.discord_presence = id;
-                            view.update(cx, |this, cx| this.settings_set_desktop(next, cx));
-                        })
+                option_card(
+                    ElementId::Name(format!("settings-discord-{label}").into()),
+                    selected,
+                    cx,
+                )
+                .px(r(0.875))
+                .py_3()
+                .when(disabled, |d| d.opacity(0.5).cursor_not_allowed())
+                .when(!disabled, |d| {
+                    d.on_click(move |_, _, cx| {
+                        let mut next = prefs_now.clone();
+                        next.discord_presence = id;
+                        view.update(cx, |this, cx| this.settings_set_desktop(next, cx));
                     })
-                    .child(div().text_sm_tw().medium().text_color(t.text).child(*label))
-                    .child(div().mt_1().text_xs_tw().line_height(r(1.21875)).text_color(t.text_muted).child(*description))
+                })
+                .child(div().text_sm_tw().medium().text_color(t.text).child(*label))
+                .child(
+                    div()
+                        .mt_1()
+                        .text_xs_tw()
+                        .line_height(r(1.21875))
+                        .text_color(t.text_muted)
+                        .child(*description),
+                )
             })
             .collect();
         let mut content = div().child(grid(if ctx.bp.sm { 3 } else { 1 }, 0.75, cards));
@@ -1360,7 +1763,13 @@ fn privacy(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> An
             } else {
                 "Waiting for Discord. Open the Discord desktop app and Azalea connects within 15 seconds."
             };
-            content = content.child(div().mt_2().text_xs_tw().text_color(t.text_muted).child(text));
+            content = content.child(
+                div()
+                    .mt_2()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child(text),
+            );
         }
         out = out.child(setting_row(
             "Discord",
@@ -1373,7 +1782,12 @@ fn privacy(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> An
     out.into_any_element()
 }
 
-fn about(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn about(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let card = div()
         .rounded_xl_tw()
@@ -1382,7 +1796,13 @@ fn about(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Conte
         .bg(t.bg_card)
         .px(r(0.875))
         .py_3()
-        .child(div().text_sm_tw().medium().text_color(t.text).child("Azalea"))
+        .child(
+            div()
+                .text_sm_tw()
+                .medium()
+                .text_color(t.text)
+                .child("Azalea"),
+        )
         .child(
             div()
                 .mt_1()
@@ -1393,7 +1813,13 @@ fn about(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Conte
                 .child(div().text_color(t.text_muted).child("\u{a0}·\u{a0}"))
                 .child(format!("Build {}", env!("AZALEA_BUILD"))),
         )
-        .child(div().mt(r(0.125)).text_xs_tw().text_color(t.text_muted).child("RexSystems"));
+        .child(
+            div()
+                .mt(r(0.125))
+                .text_xs_tw()
+                .text_color(t.text_muted)
+                .child("RexSystems"),
+        );
     div()
         .child(panel_header("About", "Version and updates.", cx))
         .child(setting_row("Application", None, card, ctx, cx))
@@ -1407,7 +1833,12 @@ fn about(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Conte
         .into_any_element()
 }
 
-fn account(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn account(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let description = match state.active_account.as_ref().map(|a| a.kind.clone()) {
         Some(api::AccountKind::Offline) => "Local profile. Hosts and keys stay on this device.",
         Some(api::AccountKind::Selfhost) => "Your instance, vault status, and master passphrase.",
@@ -1417,10 +1848,18 @@ fn account(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Con
         _ => "Sign-in and encrypted vault sync.",
     };
     let _ = ctx;
-    div().child(panel_header("Account", description, cx)).child(sync::render(state, window, cx)).into_any_element()
+    div()
+        .child(panel_header("Account", description, cx))
+        .child(sync::render(state, window, cx))
+        .into_any_element()
 }
 
-fn import(state: &mut AppState, _ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn import(
+    state: &mut AppState,
+    _ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     state.import_section_shown(cx);
     div()
         .child(panel_header(
@@ -1432,12 +1871,27 @@ fn import(state: &mut AppState, _ctx: &RowCtx, window: &mut Window, cx: &mut Con
         .into_any_element()
 }
 
-fn ai(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn ai(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let terminal_ai = ai::render(state, ctx, window, cx);
     let tools = mcp::render(state, window, cx);
     div()
-        .child(panel_header("AI", "Your API keys, your provider. Off by default.", cx))
-        .child(setting_row("Terminal AI", Some("Ask and Agent in the active terminal session."), terminal_ai, ctx, cx))
+        .child(panel_header(
+            "AI",
+            "Your API keys, your provider. Off by default.",
+            cx,
+        ))
+        .child(setting_row(
+            "Terminal AI",
+            Some("Ask and Agent in the active terminal session."),
+            terminal_ai,
+            ctx,
+            cx,
+        ))
         .child(setting_row(
             "AI tools (MCP)",
             Some("Let an AI tool on this computer connect to your hosts and keys."),
@@ -1448,10 +1902,19 @@ fn ai(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<
         .into_any_element()
 }
 
-fn voice(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn voice(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let content = voice::render(state, window, cx);
     div()
-        .child(panel_header("Voice assistant", "Local speech recognition and spoken replies. Off by default.", cx))
+        .child(panel_header(
+            "Voice assistant",
+            "Local speech recognition and spoken replies. Off by default.",
+            cx,
+        ))
         .child(setting_row("Setup", None, content, ctx.last(), cx))
         .into_any_element()
 }

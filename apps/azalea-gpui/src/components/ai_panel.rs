@@ -7,14 +7,18 @@ use std::time::Duration;
 
 use futures::{channel::mpsc, StreamExt};
 use gpui::{
-    canvas, div, prelude::*, px, Animation, AnimationExt, AnyElement, App, AsyncApp, Context, DispatchPhase, Entity,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, WeakEntity, Window,
+    canvas, div, prelude::*, px, Animation, AnimationExt, AnyElement, App, AsyncApp, Context,
+    DispatchPhase, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, WeakEntity,
+    Window,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use serde_json::json;
 
 use crate::ai::{self, RegionKind, AI_PROVIDERS, BEDROCK_MANTLE_REGIONS, BEDROCK_RUNTIME_REGIONS};
-use crate::ai_chats::{self as chats, ChatMessage, ChatThread, DisplayItem, MemoryNote, PendingAction, WebSource, WorkEvent, WorkSummary};
+use crate::ai_chats::{
+    self as chats, ChatMessage, ChatThread, DisplayItem, MemoryNote, PendingAction, WebSource,
+    WorkEvent, WorkSummary,
+};
 use crate::ai_command::{self, AbortHandle, CommandError};
 use crate::api;
 use crate::app::AppState;
@@ -99,7 +103,11 @@ fn clamp_width(w: f32) -> f32 {
 }
 
 fn read_stored_width() -> f32 {
-    kv::get(WIDTH_KEY).and_then(|s| s.trim().parse::<f32>().ok()).filter(|w| w.is_finite()).map(clamp_width).unwrap_or(DEFAULT_WIDTH)
+    kv::get(WIDTH_KEY)
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .filter(|w| w.is_finite())
+        .map(clamp_width)
+        .unwrap_or(DEFAULT_WIDTH)
 }
 
 fn cut(s: &str, max: usize) -> String {
@@ -141,12 +149,22 @@ struct H {
 }
 
 impl H {
-    fn up<R>(&self, cx: &mut AsyncApp, f: impl FnOnce(&mut AppState, &mut Context<AppState>) -> R) -> Option<R> {
+    fn up<R>(
+        &self,
+        cx: &mut AsyncApp,
+        f: impl FnOnce(&mut AppState, &mut Context<AppState>) -> R,
+    ) -> Option<R> {
         let gen = self.gen;
-        self.this.update(cx, |this, cx| (this.ai_panel.generation == gen).then(|| f(this, cx))).ok().flatten()
+        self.this
+            .update(cx, |this, cx| {
+                (this.ai_panel.generation == gen).then(|| f(this, cx))
+            })
+            .ok()
+            .flatten()
     }
     fn stopped(&self, cx: &mut AsyncApp) -> bool {
-        self.up(cx, |this, _| this.ai_panel.abort_agent).unwrap_or(true)
+        self.up(cx, |this, _| this.ai_panel.abort_agent)
+            .unwrap_or(true)
     }
 }
 
@@ -182,9 +200,14 @@ impl AppState {
             }
         }
         let first_user = next.iter().find(|m| {
-            m.role == "user" && !m.content.starts_with("Command output:") && !m.content.starts_with("Action results:")
+            m.role == "user"
+                && !m.content.starts_with("Command output:")
+                && !m.content.starts_with("Action results:")
         });
-        let title = first_user.map(|m| cut(&m.content, 48)).filter(|s| !s.is_empty()).unwrap_or_else(|| "New chat".into());
+        let title = first_user
+            .map(|m| cut(&m.content, 48))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "New chat".into());
         let thread = ChatThread {
             id: ui.thread_id.clone(),
             session_id: ui.session_id.clone().unwrap_or_default(),
@@ -206,7 +229,9 @@ impl AppState {
     }
 
     fn ap_update_work(&mut self, change: impl FnOnce(&mut WorkSummary), cx: &mut Context<Self>) {
-        let Some(work) = self.ai_panel.work.as_mut() else { return };
+        let Some(work) = self.ai_panel.work.as_mut() else {
+            return;
+        };
         change(work);
         let msgs = self.ai_panel.messages.clone();
         self.ap_persist(msgs, cx);
@@ -272,7 +297,12 @@ impl AppState {
                     }
                     if let Some(s) = &patch.sources {
                         e.sources = Some(
-                            s.iter().map(|s| WebSource { snippet: cut(&s.snippet, 360), ..s.clone() }).collect(),
+                            s.iter()
+                                .map(|s| WebSource {
+                                    snippet: cut(&s.snippet, 360),
+                                    ..s.clone()
+                                })
+                                .collect(),
                         );
                     }
                     if let Some(c) = &patch.content {
@@ -285,7 +315,10 @@ impl AppState {
     }
 
     fn ap_wait_for_approval(&mut self, count: usize, cx: &mut Context<Self>) {
-        let label = format!("Waiting for approval · {count} action{}", if count == 1 { "" } else { "s" });
+        let label = format!(
+            "Waiting for approval · {count} action{}",
+            if count == 1 { "" } else { "s" }
+        );
         self.ap_begin_event("approval", &label, cx);
         self.ap_work_phase("waiting", cx);
     }
@@ -299,7 +332,11 @@ impl AppState {
                 for e in &mut next.events {
                     if e.kind == "approval" && e.status == "running" {
                         e.label = label.clone();
-                        e.status = if label.starts_with("Rejected") { "rejected".into() } else { "done".into() };
+                        e.status = if label.starts_with("Rejected") {
+                            "rejected".into()
+                        } else {
+                            "done".into()
+                        };
                         e.finished_at = Some(now);
                     }
                 }
@@ -312,9 +349,18 @@ impl AppState {
     fn ap_finish_work_operation(&mut self, cx: &mut Context<Self>) {
         if self.ai_panel.abort_agent {
             self.ap_work_phase("stopped", cx);
-        } else if self.ai_panel.work.as_ref().is_some_and(|w| w.status == "running") {
-            let final_id =
-                self.ai_panel.work.as_ref().and_then(|w| w.events.iter().rev().find(|e| e.kind == "thinking")).map(|e| e.id.clone());
+        } else if self
+            .ai_panel
+            .work
+            .as_ref()
+            .is_some_and(|w| w.status == "running")
+        {
+            let final_id = self
+                .ai_panel
+                .work
+                .as_ref()
+                .and_then(|w| w.events.iter().rev().find(|e| e.kind == "thinking"))
+                .map(|e| e.id.clone());
             self.ap_update_work(
                 |work| {
                     work.final_event_id = final_id.clone();
@@ -345,7 +391,12 @@ impl AppState {
         if self.ai_panel.operation {
             return;
         }
-        if self.ai_panel.work.as_ref().is_some_and(|w| w.status == "waiting") {
+        if self
+            .ai_panel
+            .work
+            .as_ref()
+            .is_some_and(|w| w.status == "waiting")
+        {
             self.ap_work_phase("stopped", cx);
         }
         self.ai_panel.work = None;
@@ -360,13 +411,24 @@ impl AppState {
         if self.ai_panel.operation {
             return;
         }
-        if self.ai_panel.work.as_ref().is_some_and(|w| w.status == "waiting") {
+        if self
+            .ai_panel
+            .work
+            .as_ref()
+            .is_some_and(|w| w.status == "waiting")
+        {
             self.ap_work_phase("stopped", cx);
         }
         self.ai_panel.work = None;
-        let Some(thread) = chats::get_thread(id) else { return };
+        let Some(thread) = chats::get_thread(id) else {
+            return;
+        };
         self.ai_panel.thread_id = id.to_string();
-        self.ai_panel.created_at = if thread.created_at != 0 { thread.created_at } else { thread.updated_at };
+        self.ai_panel.created_at = if thread.created_at != 0 {
+            thread.created_at
+        } else {
+            thread.updated_at
+        };
         self.ai_panel.messages = thread.messages;
         self.ap_reset_view_state();
         self.ai_panel.settings_open = false;
@@ -400,15 +462,29 @@ impl AppState {
         }
         self.ai_panel.pending.clear();
         self.ap_work_phase("stopped", cx);
-        self.ai_panel.agent_status = if self.ai_panel.operation { Some("Stopping…".into()) } else { None };
+        self.ai_panel.agent_status = if self.ai_panel.operation {
+            Some("Stopping…".into())
+        } else {
+            None
+        };
         cx.notify();
     }
 
-    fn ap_build_payload(&self, history: &[ChatMessage], latest_user: &str, extra_system: Option<&str>) -> Vec<(String, String)> {
+    fn ap_build_payload(
+        &self,
+        history: &[ChatMessage],
+        latest_user: &str,
+        extra_system: Option<&str>,
+    ) -> Vec<(String, String)> {
         let p = ai::prefs();
         let ui = &self.ai_panel;
         let context = if p.include_terminal_context {
-            ui.session_id.as_deref().map(terminal::terminal_context).unwrap_or_default().trim().to_string()
+            ui.session_id
+                .as_deref()
+                .map(terminal::terminal_context)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
         } else {
             String::new()
         };
@@ -423,12 +499,22 @@ impl AppState {
         let related = chats::format_related_chats_for_prompt(latest_user, Some(&ui.thread_id), 3);
         let sources: Vec<WebSource> = history
             .iter()
-            .flat_map(|m| m.work.iter().flat_map(|w| w.events.iter().flat_map(|e| e.sources.clone().unwrap_or_default())))
+            .flat_map(|m| {
+                m.work.iter().flat_map(|w| {
+                    w.events
+                        .iter()
+                        .flat_map(|e| e.sources.clone().unwrap_or_default())
+                })
+            })
             .collect();
         let sources = sources[sources.len().saturating_sub(12)..].to_vec();
         let sys = |c: String| ("system".to_string(), c);
         let mut out = vec![
-            sys(chats::build_system_prompt(&p.mode, &p.access, ui.os_id.as_deref())),
+            sys(chats::build_system_prompt(
+                &p.mode,
+                &p.access,
+                ui.os_id.as_deref(),
+            )),
             sys(chats::web_search_prompt(p.web_search_enabled)),
         ];
         if !sources.is_empty() {
@@ -466,16 +552,27 @@ impl AppState {
     }
 
     fn ap_handle(&self, cx: &mut Context<Self>) -> H {
-        H { this: cx.weak_entity(), gen: self.ai_panel.generation }
+        H {
+            this: cx.weak_entity(),
+            gen: self.ai_panel.generation,
+        }
     }
 
     fn ap_export(&mut self, thread: Option<ChatThread>, all: bool, cx: &mut Context<Self>) {
-        let list = if all { chats::list_all_threads() } else { thread.clone().into_iter().collect() };
+        let list = if all {
+            chats::list_all_threads()
+        } else {
+            thread.clone().into_iter().collect()
+        };
         if list.is_empty() {
             return;
         }
         let stamp = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        let title = thread.as_ref().map(|t| t.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "chat".into());
+        let title = thread
+            .as_ref()
+            .map(|t| t.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "chat".into());
         let mut safe = String::new();
         let mut last_dash = false;
         for ch in title.chars() {
@@ -492,13 +589,19 @@ impl AppState {
         let name = if all {
             format!("azalea-chats-{stamp}.json")
         } else {
-            format!("azalea-chat-{}-{stamp}.json", if safe.is_empty() { "chat" } else { &safe })
+            format!(
+                "azalea-chat-{}-{stamp}.json",
+                if safe.is_empty() { "chat" } else { &safe }
+            )
         };
         let json = chats::export_threads_json(&list);
         let core = bridge::core(cx);
         let h = self.ap_handle(cx);
         cx.spawn(async move |_, cx| {
-            let result = bridge::run(async move { api::save_text_file(&core, name, vec![api::filter("JSON", &["json"])], json).await }).await;
+            let result = bridge::run(async move {
+                api::save_text_file(&core, name, vec![api::filter("JSON", &["json"])], json).await
+            })
+            .await;
             if let Err(e) = result {
                 h.up(cx, |this, cx| {
                     this.ai_panel.error = Some(err_text(&e));
@@ -510,11 +613,25 @@ impl AppState {
     }
 
     fn ap_save_snippet(&mut self, command: &str, cx: &mut Context<Self>) {
-        let first = command.split('\n').find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()).unwrap_or_else(|| "Snippet".into());
+        let first = command
+            .split('\n')
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+            .unwrap_or_else(|| "Snippet".into());
         let name = cut(&first, 48);
-        let name = if name.is_empty() { "Snippet from chat".into() } else { name };
+        let name = if name.is_empty() {
+            "Snippet from chat".into()
+        } else {
+            name
+        };
         let core = bridge::core(cx);
-        match api::create_snippet(&core, api::CreateSnippetInput { name, command: command.to_string() }) {
+        match api::create_snippet(
+            &core,
+            api::CreateSnippetInput {
+                name,
+                command: command.to_string(),
+            },
+        ) {
             Ok(_) => {
                 self.ai_panel.snippet_status = Some("Snippet saved".into());
                 self.ai_panel.snippet_seq += 1;
@@ -537,11 +654,17 @@ impl AppState {
     }
 
     fn ap_write_file(&mut self, path: String, content: String, cx: &mut Context<Self>) {
-        let Some(session) = self.ai_panel.session_id.clone() else { return };
+        let Some(session) = self.ai_panel.session_id.clone() else {
+            return;
+        };
         let core = bridge::core(cx);
         let h = self.ap_handle(cx);
         cx.spawn(async move |_, cx| {
-            let r = bridge::run(async move { api::sftp_write_text(&core, session, path, content).await }).await;
+            let r =
+                bridge::run(
+                    async move { api::sftp_write_text(&core, session, path, content).await },
+                )
+                .await;
             if let Err(e) = r {
                 h.up(cx, |this, cx| {
                     this.ai_panel.error = Some(err_text(&e));
@@ -557,12 +680,24 @@ impl AppState {
     fn ap_send(&mut self, preset: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let text = match &preset {
             Some(p) => p.trim().to_string(),
-            None => self.ai_panel.composer.as_ref().map(|c| c.read(cx).value().to_string()).unwrap_or_default().trim().to_string(),
+            None => self
+                .ai_panel
+                .composer
+                .as_ref()
+                .map(|c| c.read(cx).value().to_string())
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
         };
         if text.is_empty() || self.ai_panel.operation {
             return;
         }
-        if self.ai_panel.work.as_ref().is_some_and(|w| w.status == "waiting") {
+        if self
+            .ai_panel
+            .work
+            .as_ref()
+            .is_some_and(|w| w.status == "waiting")
+        {
             self.ap_work_phase("stopped", cx);
         }
         self.ai_panel.operation = true;
@@ -581,10 +716,23 @@ impl AppState {
         ui.search_cache.clear();
         ui.search_count = 0;
         let now = now_ms();
-        let user = ChatMessage { id: format!("u-{now}"), role: "user".into(), content: text.clone(), created_at: now, internal: false, work: None };
+        let user = ChatMessage {
+            id: format!("u-{now}"),
+            role: "user".into(),
+            content: text.clone(),
+            created_at: now,
+            internal: false,
+            work: None,
+        };
         let assistant_id = format!("a-{now}");
-        let assistant =
-            ChatMessage { id: assistant_id.clone(), role: "assistant".into(), content: String::new(), created_at: now, internal: false, work: None };
+        let assistant = ChatMessage {
+            id: assistant_id.clone(),
+            role: "assistant".into(),
+            content: String::new(),
+            created_at: now,
+            internal: false,
+            work: None,
+        };
         ui.work = Some(WorkSummary {
             user_message_id: user.id.clone(),
             elapsed_ms: 0,
@@ -603,7 +751,9 @@ impl AppState {
         cx.spawn(async move |_, cx| {
             let mut keep_status = false;
             let result: Result<(), String> = async {
-                let payload = h.up(cx, |this, _| this.ap_build_payload(&working, &text, None)).ok_or("stopped")?;
+                let payload = h
+                    .up(cx, |this, _| this.ap_build_payload(&working, &text, None))
+                    .ok_or("stopped")?;
                 let content = stream_with_web(&h, cx, &assistant_id, payload).await?;
                 if h.stopped(cx) {
                     return Ok(());
@@ -613,7 +763,16 @@ impl AppState {
                         this.ap_harvest_memory(&content);
                         let next: Vec<ChatMessage> = working
                             .iter()
-                            .map(|m| if m.id == assistant_id { ChatMessage { content: content.clone(), ..m.clone() } } else { m.clone() })
+                            .map(|m| {
+                                if m.id == assistant_id {
+                                    ChatMessage {
+                                        content: content.clone(),
+                                        ..m.clone()
+                                    }
+                                } else {
+                                    m.clone()
+                                }
+                            })
                             .collect();
                         this.ap_persist(next.clone(), cx);
                         next
@@ -646,7 +805,11 @@ impl AppState {
                     if !this.ai_panel.abort_agent {
                         this.ai_panel.error = Some(err_text(&e));
                     }
-                    let phase = if this.ai_panel.abort_agent { "stopped" } else { "error" };
+                    let phase = if this.ai_panel.abort_agent {
+                        "stopped"
+                    } else {
+                        "error"
+                    };
                     this.ap_work_phase(phase, cx);
                 }
                 this.ap_finish_work_operation(cx);
@@ -672,23 +835,40 @@ impl AppState {
         }
         let (actions, remaining, label, prior) = match &which {
             Approve::One(action) => {
-                let Some(index) = self.ai_panel.pending.iter().position(|a| a == action) else { return };
+                let Some(index) = self.ai_panel.pending.iter().position(|a| a == action) else {
+                    return;
+                };
                 if index != 0 {
                     return;
                 }
                 let mut remaining = self.ai_panel.pending.clone();
                 remaining.remove(0);
-                (vec![action.clone()], remaining, "Approved next action", None)
+                (
+                    vec![action.clone()],
+                    remaining,
+                    "Approved next action",
+                    None,
+                )
             }
             Approve::All => {
                 let prior = self.ai_panel.approved_obs.join("\n\n");
                 self.ai_panel.approved_obs.clear();
-                (self.ai_panel.pending.clone(), Vec::new(), "Approved all proposed actions", Some(prior))
+                (
+                    self.ai_panel.pending.clone(),
+                    Vec::new(),
+                    "Approved all proposed actions",
+                    Some(prior),
+                )
             }
             Approve::Reject => {
                 let prior = self.ai_panel.approved_obs.join("\n\n");
                 self.ai_panel.approved_obs.clear();
-                (Vec::new(), Vec::new(), "Rejected proposed actions", Some(prior))
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    "Rejected proposed actions",
+                    Some(prior),
+                )
             }
         };
         self.ai_panel.operation = true;
@@ -789,7 +969,9 @@ impl AppState {
             width,
             generation,
             models,
-            thread_id: existing.map(|t| t.id.clone()).unwrap_or_else(chats::new_thread_id),
+            thread_id: existing
+                .map(|t| t.id.clone())
+                .unwrap_or_else(chats::new_thread_id),
             messages: existing.map(|t| t.messages.clone()).unwrap_or_default(),
             created_at: existing.map(|t| t.created_at).unwrap_or_else(now_ms),
             threads: all.clone(),
@@ -816,12 +998,21 @@ impl AppState {
         let width = self.ai_panel.width;
         let generation = self.ai_panel.generation + 1;
         let models = std::mem::take(&mut self.ai_panel.models);
-        self.ai_panel = AiPanelUi { width, generation, models, ..Default::default() };
+        self.ai_panel = AiPanelUi {
+            width,
+            generation,
+            models,
+            ..Default::default()
+        };
     }
 
     // ---------- render ----------
 
-    pub fn render_ai_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_ai_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let session = self.ai_panel_session_id.clone();
         let show = self.viewing_terminal
             && crate::ai::is_enabled()
@@ -843,12 +1034,18 @@ impl AppState {
         // hostLabel / osId follow the active tab.
         let tab = self.tabs.iter().find(|t| t.id == session);
         self.ai_panel.host_label = tab.map(|t| t.title.clone());
-        self.ai_panel.os_id = tab.and_then(|t| self.hosts.iter().find(|h| h.id == t.host_id)).and_then(|h| h.os_id.clone());
+        self.ai_panel.os_id = tab
+            .and_then(|t| self.hosts.iter().find(|h| h.id == t.host_id))
+            .and_then(|h| h.os_id.clone());
 
         let prefs = ai::prefs();
         self.ai_models_effect_for(&prefs, |s| &mut s.ai_panel.models, cx);
         let model_options = models_for(&prefs, &self.ai_panel.models);
-        let model_label = model_options.iter().find(|(id, _)| *id == prefs.model).map(|(_, l)| l.clone()).unwrap_or_else(|| prefs.model.clone());
+        let model_label = model_options
+            .iter()
+            .find(|(id, _)| *id == prefs.model)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| prefs.model.clone());
         let t = cx.az().clone();
         let width = clamp_width(self.ai_panel.width.unwrap_or(DEFAULT_WIDTH));
 
@@ -892,17 +1089,32 @@ impl AppState {
         if std::mem::take(&mut self.ai_panel.clear_memory_draft) {
             set_value(&memory_draft, "", window, cx);
         }
-        let placeholder = if prefs.mode == "agent" { "Tell Agent what to do…" } else { "Ask about this session…" };
+        let placeholder = if prefs.mode == "agent" {
+            "Tell Agent what to do…"
+        } else {
+            "Ask about this session…"
+        };
         let composer = match self.ai_panel.composer.clone() {
             Some(e) => e,
             None => {
-                let e = cx.new(|cx| TextareaState::new(window, cx).rows(3).submit_on_enter(true).placeholder(placeholder));
-                cx.subscribe_in(&e, window, |this, _, ev: &InputEvent, window, cx| match ev {
-                    InputEvent::Change => cx.notify(),
-                    // Enter sends; Shift+Enter keeps its newline.
-                    InputEvent::PressEnter { shift: false, .. } => this.ap_send(None, window, cx),
-                    _ => {}
-                })
+                let e = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .rows(3)
+                        .submit_on_enter(true)
+                        .placeholder(placeholder)
+                });
+                cx.subscribe_in(
+                    &e,
+                    window,
+                    |this, _, ev: &InputEvent, window, cx| match ev {
+                        InputEvent::Change => cx.notify(),
+                        // Enter sends; Shift+Enter keeps its newline.
+                        InputEvent::PressEnter { shift: false, .. } => {
+                            this.ap_send(None, window, cx)
+                        }
+                        _ => {}
+                    },
+                )
                 .detach();
                 self.ai_panel.composer = Some(e.clone());
                 self.ai_panel.composer_placeholder = placeholder.into();
@@ -931,8 +1143,20 @@ impl AppState {
         };
         let subtitle = match view {
             PanelView::History => "Saved on this PC only".to_string(),
-            PanelView::Memory => format!("{} note{}", ui.memory.len(), if ui.memory.len() == 1 { "" } else { "s" }),
-            PanelView::Chat => format!("{} · {}", if prefs.mode == "agent" { "Agent" } else { "Ask" }, model_label),
+            PanelView::Memory => format!(
+                "{} note{}",
+                ui.memory.len(),
+                if ui.memory.len() == 1 { "" } else { "s" }
+            ),
+            PanelView::Chat => format!(
+                "{} · {}",
+                if prefs.mode == "agent" {
+                    "Agent"
+                } else {
+                    "Ask"
+                },
+                model_label
+            ),
         };
         let header = div()
             .flex()
@@ -954,12 +1178,20 @@ impl AppState {
                     .child(
                         div()
                             .min_w_0()
-                            .child(div().text_sm_tw().semibold().text_color(t.text).child(match view {
-                                PanelView::History => "Old chats",
-                                PanelView::Memory => "Memory",
-                                PanelView::Chat => "Chat",
-                            }))
-                            .child(div().truncate().text_xs_tw().text_color(t.text_secondary).child(subtitle)),
+                            .child(div().text_sm_tw().semibold().text_color(t.text).child(
+                                match view {
+                                    PanelView::History => "Old chats",
+                                    PanelView::Memory => "Memory",
+                                    PanelView::Chat => "Chat",
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs_tw()
+                                    .text_color(t.text_secondary)
+                                    .child(subtitle),
+                            ),
                     ),
             )
             .child(
@@ -967,32 +1199,54 @@ impl AppState {
                     .flex()
                     .items_center()
                     .gap_0p5()
-                    .child(header_btn("ai-history", IconName::Clock, "Old chats", view == PanelView::History).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    .child(
+                        header_btn(
+                            "ai-history",
+                            IconName::Clock,
+                            "Old chats",
+                            view == PanelView::History,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.ap_refresh_threads();
-                            this.ai_panel.view =
-                                if this.ai_panel.view == PanelView::History { PanelView::Chat } else { PanelView::History };
+                            this.ai_panel.view = if this.ai_panel.view == PanelView::History {
+                                PanelView::Chat
+                            } else {
+                                PanelView::History
+                            };
                             this.ai_panel.settings_open = false;
                             cx.notify();
-                        }),
-                    ))
-                    .child(header_btn("ai-memory", IconName::Brain, "Memory", view == PanelView::Memory).on_click(
-                        cx.listener(|this, _, _, cx| {
+                        })),
+                    )
+                    .child(
+                        header_btn(
+                            "ai-memory",
+                            IconName::Brain,
+                            "Memory",
+                            view == PanelView::Memory,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.ap_refresh_memory();
-                            this.ai_panel.view =
-                                if this.ai_panel.view == PanelView::Memory { PanelView::Chat } else { PanelView::Memory };
+                            this.ai_panel.view = if this.ai_panel.view == PanelView::Memory {
+                                PanelView::Chat
+                            } else {
+                                PanelView::Memory
+                            };
                             this.ai_panel.settings_open = false;
                             cx.notify();
-                        }),
-                    ))
+                        })),
+                    )
                     .child(
                         header_btn("ai-new", IconName::Plus, "New chat", false)
                             .on_click(cx.listener(|this, _, _, cx| this.ap_start_new_chat(cx))),
                     )
-                    .child(header_btn("ai-close", IconName::X, "Close", false).on_click(cx.listener(|this, _, _, cx| {
-                        this.ai_panel_session_id = None;
-                        cx.notify();
-                    }))),
+                    .child(
+                        header_btn("ai-close", IconName::X, "Close", false).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.ai_panel_session_id = None;
+                                cx.notify();
+                            },
+                        )),
+                    ),
             );
 
         let body: AnyElement = match view {
@@ -1000,11 +1254,17 @@ impl AppState {
             PanelView::Memory => self.ap_render_memory(&memory_draft, window, cx),
             PanelView::Chat => self.ap_render_chat(window, cx),
         };
-        let composer_el = (view == PanelView::Chat).then(|| self.ap_render_composer(&composer, &input_text, &prefs, &model_options, window, cx));
+        let composer_el = (view == PanelView::Chat).then(|| {
+            self.ap_render_composer(&composer, &input_text, &prefs, &model_options, window, cx)
+        });
         // `absolute bottom-full right-0 mb-1` above the gear row. It is the
         // panel's last child so it paints over the composer's borders, and it
         // isn't deferred so the selects inside keep their own menu layer.
-        let popover = match (view == PanelView::Chat && self.ai_panel.settings_open, self.ai_panel.gear_row_bounds, self.ai_panel.panel_bounds) {
+        let popover = match (
+            view == PanelView::Chat && self.ai_panel.settings_open,
+            self.ai_panel.gear_row_bounds,
+            self.ai_panel.panel_bounds,
+        ) {
             (true, Some(row), Some(panel)) => {
                 let el = self.ap_render_settings_popover(&prefs, prefs.provider(), window, cx);
                 Some(
@@ -1049,7 +1309,8 @@ impl AppState {
                             return;
                         }
                         v.update(cx, |this, cx| {
-                            this.ai_panel.width = Some(clamp_width(start_w + (start_x - f32::from(ev.position.x))));
+                            this.ai_panel.width =
+                                Some(clamp_width(start_w + (start_x - f32::from(ev.position.x))));
                             cx.notify();
                         });
                     });
@@ -1093,13 +1354,23 @@ impl AppState {
         .absolute()
         .size_0();
 
-        if self.ai_panel.work.as_ref().is_some_and(|w| w.active_since.is_some()) && !self.ai_panel.ticking {
+        if self
+            .ai_panel
+            .work
+            .as_ref()
+            .is_some_and(|w| w.active_since.is_some())
+            && !self.ai_panel.ticking
+        {
             self.ai_panel.ticking = true;
             let h = self.ap_handle(cx);
             cx.spawn(async move |_, cx| loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep = h.up(cx, |this, cx| {
-                    let keep = this.ai_panel.work.as_ref().is_some_and(|w| w.active_since.is_some());
+                    let keep = this
+                        .ai_panel
+                        .work
+                        .as_ref()
+                        .is_some_and(|w| w.active_since.is_some());
                     if keep {
                         cx.notify();
                     } else {
@@ -1137,7 +1408,8 @@ impl AppState {
                         {
                             let e = cx.entity().downgrade();
                             move |b, _, cx| {
-                                let _ = e.update(cx, |this, _| this.ai_panel.panel_bounds = Some(b));
+                                let _ =
+                                    e.update(cx, |this, _| this.ai_panel.panel_bounds = Some(b));
                             }
                         },
                         |_, _, _, _| {},
@@ -1149,7 +1421,12 @@ impl AppState {
         )
     }
 
-    fn ap_render_history(&mut self, query: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn ap_render_history(
+        &mut self,
+        query: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = cx.az().clone();
         let q = value(query, cx);
         let list = chats::search_threads(&q, None);
@@ -1175,7 +1452,11 @@ impl AppState {
                     .py_2()
                     .text_px(13.)
                     .text_color(t.text)
-                    .flex().child(crate::ui::field::input_slot(bare_input(query, false).text_px(13.)).h(px(19.5))),
+                    .flex()
+                    .child(
+                        crate::ui::field::input_slot(bare_input(query, false).text_px(13.))
+                            .h(px(19.5)),
+                    ),
             )
             .when(has_threads, |d| {
                 d.child(
@@ -1192,14 +1473,26 @@ impl AppState {
                         .on_click(cx.listener(|this, _, _, cx| this.ap_export(None, true, cx))),
                 )
             });
-        let mut rows = div().id("ai-history-list").flex().flex_col().gap_1().px_2().py_2();
+        let mut rows = div()
+            .id("ai-history-list")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .py_2();
         if list.is_empty() {
             rows = rows.child(
-                div().px_2().pt_6().text_center().text_px(13.).text_color(t.text_secondary).child(if q.trim().is_empty() {
-                    "No saved chats yet. They stay on this PC only."
-                } else {
-                    "No chats match."
-                }),
+                div()
+                    .px_2()
+                    .pt_6()
+                    .text_center()
+                    .text_px(13.)
+                    .text_color(t.text_secondary)
+                    .child(if q.trim().is_empty() {
+                        "No saved chats yet. They stay on this PC only."
+                    } else {
+                        "No chats match."
+                    }),
             );
         }
         for th in list {
@@ -1209,7 +1502,10 @@ impl AppState {
             let meta = format!(
                 "{}{}",
                 chats::format_relative_time(th.updated_at),
-                th.host_label.as_ref().map(|h| format!(" · {h}")).unwrap_or_default()
+                th.host_label
+                    .as_ref()
+                    .map(|h| format!(" · {h}"))
+                    .unwrap_or_default()
             );
             let side_btn = |sid: String, name: IconName, title: &'static str| {
                 div()
@@ -1243,12 +1539,26 @@ impl AppState {
                                 let id = id.clone();
                                 move |this, _, _, cx| this.ap_load_thread(&id, cx)
                             }))
-                            .child(div().truncate().text_px(13.).medium().text_color(t.text).child(if th.title.is_empty() {
-                                "Chat".to_string()
-                            } else {
-                                th.title.clone()
-                            }))
-                            .child(div().mt(r(0.125)).truncate().text_xs_tw().text_color(t.text_muted).child(meta))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_px(13.)
+                                    .medium()
+                                    .text_color(t.text)
+                                    .child(if th.title.is_empty() {
+                                        "Chat".to_string()
+                                    } else {
+                                        th.title.clone()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .mt(r(0.125))
+                                    .truncate()
+                                    .text_xs_tw()
+                                    .text_color(t.text_muted)
+                                    .child(meta),
+                            )
                             .child(
                                 div()
                                     .mt_1()
@@ -1260,12 +1570,24 @@ impl AppState {
                             ),
                     )
                     .child(
-                        side_btn(format!("ai-th-export-{}", th.id), IconName::Download, "Export chat")
-                            .on_click(cx.listener(move |this, _, _, cx| this.ap_export(Some(export_thread.clone()), false, cx))),
+                        side_btn(
+                            format!("ai-th-export-{}", th.id),
+                            IconName::Download,
+                            "Export chat",
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ap_export(Some(export_thread.clone()), false, cx)
+                        })),
                     )
                     .child(
-                        side_btn(format!("ai-th-del-{}", th.id), IconName::Trash2, "Delete chat")
-                            .on_click(cx.listener(move |this, _, _, cx| this.ap_remove_thread(&id, cx))),
+                        side_btn(
+                            format!("ai-th-del-{}", th.id),
+                            IconName::Trash2,
+                            "Delete chat",
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.ap_remove_thread(&id, cx)),
+                        ),
                     ),
             );
         }
@@ -1279,7 +1601,12 @@ impl AppState {
             .into_any_element()
     }
 
-    fn ap_render_memory(&mut self, draft: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn ap_render_memory(
+        &mut self,
+        draft: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = cx.az().clone();
         let add = cx.listener({
             let draft = draft.clone();
@@ -1350,10 +1677,22 @@ impl AppState {
                             .on_click(add),
                     ),
             );
-        let mut rows = div().id("ai-memory-list").flex().flex_col().gap(r(0.375)).px_2().py_2();
+        let mut rows = div()
+            .id("ai-memory-list")
+            .flex()
+            .flex_col()
+            .gap(r(0.375))
+            .px_2()
+            .py_2();
         if self.ai_panel.memory.is_empty() {
             rows = rows.child(
-                div().px_2().pt_6().text_center().text_px(13.).text_color(t.text_secondary).child("Empty. Add notes here or let Agent save useful facts."),
+                div()
+                    .px_2()
+                    .pt_6()
+                    .text_center()
+                    .text_px(13.)
+                    .text_color(t.text_secondary)
+                    .child("Empty. Add notes here or let Agent save useful facts."),
             );
         }
         for note in self.ai_panel.memory.clone() {
@@ -1373,12 +1712,20 @@ impl AppState {
                         div()
                             .min_w_0()
                             .flex_1()
-                            .child(div().text_px(13.).line_height(gpui::relative(1.625)).text_color(t.text).child(note.text.clone()))
-                            .child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(format!(
-                                "{} · {}",
-                                if note.source == "ai" { "AI" } else { "You" },
-                                chats::format_relative_time(note.updated_at)
-                            ))),
+                            .child(
+                                div()
+                                    .text_px(13.)
+                                    .line_height(gpui::relative(1.625))
+                                    .text_color(t.text)
+                                    .child(note.text.clone()),
+                            )
+                            .child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(
+                                format!(
+                                    "{} · {}",
+                                    if note.source == "ai" { "AI" } else { "You" },
+                                    chats::format_relative_time(note.updated_at)
+                                ),
+                            )),
                     )
                     .child(
                         div()
@@ -1409,20 +1756,33 @@ impl AppState {
     }
 
     /// `renderAiContent`.
-    fn ap_md_actions(&self, pending: bool, allow_actions: bool, cx: &mut Context<Self>) -> MdActions {
+    fn ap_md_actions(
+        &self,
+        pending: bool,
+        allow_actions: bool,
+        cx: &mut Context<Self>,
+    ) -> MdActions {
         let ask = ai::prefs().mode == "ask";
         let entity = cx.entity().downgrade();
         let session = self.ai_panel.session_id.clone().unwrap_or_default();
         let mut a = MdActions {
-            pending: if pending { self.ai_panel.pending.clone() } else { Vec::new() },
+            pending: if pending {
+                self.ai_panel.pending.clone()
+            } else {
+                Vec::new()
+            },
             disabled: self.ai_panel.busy,
             ..Default::default()
         };
         if allow_actions && ask {
             let s = session.clone();
-            a.on_insert = Some(Rc::new(move |cmd, _, cx| terminal::insert_text(&s, &cmd, cx)));
+            a.on_insert = Some(Rc::new(move |cmd, _, cx| {
+                terminal::insert_text(&s, &cmd, cx)
+            }));
             let s = session.clone();
-            a.on_run = Some(Rc::new(move |cmd, _, cx| terminal::send_command(&s, &cmd, "ai", cx)));
+            a.on_run = Some(Rc::new(move |cmd, _, cx| {
+                terminal::send_command(&s, &cmd, "ai", cx)
+            }));
             if !api::is_local_session(&session) {
                 let e = entity.clone();
                 a.on_write = Some(Rc::new(move |path, content, _, cx| {
@@ -1445,7 +1805,13 @@ impl AppState {
         let t = cx.az().clone();
         let messages = self.ai_panel.messages.clone();
         let busy = self.ai_panel.busy;
-        let mut list = div().id("ai-chat-list").flex().flex_col().gap(r(1.25)).px(r(0.875)).py_4();
+        let mut list = div()
+            .id("ai-chat-list")
+            .flex()
+            .flex_col()
+            .gap(r(1.25))
+            .px(r(0.875))
+            .py_4();
         if messages.is_empty() {
             list = list.child(
                 div()
@@ -1466,10 +1832,21 @@ impl AppState {
                     ),
             );
         }
-        let current_user_id = self.ai_panel.work.as_ref().map(|w| w.user_message_id.clone());
-        for (ix, item) in chats::project_conversation(&messages).into_iter().enumerate() {
+        let current_user_id = self
+            .ai_panel
+            .work
+            .as_ref()
+            .map(|w| w.user_message_id.clone());
+        for (ix, item) in chats::project_conversation(&messages)
+            .into_iter()
+            .enumerate()
+        {
             match item {
-                DisplayItem::Run { work, messages: run, final_message } => {
+                DisplayItem::Run {
+                    work,
+                    messages: run,
+                    final_message,
+                } => {
                     let current = Some(&work.user_message_id) == current_user_id.as_ref();
                     let active = work.is_active();
                     let latest = run.last().copied();
@@ -1478,34 +1855,54 @@ impl AppState {
                         && !work.events.iter().any(|e| e.content.is_some())
                     {
                         run.iter()
-                            .filter(|m| Some(m.id.as_str()) != final_message.map(|f| f.id.as_str()) && !m.content.is_empty())
+                            .filter(|m| {
+                                Some(m.id.as_str()) != final_message.map(|f| f.id.as_str())
+                                    && !m.content.is_empty()
+                            })
                             .map(|m| m.content.clone())
                             .collect()
                     } else {
                         Vec::new()
                     };
-                    let live = if current && latest.is_some_and(|l| self.ai_panel.streaming_id.as_deref() == Some(l.id.as_str())) {
+                    let live = if current
+                        && latest.is_some_and(|l| {
+                            self.ai_panel.streaming_id.as_deref() == Some(l.id.as_str())
+                        }) {
                         latest.map(|l| l.content.clone())
                     } else {
                         None
                     };
                     let footer = (current && active).then(|| self.ap_render_run_footer(work, cx));
-                    let details = self.ap_render_work_details(work, live, legacy, footer, window, cx);
+                    let details =
+                        self.ap_render_work_details(work, live, legacy, footer, window, cx);
                     let mut block = div()
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(div().text_xs_tw().semibold().text_color(t.text_secondary).child("Azalea"))
+                        .child(
+                            div()
+                                .text_xs_tw()
+                                .semibold()
+                                .text_color(t.text_secondary)
+                                .child("Azalea"),
+                        )
                         .child(details);
                     if let Some(f) = final_message {
                         let actions = self.ap_md_actions(false, true, cx);
-                        block = block.child(ai_markdown(format!("ai-final-{}", f.id), &f.content, &actions, window, cx));
+                        block = block.child(ai_markdown(
+                            format!("ai-final-{}", f.id),
+                            &f.content,
+                            &actions,
+                            window,
+                            cx,
+                        ));
                     }
                     list = list.child(block);
                 }
                 DisplayItem::Message(item) => {
                     let is_obs = item.role == "user"
-                        && (item.content.starts_with("Command output:") || item.content.starts_with("Action results:"));
+                        && (item.content.starts_with("Command output:")
+                            || item.content.starts_with("Action results:"));
                     let who = if item.role == "user" {
                         if is_obs {
                             "Terminal"
@@ -1517,7 +1914,13 @@ impl AppState {
                     };
                     let content: AnyElement = if item.role == "user" {
                         let inner: AnyElement = if is_obs {
-                            ai_markdown(format!("ai-obs-{ix}-{}", item.id), &item.content, &MdActions::default(), window, cx)
+                            ai_markdown(
+                                format!("ai-obs-{ix}-{}", item.id),
+                                &item.content,
+                                &MdActions::default(),
+                                window,
+                                cx,
+                            )
                         } else {
                             div().child(item.content.clone()).into_any_element()
                         };
@@ -1534,14 +1937,26 @@ impl AppState {
                             .into_any_element()
                     } else {
                         let actions = self.ap_md_actions(false, true, cx);
-                        ai_markdown(format!("ai-msg-{}", item.id), &item.content, &actions, window, cx)
+                        ai_markdown(
+                            format!("ai-msg-{}", item.id),
+                            &item.content,
+                            &actions,
+                            window,
+                            cx,
+                        )
                     };
                     list = list.child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(r(0.625))
-                            .child(div().text_xs_tw().semibold().text_color(t.text_secondary).child(who))
+                            .child(
+                                div()
+                                    .text_xs_tw()
+                                    .semibold()
+                                    .text_color(t.text_secondary)
+                                    .child(who),
+                            )
                             .child(content),
                     );
                 }
@@ -1571,9 +1986,19 @@ impl AppState {
                             .text_color(t.text_secondary)
                             .child(format!("Paused after {MAX_AGENT_STEPS} steps.")),
                     )
-                    .child(button("ai-continue").xs().label("Continue").disabled(busy).on_click(cx.listener(|this, _, window, cx| {
-                        this.ap_send(Some("Continue from where you left off.".into()), window, cx)
-                    }))),
+                    .child(
+                        button("ai-continue")
+                            .xs()
+                            .label("Continue")
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.ap_send(
+                                    Some("Continue from where you left off.".into()),
+                                    window,
+                                    cx,
+                                )
+                            })),
+                    ),
             );
         }
         if let Some(err) = self.ai_panel.error.clone() {
@@ -1604,7 +2029,9 @@ impl AppState {
             self.ai_panel.scroll_sig = sig;
             crate::ui::scroll::vscroll_handle("ai-chat-scroll", window, cx).scroll_to_bottom();
         }
-        crate::ui::scroll::vscroll("ai-chat-scroll", list, window, cx).flex_1().into_any_element()
+        crate::ui::scroll::vscroll("ai-chat-scroll", list, window, cx)
+            .flex_1()
+            .into_any_element()
     }
 
     fn ap_render_run_footer(&mut self, work: &WorkSummary, cx: &mut Context<Self>) -> AnyElement {
@@ -1625,9 +2052,34 @@ impl AppState {
                     .bg(t.bg_card)
                     .px_3()
                     .py_2()
-                    .child(div().text_px(12.).text_color(t.text_secondary).child(format!("Waiting for approval · {} pending", ui.pending.len())))
-                    .child(button("ai-approve-all").xs().label("Approve all").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.ap_approve(Approve::All, cx))))
-                    .child(button("ai-reject-all").xs().ghost().label("Reject all").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.ap_approve(Approve::Reject, cx)))),
+                    .child(
+                        div()
+                            .text_px(12.)
+                            .text_color(t.text_secondary)
+                            .child(format!(
+                                "Waiting for approval · {} pending",
+                                ui.pending.len()
+                            )),
+                    )
+                    .child(
+                        button("ai-approve-all")
+                            .xs()
+                            .label("Approve all")
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.ap_approve(Approve::All, cx)),
+                            ),
+                    )
+                    .child(
+                        button("ai-reject-all")
+                            .xs()
+                            .ghost()
+                            .label("Reject all")
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.ap_approve(Approve::Reject, cx)),
+                            ),
+                    ),
             );
         }
         if let (Some(status), true) = (ui.agent_status.clone(), busy) {
@@ -1635,7 +2087,11 @@ impl AppState {
             out = out.child(activity(&status, active, cx));
         }
         if let Some(output) = ui.command_output.clone() {
-            if work.events.iter().any(|e| e.kind == "command" && e.status == "running") {
+            if work
+                .events
+                .iter()
+                .any(|e| e.kind == "command" && e.status == "running")
+            {
                 out = out.child(
                     div()
                         .id("ai-command-output")
@@ -1670,12 +2126,20 @@ impl AppState {
         let t = cx.az().clone();
         let key = work.user_message_id.clone();
         let active = work.is_active();
-        let entry = self.ai_panel.details_open.entry(key.clone()).or_insert((active, work.status.clone()));
+        let entry = self
+            .ai_panel
+            .details_open
+            .entry(key.clone())
+            .or_insert((active, work.status.clone()));
         if entry.1 != work.status {
             *entry = (active, work.status.clone());
         }
         let open = entry.0;
-        let elapsed = work.elapsed_ms + work.active_since.map(|s| (now_ms() - s).max(0)).unwrap_or(0);
+        let elapsed = work.elapsed_ms
+            + work
+                .active_since
+                .map(|s| (now_ms() - s).max(0))
+                .unwrap_or(0);
         let title = match work.status.as_str() {
             "running" => format!("Working · {}", chats::format_work_duration(elapsed)),
             "waiting" => "Waiting for approval".to_string(),
@@ -1704,22 +2168,37 @@ impl AppState {
             .cursor_pointer()
             .hover(move |s| s.text_color(t.text))
             .child(title)
-            .child(icon(IconName::ChevronDown).size(12.).rotate(if open { 180. } else { 0. }))
+            .child(
+                icon(IconName::ChevronDown)
+                    .size(12.)
+                    .rotate(if open { 180. } else { 0. }),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(e) = this.ai_panel.details_open.get_mut(&key) {
                     e.0 = !e.0;
                 }
                 cx.notify();
             }));
-        let mut out = div().flex().flex_col().text_px(12.).child(div().flex().child(summary));
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .text_px(12.)
+            .child(div().flex().child(summary));
         if !open {
             return out.into_any_element();
         }
-        let latest_turn = work.events.iter().rev().find(|e| e.kind == "thinking").map(|e| e.id.clone());
+        let latest_turn = work
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "thinking")
+            .map(|e| e.id.clone());
         let mut body = div().mt_3().flex().flex_col().gap_4();
         for event in &work.events {
             let text = event.content.clone().or_else(|| {
-                (event.status == "running" && event.kind == "thinking").then(|| live_text.clone()).flatten()
+                (event.status == "running" && event.kind == "thinking")
+                    .then(|| live_text.clone())
+                    .flatten()
             });
             let mut row = div().flex().flex_col().gap_2().child(
                 div()
@@ -1728,7 +2207,11 @@ impl AppState {
                     .justify_between()
                     .gap_2()
                     .text_px(12.)
-                    .text_color(if event.status == "error" { t.danger } else { t.text_muted })
+                    .text_color(if event.status == "error" {
+                        t.danger
+                    } else {
+                        t.text_muted
+                    })
                     .child(div().min_w_0().child(event.label.clone()))
                     .when(event.kind != "thinking", |d| {
                         let s = match event.status.as_str() {
@@ -1740,9 +2223,16 @@ impl AppState {
             );
             if let Some(text) = text.filter(|s| !s.is_empty()) {
                 if Some(&event.id) != work.final_event_id.as_ref() {
-                    let pending = work.status == "waiting" && Some(&event.id) == latest_turn.as_ref();
+                    let pending =
+                        work.status == "waiting" && Some(&event.id) == latest_turn.as_ref();
                     let actions = self.ap_md_actions(pending, false, cx);
-                    row = row.child(ai_markdown(format!("ai-ev-{}", event.id), &text, &actions, window, cx));
+                    row = row.child(ai_markdown(
+                        format!("ai-ev-{}", event.id),
+                        &text,
+                        &actions,
+                        window,
+                        cx,
+                    ));
                 }
             }
             if let Some(detail) = &event.detail {
@@ -1764,7 +2254,13 @@ impl AppState {
                         .child(detail.clone()),
                 );
             }
-            for (si, source) in event.sources.clone().unwrap_or_default().into_iter().enumerate() {
+            for (si, source) in event
+                .sources
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
                 let url = source.url.clone();
                 row = row.child(
                     div()
@@ -1783,7 +2279,13 @@ impl AppState {
         }
         for (i, text) in transcript.iter().enumerate() {
             let actions = self.ap_md_actions(false, false, cx);
-            body = body.child(ai_markdown(format!("ai-tr-{}-{i}", work.user_message_id), text, &actions, window, cx));
+            body = body.child(ai_markdown(
+                format!("ai-tr-{}-{i}", work.user_message_id),
+                text,
+                &actions,
+                window,
+                cx,
+            ));
         }
         if let Some(f) = footer {
             body = body.child(f);
@@ -1809,47 +2311,64 @@ impl AppState {
         let provider = prefs.provider();
 
         let mode_select = div().w(px(104.)).flex_none().child(
-            select("ai-mode", prefs.mode.clone(), vec![opt("ask", "Ask"), opt("agent", "Agent")])
-                .small()
-                .menu_top()
-                .disabled(busy)
-                .on_change({
-                    let e = cx.entity().downgrade();
-                    move |mode, _, cx| {
-                        let _ = e.update(cx, |this, _| this.ai_panel.settings_open = false);
-                        ai::set_prefs(json!({ "mode": mode.to_string() }), cx);
-                    }
-                }),
+            select(
+                "ai-mode",
+                prefs.mode.clone(),
+                vec![opt("ask", "Ask"), opt("agent", "Agent")],
+            )
+            .small()
+            .menu_top()
+            .disabled(busy)
+            .on_change({
+                let e = cx.entity().downgrade();
+                move |mode, _, cx| {
+                    let _ = e.update(cx, |this, _| this.ai_panel.settings_open = false);
+                    ai::set_prefs(json!({ "mode": mode.to_string() }), cx);
+                }
+            }),
         );
         let model_select = div().min_w_0().max_w(px(160.)).flex_1().child(
-            select("ai-model", prefs.model.clone(), model_options.iter().map(|(id, l)| opt(id.clone(), l.clone())).collect())
-                .small()
-                .menu_top()
-                .placeholder("Select model")
-                .disabled(busy)
-                .on_change({
-                    let e = cx.entity().downgrade();
-                    move |model, _, cx| {
-                        let _ = e.update(cx, |this, _| this.ai_panel.settings_open = false);
-                        ai::set_prefs(json!({ "model": model.to_string() }), cx);
-                    }
-                }),
+            select(
+                "ai-model",
+                prefs.model.clone(),
+                model_options
+                    .iter()
+                    .map(|(id, l)| opt(id.clone(), l.clone()))
+                    .collect(),
+            )
+            .small()
+            .menu_top()
+            .placeholder("Select model")
+            .disabled(busy)
+            .on_change({
+                let e = cx.entity().downgrade();
+                move |model, _, cx| {
+                    let _ = e.update(cx, |this, _| this.ai_panel.settings_open = false);
+                    ai::set_prefs(json!({ "model": model.to_string() }), cx);
+                }
+            }),
         );
 
-        let mut right = div().relative().ml_auto().flex().items_center().gap_1().child(
-            div()
-                .id("ai-settings")
-                .rounded_lg_tw()
-                .p_1p5()
-                .text_color(t.text_muted)
-                .hover(move |s| s.bg(t.bg_card_hover))
-                .tooltip(crate::ui::tooltip::text("Chat settings"))
-                .child(icon(IconName::Settings).size(15.))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.ai_panel.settings_open = !this.ai_panel.settings_open;
-                    cx.notify();
-                })),
-        );
+        let mut right = div()
+            .relative()
+            .ml_auto()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .id("ai-settings")
+                    .rounded_lg_tw()
+                    .p_1p5()
+                    .text_color(t.text_muted)
+                    .hover(move |s| s.bg(t.bg_card_hover))
+                    .tooltip(crate::ui::tooltip::text("Chat settings"))
+                    .child(icon(IconName::Settings).size(15.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.ai_panel.settings_open = !this.ai_panel.settings_open;
+                        cx.notify();
+                    })),
+            );
         right = right.child(
             canvas(
                 {
@@ -1894,7 +2413,11 @@ impl AppState {
                     .when(!has_input, |d| d.opacity(0.4))
                     .tooltip(crate::ui::tooltip::text("Send"))
                     .child(icon(IconName::ArrowUp).size(14.))
-                    .when(has_input, |d| d.on_click(cx.listener(|this, _, window, cx| this.ap_send(None, window, cx)))),
+                    .when(has_input, |d| {
+                        d.on_click(
+                            cx.listener(|this, _, window, cx| this.ap_send(None, window, cx)),
+                        )
+                    }),
             )
         };
         let _ = ui;
@@ -1933,7 +2456,17 @@ impl AppState {
                             .text_color(t.text)
                             .child(Textarea::new(composer).appearance(false).bordered(false)),
                     )
-                    .child(div().flex().items_center().gap(r(0.375)).px_2().pb_2().child(mode_select).child(model_select).child(right)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(r(0.375))
+                            .px_2()
+                            .pb_2()
+                            .child(mode_select)
+                            .child(model_select)
+                            .child(right),
+                    ),
             )
             .into_any_element()
     }
@@ -1952,7 +2485,9 @@ impl AppState {
             RegionKind::BedrockRuntime => BEDROCK_RUNTIME_REGIONS,
             RegionKind::None => &[],
         };
-        let setp = |patch: serde_json::Value| move |_: bool, _: &mut Window, cx: &mut App| ai::set_prefs(patch.clone(), cx);
+        let setp = |patch: serde_json::Value| {
+            move |_: bool, _: &mut Window, cx: &mut App| ai::set_prefs(patch.clone(), cx)
+        };
         let _ = setp;
         let item_btn = |id: &'static str, name: IconName, label: &'static str| {
             div()
@@ -1970,21 +2505,38 @@ impl AppState {
                 .child(icon(name).size(13.))
                 .child(label)
         };
-        let mut inner = div().id("ai-settings-scroll").flex().flex_col().gap_2().min_h_0().overflow_y_scroll().p(r(0.625));
+        let mut inner = div()
+            .id("ai-settings-scroll")
+            .flex()
+            .flex_col()
+            .gap_2()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(r(0.625));
         inner = inner.child(
-            select("ai-provider", prefs.provider_id.clone(), AI_PROVIDERS.iter().map(|p| opt(p.id, p.name)).collect())
-                .label("Provider")
-                .small()
-                .disabled(busy)
-                .on_change(|id, _, cx| ai::set_prefs(json!({ "providerId": id.to_string() }), cx)),
+            select(
+                "ai-provider",
+                prefs.provider_id.clone(),
+                AI_PROVIDERS.iter().map(|p| opt(p.id, p.name)).collect(),
+            )
+            .label("Provider")
+            .small()
+            .disabled(busy)
+            .on_change(|id, _, cx| ai::set_prefs(json!({ "providerId": id.to_string() }), cx)),
         );
         if !regions.is_empty() {
             inner = inner.child(
-                select("ai-region", prefs.region.clone(), regions.iter().map(|r| opt(*r, *r)).collect())
-                    .label("Region")
-                    .small()
-                    .disabled(busy)
-                    .on_change(|region, _, cx| ai::set_prefs(json!({ "region": region.to_string() }), cx)),
+                select(
+                    "ai-region",
+                    prefs.region.clone(),
+                    regions.iter().map(|r| opt(*r, *r)).collect(),
+                )
+                .label("Region")
+                .small()
+                .disabled(busy)
+                .on_change(|region, _, cx| {
+                    ai::set_prefs(json!({ "region": region.to_string() }), cx)
+                }),
             );
         }
         if prefs.mode == "agent" {
@@ -1997,12 +2549,17 @@ impl AppState {
                         select(
                             "ai-access",
                             prefs.access.clone(),
-                            vec![opt("confirm", "Confirm each command"), opt("full", "Full access")],
+                            vec![
+                                opt("confirm", "Confirm each command"),
+                                opt("full", "Full access"),
+                            ],
                         )
                         .label("Access")
                         .small()
                         .disabled(busy)
-                        .on_change(|access, _, cx| ai::set_prefs(json!({ "access": access.to_string() }), cx)),
+                        .on_change(|access, _, cx| {
+                            ai::set_prefs(json!({ "access": access.to_string() }), cx)
+                        }),
                     )
                     .when(prefs.access == "full", |d| {
                         d.child(
@@ -2023,21 +2580,33 @@ impl AppState {
                     .on_change(|v, _, cx| ai::set_prefs(json!({ "webSearchEnabled": v }), cx)),
             )
             .child(
-                checkbox("ai-ctx", "Include terminal context", prefs.include_terminal_context)
-                    .small()
-                    .on_change(|v, _, cx| ai::set_prefs(json!({ "includeTerminalContext": v }), cx)),
+                checkbox(
+                    "ai-ctx",
+                    "Include terminal context",
+                    prefs.include_terminal_context,
+                )
+                .small()
+                .on_change(|v, _, cx| ai::set_prefs(json!({ "includeTerminalContext": v }), cx)),
             )
-            .child(item_btn("ai-export-this", IconName::Download, "Export this chat").on_click(cx.listener(|this, _, _, cx| {
-                let current = chats::get_thread(&this.ai_panel.thread_id);
-                this.ap_export(current, false, cx);
-                this.ai_panel.settings_open = false;
-                cx.notify();
-            })))
-            .child(item_btn("ai-export-all-2", IconName::Download, "Export all chats").on_click(cx.listener(|this, _, _, cx| {
-                this.ap_export(None, true, cx);
-                this.ai_panel.settings_open = false;
-                cx.notify();
-            })));
+            .child(
+                item_btn("ai-export-this", IconName::Download, "Export this chat").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let current = chats::get_thread(&this.ai_panel.thread_id);
+                        this.ap_export(current, false, cx);
+                        this.ai_panel.settings_open = false;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                item_btn("ai-export-all-2", IconName::Download, "Export all chats").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.ap_export(None, true, cx);
+                        this.ai_panel.settings_open = false;
+                        cx.notify();
+                    }),
+                ),
+            );
         if provider.supports_model_list {
             let loading = self.ai_panel.models.loading;
             inner = inner.child(
@@ -2053,7 +2622,11 @@ impl AppState {
                     .text_px(12.)
                     .text_color(t.text_secondary)
                     .hover(move |s| s.bg(t.bg_card_hover))
-                    .child(if loading { icon(IconName::Loader2).size(13.).spin() } else { icon(IconName::RefreshCw).size(13.) })
+                    .child(if loading {
+                        icon(IconName::Loader2).size(13.).spin()
+                    } else {
+                        icon(IconName::RefreshCw).size(13.)
+                    })
                     .child("Refresh models")
                     .when(!loading, |d| {
                         d.on_click(cx.listener(|this, _, _, cx| {
@@ -2096,7 +2669,9 @@ impl AppState {
             .flex()
             .flex_col()
             .w(px(260.))
-            .max_h(px(320f32.min(f32::from(_window.viewport_size().height) * 0.55)))
+            .max_h(px(
+                320f32.min(f32::from(_window.viewport_size().height) * 0.55)
+            ))
             .overflow_hidden()
             .rounded_xl_tw()
             .border_1()
@@ -2147,13 +2722,21 @@ fn wave(p: f32) -> f32 {
 
 fn activity(text: &str, active: bool, cx: &App) -> AnyElement {
     let t = cx.az();
-    let dot = div().size(px(6.)).flex_none().rounded_full().bg(if active { t.accent } else { t.text_muted });
+    let dot = div().size(px(6.)).flex_none().rounded_full().bg(if active {
+        t.accent
+    } else {
+        t.text_muted
+    });
     let dot: AnyElement = if active {
-        dot.with_animation("ai-activity-dot", Animation::new(Duration::from_millis(2800)).repeat(), |d, x| {
-            let k = 1. - (2. * x - 1.).abs();
-            let k = k * k * (3. - 2. * k);
-            d.opacity(0.45 + 0.55 * k)
-        })
+        dot.with_animation(
+            "ai-activity-dot",
+            Animation::new(Duration::from_millis(2800)).repeat(),
+            |d, x| {
+                let k = 1. - (2. * x - 1.).abs();
+                let k = k * k * (3. - 2. * k);
+                d.opacity(0.45 + 0.55 * k)
+            },
+        )
         .into_any_element()
     } else {
         dot.into_any_element()
@@ -2171,7 +2754,11 @@ fn activity(text: &str, active: bool, cx: &App) -> AnyElement {
         let mut word = div().flex().flex_none();
         for (k, ch) in chars[start..i].iter().enumerate() {
             let index = start + k;
-            let s = if ch.is_whitespace() { "\u{00a0}".to_string() } else { ch.to_string() };
+            let s = if ch.is_whitespace() {
+                "\u{00a0}".to_string()
+            } else {
+                ch.to_string()
+            };
             let letter = div().relative().child(s);
             if active {
                 let delay = (index as f32 * 32.) / 2800.;
@@ -2209,7 +2796,12 @@ fn activity(text: &str, active: bool, cx: &App) -> AnyElement {
 // ---------- async work ----------
 
 /// `streamTurn`: one streamed reply into the assistant message.
-async fn stream_turn(h: &H, cx: &mut AsyncApp, assistant_id: &str, turns: Vec<(String, String)>) -> Result<String, String> {
+async fn stream_turn(
+    h: &H,
+    cx: &mut AsyncApp,
+    assistant_id: &str,
+    turns: Vec<(String, String)>,
+) -> Result<String, String> {
     let aid = assistant_id.to_string();
     let (provider_id, dialect, base_url, model, request_id, event_id) = h
         .up(cx, |this, cx| {
@@ -2218,15 +2810,31 @@ async fn stream_turn(h: &H, cx: &mut AsyncApp, assistant_id: &str, turns: Vec<(S
             this.ai_panel.request_id = Some(request_id.clone());
             this.ai_panel.streaming_id = Some(aid.clone());
             let eid = this.ap_begin_event("thinking", "Generating response", cx);
-            (p.provider_id.clone(), p.provider().dialect.as_str().to_string(), p.base_url(), p.model.clone(), request_id, eid)
+            (
+                p.provider_id.clone(),
+                p.provider().dialect.as_str().to_string(),
+                p.base_url(),
+                p.model.clone(),
+                request_id,
+                eid,
+            )
         })
         .ok_or("AbortError: Stopped")?;
     let (tx, mut rx) = mpsc::unbounded::<azalea_core::commands::ai::AiStreamEvent>();
     let core = cx.update(|cx| bridge::core(cx));
     let task = bridge::run(async move {
-        api::ai_chat_stream(&core, request_id, provider_id, dialect, base_url, model, turns, move |ev| {
-            let _ = tx.unbounded_send(ev);
-        })
+        api::ai_chat_stream(
+            &core,
+            request_id,
+            provider_id,
+            dialect,
+            base_url,
+            model,
+            turns,
+            move |ev| {
+                let _ = tx.unbounded_send(ev);
+            },
+        )
         .await
     });
     let mut content = String::new();
@@ -2277,14 +2885,28 @@ async fn stream_turn(h: &H, cx: &mut AsyncApp, assistant_id: &str, turns: Vec<(S
         };
         this.ap_end_event(
             &event_id,
-            EventPatch { status: Some(status.into()), detail: failure.clone(), sources: None, content: Some(visible.clone()) },
+            EventPatch {
+                status: Some(status.into()),
+                detail: failure.clone(),
+                sources: None,
+                content: Some(visible.clone()),
+            },
             cx,
         );
         let next: Vec<ChatMessage> = this
             .ai_panel
             .messages
             .iter()
-            .map(|m| if m.id == aid { ChatMessage { content: visible.clone(), ..m.clone() } } else { m.clone() })
+            .map(|m| {
+                if m.id == aid {
+                    ChatMessage {
+                        content: visible.clone(),
+                        ..m.clone()
+                    }
+                } else {
+                    m.clone()
+                }
+            })
             .collect();
         this.ap_persist(next, cx);
     });
@@ -2293,7 +2915,12 @@ async fn stream_turn(h: &H, cx: &mut AsyncApp, assistant_id: &str, turns: Vec<(S
 }
 
 /// `streamWithWeb` / `runWebSearchTurns`.
-async fn stream_with_web(h: &H, cx: &mut AsyncApp, assistant_id: &str, payload: Vec<(String, String)>) -> Result<String, String> {
+async fn stream_with_web(
+    h: &H,
+    cx: &mut AsyncApp,
+    assistant_id: &str,
+    payload: Vec<(String, String)>,
+) -> Result<String, String> {
     let mut turns = payload;
     for round in 0..=3 {
         if h.stopped(cx) {
@@ -2311,10 +2938,15 @@ async fn stream_with_web(h: &H, cx: &mut AsyncApp, assistant_id: &str, payload: 
             return Ok(content);
         }
         if !ai::prefs().web_search_enabled {
-            return Err("The model requested web search, but it is disabled in Settings → AI.".into());
+            return Err(
+                "The model requested web search, but it is disabled in Settings → AI.".into(),
+            );
         }
         if round == 3 {
-            return Err("Web search paused after three rounds. Review the sources before continuing.".into());
+            return Err(
+                "Web search paused after three rounds. Review the sources before continuing."
+                    .into(),
+            );
         }
         let mut observations = Vec::new();
         for query in queries {
@@ -2390,7 +3022,11 @@ async fn search(h: &H, cx: &mut AsyncApp, query: &str) -> Result<Vec<WebSource>,
                 Err("Search request limit reached for this task. Review the existing sources before continuing.".into())
             } else {
                 let core = cx.update(|cx| bridge::core(cx));
-                let (prov, url, q) = (p.web_search_provider.clone(), p.web_search_url.clone(), query.to_string());
+                let (prov, url, q) = (
+                    p.web_search_provider.clone(),
+                    p.web_search_url.clone(),
+                    query.to_string(),
+                );
                 let rid = request_id.clone();
                 bridge::run(async move { api::ai_web_search(&core, rid, prov, q, url).await })
                     .await
@@ -2403,18 +3039,43 @@ async fn search(h: &H, cx: &mut AsyncApp, query: &str) -> Result<Vec<WebSource>,
         .up(cx, |this, cx| {
             let r = match result {
                 Ok(sources) => {
-                    this.ai_panel.search_cache.insert(cache_key, sources.clone());
+                    this.ai_panel
+                        .search_cache
+                        .insert(cache_key, sources.clone());
                     let detail = if sources.is_empty() {
                         "No results returned.".to_string()
                     } else {
-                        format!("{} sources returned by {provider}. Search excerpts only.", sources.len())
+                        format!(
+                            "{} sources returned by {provider}. Search excerpts only.",
+                            sources.len()
+                        )
                     };
-                    this.ap_end_event(&event_id, EventPatch { sources: Some(sources.clone()), detail: Some(detail), ..Default::default() }, cx);
+                    this.ap_end_event(
+                        &event_id,
+                        EventPatch {
+                            sources: Some(sources.clone()),
+                            detail: Some(detail),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
                     Ok(sources)
                 }
                 Err(e) => {
-                    let status = if this.ai_panel.abort_agent { "stopped" } else { "error" };
-                    this.ap_end_event(&event_id, EventPatch { status: Some(status.into()), detail: Some(err_text(&e)), ..Default::default() }, cx);
+                    let status = if this.ai_panel.abort_agent {
+                        "stopped"
+                    } else {
+                        "error"
+                    };
+                    this.ap_end_event(
+                        &event_id,
+                        EventPatch {
+                            status: Some(status.into()),
+                            detail: Some(err_text(&e)),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
                     Err(e)
                 }
             };
@@ -2428,7 +3089,11 @@ async fn search(h: &H, cx: &mut AsyncApp, query: &str) -> Result<Vec<WebSource>,
 }
 
 /// `runActionsObserving`: runs approved actions and collects their results.
-async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAction>) -> Result<String, String> {
+async fn run_actions_observing(
+    h: &H,
+    cx: &mut AsyncApp,
+    actions: Vec<PendingAction>,
+) -> Result<String, String> {
     let mut chunks = Vec::new();
     let total = actions.len();
     for (i, action) in actions.into_iter().enumerate() {
@@ -2436,9 +3101,13 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
             break;
         }
         let (kind, label) = match &action {
-            PendingAction::Shell { command } => {
-                ("command", format!("Run: {}", cut(command.split('\n').next().unwrap_or(""), 120)))
-            }
+            PendingAction::Shell { command } => (
+                "command",
+                format!(
+                    "Run: {}",
+                    cut(command.split('\n').next().unwrap_or(""), 120)
+                ),
+            ),
             PendingAction::Write { path, .. } => ("write", format!("Write: {path}")),
         };
         let status = if total > 1 {
@@ -2452,21 +3121,35 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
             .up(cx, |this, cx| {
                 let eid = this.ap_begin_event(kind, &label, cx);
                 this.ai_panel.agent_status = Some(status);
-                (eid, this.ai_panel.session_id.clone().unwrap_or_default(), this.ai_panel.os_id.clone())
+                (
+                    eid,
+                    this.ai_panel.session_id.clone().unwrap_or_default(),
+                    this.ai_panel.os_id.clone(),
+                )
             })
             .ok_or("AbortError: Stopped")?;
         match action {
             PendingAction::Shell { command } => {
-                let powershell = os_id.as_deref().is_some_and(|o| o.to_lowercase().contains("windows"))
+                let powershell = os_id
+                    .as_deref()
+                    .is_some_and(|o| o.to_lowercase().contains("windows"))
                     || (api::is_local_session(&session) && cfg!(windows));
                 let run = match ai_command::prepare(&session, &command, powershell) {
                     Ok(run) => run,
                     Err(e) => {
                         h.up(cx, |this, cx| {
-                            let status = if this.ai_panel.abort_agent { "stopped" } else { "error" };
+                            let status = if this.ai_panel.abort_agent {
+                                "stopped"
+                            } else {
+                                "error"
+                            };
                             this.ap_end_event(
                                 &event_id,
-                                EventPatch { status: Some(status.into()), detail: Some(format!("$ {command}\n\n{}", err_text(&e))), ..Default::default() },
+                                EventPatch {
+                                    status: Some(status.into()),
+                                    detail: Some(format!("$ {command}\n\n{}", err_text(&e))),
+                                    ..Default::default()
+                                },
                                 cx,
                             );
                         });
@@ -2499,7 +3182,11 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
                         let cleaned = chats::strip_ansi(&r.output).trim().to_string();
                         let observation = format!(
                             "$ {command}\n{}\nExit code: {}",
-                            if cleaned.is_empty() { "(no output)" } else { &cleaned },
+                            if cleaned.is_empty() {
+                                "(no output)"
+                            } else {
+                                &cleaned
+                            },
                             r.exit_code
                         );
                         h.up(cx, |this, cx| {
@@ -2507,7 +3194,11 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
                             this.ap_end_event(
                                 &event_id,
                                 EventPatch {
-                                    status: Some(if r.exit_code == 0 { "done".into() } else { "error".into() }),
+                                    status: Some(if r.exit_code == 0 {
+                                        "done".into()
+                                    } else {
+                                        "error".into()
+                                    }),
                                     detail: Some(observation.clone()),
                                     ..Default::default()
                                 },
@@ -2523,10 +3214,18 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
                         };
                         let last = last.borrow().clone();
                         h.up(cx, |this, cx| {
-                            let status = if this.ai_panel.abort_agent { "stopped" } else { "error" };
+                            let status = if this.ai_panel.abort_agent {
+                                "stopped"
+                            } else {
+                                "error"
+                            };
                             this.ap_end_event(
                                 &event_id,
-                                EventPatch { status: Some(status.into()), detail: Some(format!("$ {command}\n{last}\n{msg}")), ..Default::default() },
+                                EventPatch {
+                                    status: Some(status.into()),
+                                    detail: Some(format!("$ {command}\n{last}\n{msg}")),
+                                    ..Default::default()
+                                },
                                 cx,
                             );
                         });
@@ -2536,11 +3235,17 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
             }
             PendingAction::Write { path, content } => {
                 if api::is_local_session(&session) {
-                    chunks.push(format!("write {path}\nError: File write needs an SSH session."));
+                    chunks.push(format!(
+                        "write {path}\nError: File write needs an SSH session."
+                    ));
                     h.up(cx, |this, cx| {
                         this.ap_end_event(
                             &event_id,
-                            EventPatch { status: Some("error".into()), detail: Some("File write needs an SSH session.".into()), ..Default::default() },
+                            EventPatch {
+                                status: Some("error".into()),
+                                detail: Some("File write needs an SSH session.".into()),
+                                ..Default::default()
+                            },
                             cx,
                         );
                     });
@@ -2549,12 +3254,20 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
                 let core = cx.update(|cx| bridge::core(cx));
                 let bytes = content.len();
                 let (s, p, c) = (session.clone(), path.clone(), content.clone());
-                let r = bridge::run(async move { api::sftp_write_text(&core, s, p, c).await }).await;
+                let r =
+                    bridge::run(async move { api::sftp_write_text(&core, s, p, c).await }).await;
                 match r {
                     Ok(_) => {
                         chunks.push(format!("write {path}\nWrote {bytes} bytes."));
                         h.up(cx, |this, cx| {
-                            this.ap_end_event(&event_id, EventPatch { detail: Some(format!("Wrote {bytes} bytes.")), ..Default::default() }, cx)
+                            this.ap_end_event(
+                                &event_id,
+                                EventPatch {
+                                    detail: Some(format!("Wrote {bytes} bytes.")),
+                                    ..Default::default()
+                                },
+                                cx,
+                            )
                         });
                     }
                     Err(e) => {
@@ -2562,7 +3275,11 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
                         h.up(cx, |this, cx| {
                             this.ap_end_event(
                                 &event_id,
-                                EventPatch { status: Some("error".into()), detail: Some(err_text(&e)), ..Default::default() },
+                                EventPatch {
+                                    status: Some("error".into()),
+                                    detail: Some(err_text(&e)),
+                                    ..Default::default()
+                                },
                                 cx,
                             )
                         });
@@ -2575,7 +3292,12 @@ async fn run_actions_observing(h: &H, cx: &mut AsyncApp, actions: Vec<PendingAct
 }
 
 /// `continueAgentAfterOutput`.
-async fn continue_agent(h: &H, cx: &mut AsyncApp, working: Vec<ChatMessage>, observation: String) -> Outcome {
+async fn continue_agent(
+    h: &H,
+    cx: &mut AsyncApp,
+    working: Vec<ChatMessage>,
+    observation: String,
+) -> Outcome {
     let mut history = working;
     let mut next_observation = observation;
     for step in 0..MAX_AGENT_STEPS {
@@ -2608,8 +3330,16 @@ async fn continue_agent(h: &H, cx: &mut AsyncApp, working: Vec<ChatMessage>, obs
         let Some(payload) = h.up(cx, |this, cx| {
             this.ap_set_messages(hist.clone(), cx);
             this.ap_persist(hist.clone(), cx);
-            this.ai_panel.agent_status = Some(if step == 0 { "Reading output…".into() } else { "Planning next moves…".into() });
-            this.ap_build_payload(&hist, &obs_content, Some("You are continuing an Agent session. Prefer short steps."))
+            this.ai_panel.agent_status = Some(if step == 0 {
+                "Reading output…".into()
+            } else {
+                "Planning next moves…".into()
+            });
+            this.ap_build_payload(
+                &hist,
+                &obs_content,
+                Some("You are continuing an Agent session. Prefer short steps."),
+            )
         }) else {
             return Outcome::Done;
         };

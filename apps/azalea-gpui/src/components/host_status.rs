@@ -106,7 +106,11 @@ pub fn resolve_os(os_id: Option<&str>) -> Option<&'static str> {
         .iter()
         .find(|(k, _, _)| *k == key)
         .map(|(k, _, _)| *k)
-        .or(if key == "proxmox-light" { Some("proxmox-light") } else { None })
+        .or(if key == "proxmox-light" {
+            Some("proxmox-light")
+        } else {
+            None
+        })
 }
 
 fn os_colors(key: &str) -> (Hsla, Hsla) {
@@ -168,17 +172,28 @@ pub fn host_os_icon(os_id: Option<&str>, size: f32, rounded: f32, cx: &App) -> A
 }
 
 /// `HostAvatar`: OS icon with the reachability dot in its corner.
-pub fn host_avatar(host: &Host, probe: Option<&HostProbe>, size: f32, rounded: f32, cx: &App) -> AnyElement {
+pub fn host_avatar(
+    host: &Host,
+    probe: Option<&HostProbe>,
+    size: f32,
+    rounded: f32,
+    cx: &App,
+) -> AnyElement {
     let t = cx.az();
     let dot = (size / 4.).round().max(8.);
-    let mut wrap = div()
-        .relative()
-        .flex()
-        .flex_shrink_0()
-        .child(host_os_icon(host.os_id.as_deref(), size, rounded, cx));
+    let mut wrap = div().relative().flex().flex_shrink_0().child(host_os_icon(
+        host.os_id.as_deref(),
+        size,
+        rounded,
+        cx,
+    ));
     if let Some(probe) = probe {
         let label = describe(probe);
-        let color = if probe.online { t.host_green } else { t.text_muted };
+        let color = if probe.online {
+            t.host_green
+        } else {
+            t.text_muted
+        };
         // `box-shadow: 0 0 0 2px var(--bg-panel)` is a ring outside the dot.
         wrap = wrap.child(
             div()
@@ -247,7 +262,10 @@ impl AppState {
 
     fn probes_active(&self) -> bool {
         !self.viewing_terminal
-            && matches!(self.nav_page, crate::pages::NavPage::Home | crate::pages::NavPage::Hosts)
+            && matches!(
+                self.nav_page,
+                crate::pages::NavPage::Home | crate::pages::NavPage::Hosts
+            )
     }
 
     /// Runs a probe when the list comes on screen, its hosts change, or every
@@ -270,7 +288,10 @@ impl AppState {
             return;
         }
         let due = self.probe_state.last_ids != key
-            || self.probe_state.last_run.map_or(true, |t| t.elapsed() >= PROBE_EVERY);
+            || self
+                .probe_state
+                .last_run
+                .is_none_or(|t| t.elapsed() >= PROBE_EVERY);
         if !due {
             return;
         }
@@ -279,14 +300,22 @@ impl AppState {
         self.probe_state.last_run = Some(Instant::now());
         let core = crate::bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let results = crate::bridge::run(async move { crate::api::probe_hosts(&core, ids).await }).await;
+            let results =
+                crate::bridge::run(async move { crate::api::probe_hosts(&core, ids).await }).await;
             let _ = this.update(cx, |this, cx| {
                 this.probe_state.running = false;
                 if let Ok(results) = results {
                     this.probe_state.probes = results
                         .into_iter()
                         .map(|r| {
-                            (r.host_id, HostProbe { online: r.online, latency_ms: r.latency_ms, via_jump: r.via_jump })
+                            (
+                                r.host_id,
+                                HostProbe {
+                                    online: r.online,
+                                    latency_ms: r.latency_ms,
+                                    via_jump: r.via_jump,
+                                },
+                            )
                         })
                         .collect();
                     cx.notify();

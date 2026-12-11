@@ -3,7 +3,7 @@
 
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, AnyElement, App, BoxShadow, ElementId, Hsla,
-    IntoElement, ParentElement, Point, Pixels, SharedString, Window,
+    IntoElement, ParentElement, Pixels, Point, SharedString, Window,
 };
 
 use crate::theme::{rgba8, ActiveAz};
@@ -119,7 +119,13 @@ pub fn confirm_dialog(
     let cancel_b = on_cancel.clone();
     let cancel_c = on_cancel.clone();
     let panel = dialog_panel(24., cx)
-        .child(div().text_base_tw().semibold().text_color(t.text).child(c.title.clone()))
+        .child(
+            div()
+                .text_base_tw()
+                .semibold()
+                .text_color(t.text)
+                .child(c.title.clone()),
+        )
         .child(
             div()
                 .mt_2()
@@ -141,7 +147,11 @@ pub fn confirm_dialog(
                 )
                 .child(
                     button("confirm-ok")
-                        .variant(if c.danger { Variant::Danger } else { Variant::Primary })
+                        .variant(if c.danger {
+                            Variant::Danger
+                        } else {
+                            Variant::Primary
+                        })
                         .label(c.confirm_label.clone())
                         .on_click(move |_, w, cx| {
                             on_confirm(w, cx);
@@ -149,7 +159,12 @@ pub fn confirm_dialog(
                         }),
                 ),
         );
-    backdrop("confirm-backdrop", 0.5, Some(Box::new(move |w, cx| cancel_c(w, cx))), panel)
+    backdrop(
+        "confirm-backdrop",
+        0.5,
+        Some(Box::new(move |w, cx| cancel_c(w, cx))),
+        panel,
+    )
 }
 
 /// `<Drawer title subtitle footer>`: a 28rem panel docked to the right edge
@@ -163,9 +178,21 @@ pub fn drawer(
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     let t = cx.az().clone();
-    let mut header_text = div().child(div().text_base_tw().semibold().text_color(t.text).child(title.into()));
+    let mut header_text = div().child(
+        div()
+            .text_base_tw()
+            .semibold()
+            .text_color(t.text)
+            .child(title.into()),
+    );
     if let Some(sub) = subtitle {
-        header_text = header_text.child(div().mt_0p5().text_xs_tw().text_color(t.text_muted).child(sub));
+        header_text = header_text.child(
+            div()
+                .mt_0p5()
+                .text_xs_tw()
+                .text_color(t.text_muted)
+                .child(sub),
+        );
     }
     let mut panel = div()
         .id("drawer")
@@ -229,7 +256,12 @@ pub fn drawer(
 
 /// A popover/menu anchored at a window position (ContextMenu, dropdowns).
 pub fn anchored_at(position: Point<Pixels>, content: impl IntoElement) -> AnyElement {
-    deferred(anchored().position(position).snap_to_window_with_margin(px(8.)).child(content))
-        .with_priority(3)
-        .into_any_element()
+    deferred(
+        anchored()
+            .position(position)
+            .snap_to_window_with_margin(px(8.))
+            .child(content),
+    )
+    .with_priority(3)
+    .into_any_element()
 }

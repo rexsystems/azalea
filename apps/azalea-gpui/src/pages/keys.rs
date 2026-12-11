@@ -4,7 +4,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, IntoElement, SharedString, Window,
+    div, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, IntoElement, SharedString,
+    Window,
 };
 
 use crate::api::{self, Host, SshKeyRecord};
@@ -60,7 +61,12 @@ pub fn format_key_type(t: &str) -> String {
 
 fn short_fingerprint(fp: &str) -> String {
     let lower = fp.to_lowercase();
-    let clean = if lower.starts_with("sha256:") { &fp[7..] } else { fp }.trim();
+    let clean = if lower.starts_with("sha256:") {
+        &fp[7..]
+    } else {
+        fp
+    }
+    .trim();
     let chars: Vec<char> = clean.chars().collect();
     if chars.len() <= 20 {
         return fp.to_string();
@@ -74,7 +80,10 @@ fn short_fingerprint(fp: &str) -> String {
 
 fn format_public_key_export(key: &SshKeyRecord) -> String {
     let name = key.name.trim();
-    let comment = format!("{} through Azalea", if name.is_empty() { "key" } else { name });
+    let comment = format!(
+        "{} through Azalea",
+        if name.is_empty() { "key" } else { name }
+    );
     let line = key
         .public_key
         .lines()
@@ -108,8 +117,17 @@ fn safe_file_name(name: &str) -> String {
 
 impl AppState {
     fn keys_generate(&mut self, name_input: String, cx: &mut Context<Self>) {
-        let name = if name_input.trim().is_empty() { "My Key".to_string() } else { name_input.trim().to_string() };
-        let algorithm = self.pages.keys.algorithm.clone().unwrap_or_else(|| "ed25519".into());
+        let name = if name_input.trim().is_empty() {
+            "My Key".to_string()
+        } else {
+            name_input.trim().to_string()
+        };
+        let algorithm = self
+            .pages
+            .keys
+            .algorithm
+            .clone()
+            .unwrap_or_else(|| "ed25519".into());
         let ui = &mut self.pages.keys;
         ui.busy = true;
         ui.error = None;
@@ -118,7 +136,11 @@ impl AppState {
         match api::generate_key(&core, name, Some(algorithm.clone())) {
             Ok(_) => {
                 self.pages.keys_clear_name = true;
-                let label = ALGORITHMS.iter().find(|(v, _)| *v == algorithm).map(|(_, l)| *l).unwrap_or(&algorithm);
+                let label = ALGORITHMS
+                    .iter()
+                    .find(|(v, _)| *v == algorithm)
+                    .map(|(_, l)| *l)
+                    .unwrap_or(&algorithm);
                 self.pages.keys.notice = Some(format!("Generated {label} key."));
                 self.refresh_keys(cx);
             }
@@ -128,7 +150,13 @@ impl AppState {
         cx.notify();
     }
 
-    fn keys_finish_import(&mut self, name: String, pem: String, phrase: Option<String>, cx: &mut Context<Self>) {
+    fn keys_finish_import(
+        &mut self,
+        name: String,
+        pem: String,
+        phrase: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let ui = &mut self.pages.keys;
         ui.busy = true;
         ui.error = None;
@@ -159,11 +187,14 @@ impl AppState {
     fn keys_import_file(&mut self, name_input: String, cx: &mut Context<Self>) {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let picked = bridge::run({
-                let core = core.clone();
-                async move { api::pick_text_file(&core, vec![api::filter("Private key", &["*"])]).await }
-            })
-            .await;
+            let picked =
+                bridge::run({
+                    let core = core.clone();
+                    async move {
+                        api::pick_text_file(&core, vec![api::filter("Private key", &["*"])]).await
+                    }
+                })
+                .await;
             let _ = this.update(cx, |this, cx| match picked {
                 Err(e) => {
                     this.pages.keys.error = Some(e);
@@ -184,11 +215,16 @@ impl AppState {
     }
 
     fn keys_copy_public(&mut self, key: &SshKeyRecord, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(format!("{}\n", key.public_key.trim())));
+        cx.write_to_clipboard(ClipboardItem::new_string(format!(
+            "{}\n",
+            key.public_key.trim()
+        )));
         self.pages.keys.copied_id = Some(key.id.clone());
         let id = key.id.clone();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.pages.keys.copied_id.as_deref() == Some(id.as_str()) {
                     this.pages.keys.copied_id = None;
@@ -208,12 +244,20 @@ impl AppState {
             let name = format!("{}.pub", safe_file_name(&key.name));
             let contents = format_public_key_export(&key);
             let res = bridge::run(async move {
-                api::save_text_file(&core, name, vec![api::filter("Public key", &["pub"])], contents).await
+                api::save_text_file(
+                    &core,
+                    name,
+                    vec![api::filter("Public key", &["pub"])],
+                    contents,
+                )
+                .await
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 match res {
-                    Ok(Some(path)) => this.pages.keys.notice = Some(format!("Saved public key to {path}")),
+                    Ok(Some(path)) => {
+                        this.pages.keys.notice = Some(format!("Saved public key to {path}"))
+                    }
                     Ok(None) => {}
                     Err(e) => this.pages.keys.error = Some(e),
                 }
@@ -234,13 +278,25 @@ impl AppState {
             let name = safe_file_name(&key.name);
             let res = bridge::run(async move {
                 let pem = api::export_private_key(&core, id).await?;
-                let pem = if pem.ends_with('\n') { pem } else { format!("{pem}\n") };
-                api::save_text_file(&core, name, vec![api::filter("Private key", &["pem", "key", ""])], pem).await
+                let pem = if pem.ends_with('\n') {
+                    pem
+                } else {
+                    format!("{pem}\n")
+                };
+                api::save_text_file(
+                    &core,
+                    name,
+                    vec![api::filter("Private key", &["pem", "key", ""])],
+                    pem,
+                )
+                .await
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 match res {
-                    Ok(Some(path)) => this.pages.keys.notice = Some(format!("Saved private key to {path}")),
+                    Ok(Some(path)) => {
+                        this.pages.keys.notice = Some(format!("Saved private key to {path}"))
+                    }
                     Ok(None) => {}
                     Err(e) => this.pages.keys.error = Some(e),
                 }
@@ -255,7 +311,9 @@ impl AppState {
 
     fn keys_install_to_host(&mut self, host: Host, cx: &mut Context<Self>) {
         let ui = &mut self.pages.keys;
-        let Some(key_id) = ui.install_key_id.clone() else { return };
+        let Some(key_id) = ui.install_key_id.clone() else {
+            return;
+        };
         if ui.install_busy {
             return;
         }
@@ -265,7 +323,9 @@ impl AppState {
         ui.notice = None;
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let res = bridge::run(async move { api::install_public_key(&core, key_id, host.id).await }).await;
+            let res =
+                bridge::run(async move { api::install_public_key(&core, key_id, host.id).await })
+                    .await;
             let _ = this.update(cx, |this, cx| {
                 let ui = &mut this.pages.keys;
                 match res {
@@ -304,7 +364,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     let name_input = keyed_input("keys-name", window, cx, |s| {
         s.placeholder("My Laptop, or leave empty to use the filename")
     });
-    let pass_input = keyed_input("keys-passphrase", window, cx, |s| s.placeholder("Passphrase").masked(true));
+    let pass_input = keyed_input("keys-passphrase", window, cx, |s| {
+        s.placeholder("Passphrase").masked(true)
+    });
     if std::mem::take(&mut state.pages.keys_clear_name) {
         name_input.update(cx, |s, cx| s.set_value("", window, cx));
     }
@@ -351,13 +413,21 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     .text_size(r(0.8125))
                     .line_height(r(0.8125 * 1.2))
                     .medium()
-                    .text_color(if danger { t.text_muted } else { t.text_secondary });
+                    .text_color(if danger {
+                        t.text_muted
+                    } else {
+                        t.text_secondary
+                    });
                 if busy {
                     d = d.opacity(0.45);
                 } else if danger {
-                    d = d.cursor_pointer().hover(|s| s.bg(css("rgba(248, 113, 113, 0.1)")).text_color(t.danger));
+                    d = d
+                        .cursor_pointer()
+                        .hover(|s| s.bg(css("rgba(248, 113, 113, 0.1)")).text_color(t.danger));
                 } else {
-                    d = d.cursor_pointer().hover(move |s| s.bg(t.bg_card_hover).text_color(t.text));
+                    d = d
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(t.bg_card_hover).text_color(t.text));
                 }
                 d
             };
@@ -404,8 +474,12 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .medium()
                         .cursor_pointer()
                         .text_color(if danger { t.danger } else { t.text_secondary })
-                        .when(danger, |d| d.hover(|s| s.bg(css("rgba(248, 113, 113, 0.1)"))))
-                        .when(!danger, |d| d.hover(move |s| s.bg(t.bg_card_hover).text_color(t.text)))
+                        .when(danger, |d| {
+                            d.hover(|s| s.bg(css("rgba(248, 113, 113, 0.1)")))
+                        })
+                        .when(!danger, |d| {
+                            d.hover(move |s| s.bg(t.bg_card_hover).text_color(t.text))
+                        })
                 };
                 let mut dd = div()
                     .id("key-export-dropdown")
@@ -443,7 +517,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 cx.notify();
                             })),
                     );
-                dd = if ui.export_menu_up { dd.bottom(r(2.125)) } else { dd.top(r(2.125)) };
+                dd = if ui.export_menu_up {
+                    dd.bottom(r(2.125))
+                } else {
+                    dd.top(r(2.125))
+                };
                 export = export.child(gpui::deferred(dd).with_priority(1));
             }
 
@@ -473,12 +551,26 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .min_w_0()
                         .flex_1()
                         .flex_basis(r(12.))
-                        .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(key.name.clone()))
-                        .child(div().truncate().mono().text_xs_tw().text_color(t.text_muted).child(format!(
-                            "{} · {}",
-                            format_key_type(&key.key_type),
-                            short_fingerprint(&key.fingerprint)
-                        ))),
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm_tw()
+                                .medium()
+                                .text_color(t.text)
+                                .child(key.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .mono()
+                                .text_xs_tw()
+                                .text_color(t.text_muted)
+                                .child(format!(
+                                    "{} · {}",
+                                    format_key_type(&key.key_type),
+                                    short_fingerprint(&key.fingerprint)
+                                )),
+                        ),
                 )
                 .child(
                     div()
@@ -487,10 +579,23 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .gap(r(0.125))
                         .child(
                             action(format!("key-copy-{}", key.id), false)
-                                .child(icon(if copied { IconName::Check } else { IconName::Copy }).size(14.))
-                                .child(div().truncate().child(if copied { "Copied" } else { "Copy" }))
+                                .child(
+                                    icon(if copied {
+                                        IconName::Check
+                                    } else {
+                                        IconName::Copy
+                                    })
+                                    .size(14.),
+                                )
+                                .child(div().truncate().child(if copied {
+                                    "Copied"
+                                } else {
+                                    "Copy"
+                                }))
                                 .when(!busy, |d| {
-                                    d.on_click(cx.listener(move |this, _, _, cx| this.keys_copy_public(&k1, cx)))
+                                    d.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.keys_copy_public(&k1, cx)
+                                    }))
                                 }),
                         )
                         .child(export)
@@ -515,7 +620,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .tooltip(crate::ui::tooltip::text("Delete key"))
                                 .child(icon(IconName::Trash2).size(14.))
                                 .when(!busy, |d| {
-                                    d.on_click(cx.listener(move |this, _, _, cx| this.keys_delete(kid_del.clone(), cx)))
+                                    d.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.keys_delete(kid_del.clone(), cx)
+                                    }))
                                 }),
                         ),
                 )
@@ -534,89 +641,107 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     let summary = if n == 0 {
         "No SSH keys on this device yet.".to_string()
     } else {
-        format!("{n} SSH key{} on this device", if n == 1 { "" } else { "s" })
+        format!(
+            "{n} SSH key{} on this device",
+            if n == 1 { "" } else { "s" }
+        )
     };
 
     let ni = name_input.clone();
     let ni2 = name_input.clone();
-    let mut add = div()
-        .mt_10()
-        .child(div().mb_1().text_sm_tw().medium().text_color(t.text_secondary).child("Add a key"))
-        .child(
-            div()
-                .mb_4()
-                .text_sm_tw()
-                .text_color(t.text_muted)
-                .child("Generate Ed25519, RSA, or ECDSA, or import OpenSSH, PEM, SEC1, or PuTTY (.ppk)."),
-        )
-        .child(
-            div()
-                .flex()
-                .items_end()
-                .gap_4()
-                .child(div().flex_1().flex_basis(px(0.)).child(text_field(&name_input).label("Name")))
-                .child(
-                    div().flex_1().flex_basis(px(0.)).child(
-                        select(
-                            "keys-algorithm",
-                            algorithm.clone(),
-                            ALGORITHMS.iter().map(|(v, l)| opt(*v, *l)).collect(),
-                        )
-                        .label("Algorithm")
-                        .on_change({
-                            let view = cx.entity();
-                            move |v, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.pages.keys.algorithm = Some(v.to_string());
-                                    cx.notify();
-                                })
-                            }
-                        }),
+    let mut add =
+        div()
+            .mt_10()
+            .child(
+                div()
+                    .mb_1()
+                    .text_sm_tw()
+                    .medium()
+                    .text_color(t.text_secondary)
+                    .child("Add a key"),
+            )
+            .child(div().mb_4().text_sm_tw().text_color(t.text_muted).child(
+                "Generate Ed25519, RSA, or ECDSA, or import OpenSSH, PEM, SEC1, or PuTTY (.ppk).",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(px(0.))
+                            .child(text_field(&name_input).label("Name")),
+                    )
+                    .child(
+                        div().flex_1().flex_basis(px(0.)).child(
+                            select(
+                                "keys-algorithm",
+                                algorithm.clone(),
+                                ALGORITHMS.iter().map(|(v, l)| opt(*v, *l)).collect(),
+                            )
+                            .label("Algorithm")
+                            .on_change({
+                                let view = cx.entity();
+                                move |v, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        this.pages.keys.algorithm = Some(v.to_string());
+                                        cx.notify();
+                                    })
+                                }
+                            }),
+                        ),
                     ),
-                ),
-        )
-        .child(
-            div()
-                .mt_4()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    button("keys-generate")
-                        .disabled(busy)
-                        .icon(IconName::Fingerprint, 16.)
-                        .label("Generate")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let n = value(&ni, cx);
-                            this.keys_generate(n, cx)
-                        })),
-                )
-                .child(
-                    button("keys-import")
-                        .secondary()
-                        .disabled(busy)
-                        .icon(IconName::FileKey, 16.)
-                        .label("Import file")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let n = value(&ni2, cx);
-                            this.keys_import_file(n, cx)
-                        })),
-                )
-                .child(
-                    button("keys-import-from")
-                        .secondary()
-                        .disabled(busy)
-                        .icon(IconName::Folder, 16.)
-                        .label("Import from…")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_import_from_ssh(window, cx))),
-                ),
-        );
+            )
+            .child(
+                div()
+                    .mt_4()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        button("keys-generate")
+                            .disabled(busy)
+                            .icon(IconName::Fingerprint, 16.)
+                            .label("Generate")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let n = value(&ni, cx);
+                                this.keys_generate(n, cx)
+                            })),
+                    )
+                    .child(
+                        button("keys-import")
+                            .secondary()
+                            .disabled(busy)
+                            .icon(IconName::FileKey, 16.)
+                            .label("Import file")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let n = value(&ni2, cx);
+                                this.keys_import_file(n, cx)
+                            })),
+                    )
+                    .child(
+                        button("keys-import-from")
+                            .secondary()
+                            .disabled(busy)
+                            .icon(IconName::Folder, 16.)
+                            .label("Import from…")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_import_from_ssh(window, cx)
+                            })),
+                    ),
+            );
     if let Some(msg) = ui.error.clone().or(ui.notice.clone()) {
         add = add.child(
             div()
                 .mt_4()
                 .text_sm_tw()
-                .text_color(if ui.error.is_some() { t.danger } else { t.text_secondary })
+                .text_color(if ui.error.is_some() {
+                    t.danger
+                } else {
+                    t.text_secondary
+                })
                 .child(msg),
         );
     }
@@ -638,27 +763,35 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .bg(t.bg_panel)
                 .p_4()
                 .child(
-                    div()
-                        .text_sm_tw()
-                        .text_color(t.text)
-                        .child(
-                            gpui::StyledText::new(format!("{name} is protected by a passphrase.")).with_highlights([(
+                    div().text_sm_tw().text_color(t.text).child(
+                        gpui::StyledText::new(format!("{name} is protected by a passphrase."))
+                            .with_highlights([(
                                 0..name.len(),
-                                gpui::HighlightStyle { font_weight: Some(gpui::FontWeight::MEDIUM), ..Default::default() },
+                                gpui::HighlightStyle {
+                                    font_weight: Some(gpui::FontWeight::MEDIUM),
+                                    ..Default::default()
+                                },
                             )]),
-                        ),
+                    ),
                 )
                 .child(
                     div()
-                        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                            if ev.keystroke.key == "enter" {
-                                let phrase = value(&pi, cx);
-                                if !phrase.is_empty() {
-                                    cx.stop_propagation();
-                                    this.keys_finish_import(n1.clone(), p1.clone(), Some(phrase), cx);
+                        .capture_key_down(cx.listener(
+                            move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                                if ev.keystroke.key == "enter" {
+                                    let phrase = value(&pi, cx);
+                                    if !phrase.is_empty() {
+                                        cx.stop_propagation();
+                                        this.keys_finish_import(
+                                            n1.clone(),
+                                            p1.clone(),
+                                            Some(phrase),
+                                            cx,
+                                        );
+                                    }
                                 }
-                            }
-                        }))
+                            },
+                        ))
                         .child(text_field(&pass_input)),
                 )
                 .child(
@@ -671,7 +804,12 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .label("Unlock & import")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let phrase = value(&pi2, cx);
-                                    this.keys_finish_import(n2.clone(), p2.clone(), Some(phrase), cx);
+                                    this.keys_finish_import(
+                                        n2.clone(),
+                                        p2.clone(),
+                                        Some(phrase),
+                                        cx,
+                                    );
                                 })),
                         )
                         .child(
@@ -704,8 +842,20 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .child(
                     div()
                         .mb_6()
-                        .child(div().text_3xl_tw().semibold().text_color(t.text).child("Keychain"))
-                        .child(div().mt(r(0.375)).text_sm_tw().text_color(t.text_muted).child(summary)),
+                        .child(
+                            div()
+                                .text_3xl_tw()
+                                .semibold()
+                                .text_color(t.text)
+                                .child("Keychain"),
+                        )
+                        .child(
+                            div()
+                                .mt(r(0.375))
+                                .text_sm_tw()
+                                .text_color(t.text_muted)
+                                .child(summary),
+                        ),
                 )
                 .child(list)
                 .child(add),
@@ -725,7 +875,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
 }
 
 /// The Keychain's dialogs, drawn over the whole window like `fixed inset-0`.
-pub fn dialogs(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+pub fn dialogs(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
     let mut out = Vec::new();
     // Export private key confirmation.
     if let Some(target) = state.pages.keys.export_private_target.clone() {

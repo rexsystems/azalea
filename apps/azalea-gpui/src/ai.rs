@@ -51,15 +51,44 @@ pub struct Provider {
 }
 
 pub const BEDROCK_RUNTIME_REGIONS: &[&str] = &[
-    "us-east-1", "us-east-2", "us-west-1", "us-west-2", "ca-central-1", "eu-central-1", "eu-west-1",
-    "eu-west-2", "eu-west-3", "eu-north-1", "eu-south-1", "ap-northeast-1", "ap-northeast-2",
-    "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2", "sa-east-1", "me-south-1",
-    "af-south-1", "us-gov-west-1", "us-gov-east-1",
+    "us-east-1",
+    "us-east-2",
+    "us-west-1",
+    "us-west-2",
+    "ca-central-1",
+    "eu-central-1",
+    "eu-west-1",
+    "eu-west-2",
+    "eu-west-3",
+    "eu-north-1",
+    "eu-south-1",
+    "ap-northeast-1",
+    "ap-northeast-2",
+    "ap-northeast-3",
+    "ap-south-1",
+    "ap-southeast-1",
+    "ap-southeast-2",
+    "sa-east-1",
+    "me-south-1",
+    "af-south-1",
+    "us-gov-west-1",
+    "us-gov-east-1",
 ];
 
 pub const BEDROCK_MANTLE_REGIONS: &[&str] = &[
-    "us-east-1", "us-east-2", "us-west-2", "ap-northeast-1", "ap-south-1", "ap-southeast-2",
-    "ap-southeast-3", "eu-central-1", "eu-west-1", "eu-west-2", "eu-south-1", "eu-north-1", "sa-east-1",
+    "us-east-1",
+    "us-east-2",
+    "us-west-2",
+    "ap-northeast-1",
+    "ap-south-1",
+    "ap-southeast-2",
+    "ap-southeast-3",
+    "eu-central-1",
+    "eu-west-1",
+    "eu-west-2",
+    "eu-south-1",
+    "eu-north-1",
+    "sa-east-1",
     "us-gov-west-1",
 ];
 
@@ -71,7 +100,8 @@ pub const AI_PROVIDERS: &[Provider] = &[
     Provider {
         id: "selfhost_server",
         name: "Self-hosted server",
-        description: "Providers and models from your active self-hosted server. Keys stay on the server.",
+        description:
+            "Providers and models from your active self-hosted server. Keys stay on the server.",
         dialect: Dialect::OpenAi,
         base_url: None,
         needs_region: false,
@@ -207,7 +237,8 @@ pub const AI_PROVIDERS: &[Provider] = &[
     Provider {
         id: "amazon_bedrock_mantle",
         name: "Amazon Bedrock Mantle",
-        description: "Bedrock Mantle endpoint (bedrock-mantle.{region}.api.aws). Separate from Runtime.",
+        description:
+            "Bedrock Mantle endpoint (bedrock-mantle.{region}.api.aws). Separate from Runtime.",
         dialect: Dialect::OpenAi,
         base_url: None,
         needs_region: true,
@@ -271,7 +302,11 @@ fn trim_trailing_slashes(s: &str) -> String {
 
 pub fn resolve_provider_base_url(provider_id: &str, region: &str, custom_base_url: &str) -> String {
     let p = provider(provider_id);
-    let region = if region.is_empty() { "us-east-1" } else { region };
+    let region = if region.is_empty() {
+        "us-east-1"
+    } else {
+        region
+    };
     if provider_id == "amazon_bedrock" {
         return bedrock_runtime_base_url(region);
     }
@@ -317,7 +352,10 @@ impl AiPrefs {
         resolve_provider_base_url(&self.provider_id, &self.region, &self.custom_base_url)
     }
     pub fn custom_models_for(&self, provider_id: &str) -> &[String] {
-        self.custom_models.get(provider_id).map(Vec::as_slice).unwrap_or(&[])
+        self.custom_models
+            .get(provider_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 }
 
@@ -362,7 +400,9 @@ pub fn set_enabled(enabled: bool, cx: &mut App) {
 
 fn sanitize_custom_models(value: Option<&Value>) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
-    let Some(obj) = value.and_then(Value::as_object) else { return out };
+    let Some(obj) = value.and_then(Value::as_object) else {
+        return out;
+    };
     for p in AI_PROVIDERS {
         if let Some(ids) = obj.get(p.id).and_then(Value::as_array) {
             let mut seen = BTreeSet::new();
@@ -381,12 +421,20 @@ fn sanitize_custom_models(value: Option<&Value>) -> BTreeMap<String, Vec<String>
 
 /// `getAiPrefs`.
 pub fn prefs() -> AiPrefs {
-    let Some(parsed) = kv::get(PREFS_KEY) else { return default_prefs() };
+    let Some(parsed) = kv::get(PREFS_KEY) else {
+        return default_prefs();
+    };
     // JSON.parse failures and non-objects fall back to the defaults.
-    let Some(parsed) = serde_json::from_str::<Value>(&parsed).ok() else { return default_prefs() };
+    let Some(parsed) = serde_json::from_str::<Value>(&parsed).ok() else {
+        return default_prefs();
+    };
     let Some(parsed) = parsed.as_object() else {
         // `null` / numbers parse but then throw on property access only for null.
-        return if parsed.is_null() { default_prefs() } else { from_object(&Map::new()) };
+        return if parsed.is_null() {
+            default_prefs()
+        } else {
+            from_object(&Map::new())
+        };
     };
     from_object(parsed)
 }
@@ -409,15 +457,32 @@ fn from_object(parsed: &Map<String, Value>) -> AiPrefs {
         provider_id,
         model,
         custom_base_url: str_of("customBaseUrl").unwrap_or("").to_string(),
-        region: str_of("region").filter(|r| !r.is_empty()).unwrap_or("us-east-1").to_string(),
-        mode: if str_of("mode") == Some("agent") { "agent" } else { "ask" }.into(),
-        access: if str_of("access") == Some("full") { "full" } else { "confirm" }.into(),
+        region: str_of("region")
+            .filter(|r| !r.is_empty())
+            .unwrap_or("us-east-1")
+            .to_string(),
+        mode: if str_of("mode") == Some("agent") {
+            "agent"
+        } else {
+            "ask"
+        }
+        .into(),
+        access: if str_of("access") == Some("full") {
+            "full"
+        } else {
+            "confirm"
+        }
+        .into(),
         include_terminal_context: parsed.get("includeTerminalContext") != Some(&Value::Bool(false)),
         web_search_enabled: parsed.get("webSearchEnabled") != Some(&Value::Bool(false)),
         web_search_provider: web,
         web_search_url: str_of("webSearchUrl").unwrap_or("").to_string(),
         custom_models: sanitize_custom_models(parsed.get("customModels")),
-        provider_settings: parsed.get("providerSettings").and_then(Value::as_object).cloned().unwrap_or_default(),
+        provider_settings: parsed
+            .get("providerSettings")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
     }
 }
 
@@ -434,7 +499,11 @@ pub fn set_prefs(patch: Value, cx: &mut App) {
     for (k, v) in &patch {
         next.insert(k.clone(), v.clone());
     }
-    if let Some(new_id) = patch.get("providerId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(new_id) = patch
+        .get("providerId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         if new_id != current.provider_id {
             let mut settings = current.provider_settings.clone();
             settings.insert(
@@ -442,14 +511,28 @@ pub fn set_prefs(patch: Value, cx: &mut App) {
                 json!({ "model": current.model, "customBaseUrl": current.custom_base_url, "region": current.region }),
             );
             next.insert("providerSettings".into(), Value::Object(settings));
-            let saved = current.provider_settings.get(new_id).and_then(Value::as_object);
-            let saved_str = |k: &str| saved.and_then(|s| s.get(k)).filter(|v| !v.is_null()).cloned();
+            let saved = current
+                .provider_settings
+                .get(new_id)
+                .and_then(Value::as_object);
+            let saved_str = |k: &str| {
+                saved
+                    .and_then(|s| s.get(k))
+                    .filter(|v| !v.is_null())
+                    .cloned()
+            };
             next.insert(
                 "model".into(),
                 saved_str("model").unwrap_or_else(|| json!(provider(new_id).default_model)),
             );
-            next.insert("customBaseUrl".into(), saved_str("customBaseUrl").unwrap_or_else(|| json!("")));
-            next.insert("region".into(), saved_str("region").unwrap_or_else(|| json!("us-east-1")));
+            next.insert(
+                "customBaseUrl".into(),
+                saved_str("customBaseUrl").unwrap_or_else(|| json!("")),
+            );
+            next.insert(
+                "region".into(),
+                saved_str("region").unwrap_or_else(|| json!("us-east-1")),
+            );
         }
     }
     kv::set(PREFS_KEY, Value::Object(next.clone()).to_string());
@@ -461,13 +544,21 @@ pub fn set_prefs(patch: Value, cx: &mut App) {
 /// `addCustomAiModels`.
 pub fn add_custom_models(provider_id: &str, text: &str, cx: &mut App) {
     let prefs = prefs();
-    let added: Vec<String> =
-        text.split(['\n', ',']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+    let added: Vec<String> = text
+        .split(['\n', ','])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
     if added.is_empty() {
         return;
     }
     let mut ids: Vec<String> = Vec::new();
-    for id in prefs.custom_models_for(provider_id).iter().chain(added.iter()) {
+    for id in prefs
+        .custom_models_for(provider_id)
+        .iter()
+        .chain(added.iter())
+    {
         if !ids.contains(id) {
             ids.push(id.clone());
         }
@@ -504,7 +595,9 @@ pub fn collect_settings() -> Value {
 
 /// `applyAiSettings`.
 pub fn apply_settings(settings: Option<&Value>, cx: &mut App) {
-    let Some(settings) = settings.and_then(Value::as_object) else { return };
+    let Some(settings) = settings.and_then(Value::as_object) else {
+        return;
+    };
     if let Some(enabled) = settings.get("enabled").and_then(Value::as_bool) {
         set_enabled(enabled, cx);
     }

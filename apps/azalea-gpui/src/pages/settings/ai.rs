@@ -87,8 +87,13 @@ pub(crate) fn models_for(prefs: &AiPrefs, m: &ModelsState) -> Vec<(String, Strin
         }
     };
     match &live {
-        Some(list) => list.iter().for_each(|(i, l)| put(i.clone(), l.clone(), &mut out)),
-        None => p.models.iter().for_each(|mo| put(mo.id.into(), mo.label.into(), &mut out)),
+        Some(list) => list
+            .iter()
+            .for_each(|(i, l)| put(i.clone(), l.clone(), &mut out)),
+        None => p
+            .models
+            .iter()
+            .for_each(|mo| put(mo.id.into(), mo.label.into(), &mut out)),
     }
     if !selfhost {
         for id in prefs.custom_models_for(p.id) {
@@ -96,14 +101,23 @@ pub(crate) fn models_for(prefs: &AiPrefs, m: &ModelsState) -> Vec<(String, Strin
         }
     }
     if !selfhost && !prefs.model.trim().is_empty() && !out.iter().any(|(i, _)| *i == prefs.model) {
-        let label = if live.is_some() { format!("{} (not listed by provider)", prefs.model) } else { prefs.model.clone() };
+        let label = if live.is_some() {
+            format!("{} (not listed by provider)", prefs.model)
+        } else {
+            prefs.model.clone()
+        };
         out.push((prefs.model.clone(), label));
     }
     out
 }
 
 impl AppState {
-    fn ai_settings_reset_for_provider(&mut self, provider_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn ai_settings_reset_for_provider(
+        &mut self,
+        provider_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let ui = &mut self.pages.settings.ai;
         ui.key_present = false;
         ui.key_seq += 1;
@@ -118,7 +132,9 @@ impl AppState {
         }
         let id = provider_id.to_string();
         cx.spawn(async move |this, cx| {
-            let present = bridge::run(async move { api::ai_api_key_present(id) }).await.unwrap_or(false);
+            let present = bridge::run(async move { api::ai_api_key_present(id) })
+                .await
+                .unwrap_or(false);
             let _ = this.update(cx, |this, cx| {
                 let ui = &mut this.pages.settings.ai;
                 if ui.key_seq == seq {
@@ -146,9 +162,19 @@ impl AppState {
         let url = prefs.base_url();
         let scope = format!("{}:{}", p.id, url);
         let selfhost = p.id == "selfhost_server";
-        let account = if selfhost { self.active_account.as_ref().map(|a| a.id.clone()).unwrap_or_default() } else { String::new() };
+        let account = if selfhost {
+            self.active_account
+                .as_ref()
+                .map(|a| a.id.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let m = pick(self);
-        let key = format!("{}|{}|{}|{}|{}", p.id, p.supports_model_list, scope, m.revision, account);
+        let key = format!(
+            "{}|{}|{}|{}|{}",
+            p.id, p.supports_model_list, scope, m.revision, account
+        );
         if m.effect_key.as_deref() == Some(key.as_str()) {
             return;
         }
@@ -250,7 +276,9 @@ impl AppState {
 
     fn ai_save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ui = &mut self.pages.settings.ai;
-        let Some(input) = ui.api_key.clone() else { return };
+        let Some(input) = ui.api_key.clone() else {
+            return;
+        };
         let draft = value(&input, cx).trim().to_string();
         if draft.is_empty() {
             return;
@@ -265,7 +293,8 @@ impl AppState {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
-                        let _ = handle.update(cx, |_, window, cx| set_value(&input, "", window, cx));
+                        let _ =
+                            handle.update(cx, |_, window, cx| set_value(&input, "", window, cx));
                         let ui = &mut this.pages.settings.ai;
                         ui.key_present = true;
                         ui.models.revision += 1;
@@ -313,8 +342,12 @@ impl AppState {
         let prefs = ai::prefs();
         let p = prefs.provider();
         let core = bridge::core(cx);
-        let (pid, dialect, url, model) =
-            (prefs.provider_id.clone(), p.dialect.as_str().to_string(), prefs.base_url(), prefs.model.clone());
+        let (pid, dialect, url, model) = (
+            prefs.provider_id.clone(),
+            p.dialect.as_str().to_string(),
+            prefs.base_url(),
+            prefs.model.clone(),
+        );
         cx.spawn(async move |this, cx| {
             let result = bridge::run(async move {
                 api::ai_chat(
@@ -323,7 +356,10 @@ impl AppState {
                     dialect,
                     url,
                     model,
-                    vec![("system".into(), "Reply with exactly: ok".into()), ("user".into(), "ping".into())],
+                    vec![
+                        ("system".into(), "Reply with exactly: ok".into()),
+                        ("user".into(), "ping".into()),
+                    ],
                 )
                 .await
             })
@@ -332,7 +368,11 @@ impl AppState {
                 let ui = &mut this.pages.settings.ai;
                 match result {
                     Ok(content) => {
-                        let head: String = content.encode_utf16().take(120).collect::<Vec<_>>().pipe(|u| String::from_utf16_lossy(&u));
+                        let head: String = content
+                            .encode_utf16()
+                            .take(120)
+                            .collect::<Vec<_>>()
+                            .pipe(|u| String::from_utf16_lossy(&u));
                         ui.status = Some(format!("Connected. Reply: {head}"));
                     }
                     Err(e) => {
@@ -363,7 +403,9 @@ impl AppState {
         if !["mwmbl", "searxng", "duckduckgo"].contains(&provider) {
             let key_id = format!("web-search-{provider}");
             cx.spawn(async move |this, cx| {
-                if let Ok(present) = bridge::run(async move { api::ai_api_key_present(key_id) }).await {
+                if let Ok(present) =
+                    bridge::run(async move { api::ai_api_key_present(key_id) }).await
+                {
                     let _ = this.update(cx, |this, cx| {
                         let web = &mut this.pages.settings.ai.web;
                         if web.seq == seq {
@@ -389,7 +431,11 @@ impl AppState {
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let result = bridge::run(async move {
-                if remove { api::ai_clear_api_key(key_id) } else { api::ai_set_api_key(key_id, draft) }
+                if remove {
+                    api::ai_clear_api_key(key_id)
+                } else {
+                    api::ai_set_api_key(key_id, draft)
+                }
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -399,9 +445,15 @@ impl AppState {
                         if !remove {
                             ai::set_prefs(json!({ "webSearchEnabled": true }), cx);
                         }
-                        let _ = handle.update(cx, |_, window, cx| set_value(&input, "", window, cx));
+                        let _ =
+                            handle.update(cx, |_, window, cx| set_value(&input, "", window, cx));
                         this.pages.settings.ai.web.status = Some(
-                            if remove { "Search key removed." } else { "Search key saved. Web search is enabled." }.into(),
+                            if remove {
+                                "Search key removed."
+                            } else {
+                                "Search key saved. Web search is enabled."
+                            }
+                            .into(),
                         );
                     }
                     Err(e) => this.pages.settings.ai.web.error = Some(e),
@@ -426,8 +478,14 @@ impl AppState {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let result = bridge::run(async move {
-                api::ai_web_search(&core, request_id, prefs.web_search_provider, "Tauri".into(), prefs.web_search_url)
-                    .await
+                api::ai_web_search(
+                    &core,
+                    request_id,
+                    prefs.web_search_provider,
+                    "Tauri".into(),
+                    prefs.web_search_url,
+                )
+                .await
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -438,7 +496,10 @@ impl AppState {
                             .iter()
                             .filter_map(|s| serde_json::to_value(s).ok())
                             .map(|v| {
-                                (v["title"].as_str().unwrap_or("").to_string(), v["url"].as_str().unwrap_or("").to_string())
+                                (
+                                    v["title"].as_str().unwrap_or("").to_string(),
+                                    v["url"].as_str().unwrap_or("").to_string(),
+                                )
                             })
                             .collect();
                         web.status = Some(format!("Connected · {} sources returned.", list.len()));
@@ -477,7 +538,11 @@ fn pref_input(
 ) -> Entity<InputState> {
     let input = slot
         .get_or_insert_with(|| {
-            let s = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.to_string()).default_value(stored.to_string()));
+            let s = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder.to_string())
+                    .default_value(stored.to_string())
+            });
             cx.subscribe(&s, move |_, state, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
                     let v = state.read(cx).value().to_string();
@@ -519,17 +584,36 @@ use gpui::App;
 
 fn card(cx: &App) -> gpui::Div {
     let t = cx.az();
-    div().flex().flex_col().gap_4().rounded_xl_tw().border_1().border_color(t.border_subtle).bg(t.bg_card).p_4()
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .rounded_xl_tw()
+        .border_1()
+        .border_color(t.border_subtle)
+        .bg(t.bg_card)
+        .p_4()
 }
 
-fn set_placeholder(input: &Entity<InputState>, ph: String, last: &mut String, window: &mut Window, cx: &mut App) {
+fn set_placeholder(
+    input: &Entity<InputState>,
+    ph: String,
+    last: &mut String,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if *last != ph {
         *last = ph.clone();
         input.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
     }
 }
 
-pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub(super) fn render(
+    state: &mut AppState,
+    ctx: &RowCtx,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let enabled = ai::is_enabled();
     let prefs = ai::prefs();
@@ -577,7 +661,14 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
         RegionKind::None => &[],
     };
     let mut conn = card(cx)
-        .child(div().mb_2().text_sm_tw().medium().text_color(t.text).child("Connection"))
+        .child(
+            div()
+                .mb_2()
+                .text_sm_tw()
+                .medium()
+                .text_color(t.text)
+                .child("Connection"),
+        )
         .child(
             select(
                 "settings-ai-provider",
@@ -594,22 +685,43 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                 }
             }),
         )
-        .child(div().text_xs_tw().text_color(t.text_muted).child(provider.description));
+        .child(
+            div()
+                .text_xs_tw()
+                .text_color(t.text_muted)
+                .child(provider.description),
+        );
     if provider.needs_region {
         conn = conn.child(
-            select("settings-ai-region", prefs.region.clone(), regions.iter().map(|r| opt(*r, *r)).collect())
-                .label("AWS region")
-                .on_change(|region, _, cx| ai::set_prefs(json!({ "region": region.to_string() }), cx)),
+            select(
+                "settings-ai-region",
+                prefs.region.clone(),
+                regions.iter().map(|r| opt(*r, *r)).collect(),
+            )
+            .label("AWS region")
+            .on_change(|region, _, cx| ai::set_prefs(json!({ "region": region.to_string() }), cx)),
         );
     }
     if (provider.allow_custom_url || provider.base_url.is_none())
         && provider.id != "selfhost_server"
         && !provider.needs_region
     {
-        let placeholder = if provider.id == "ollama" { "http://127.0.0.1:11434/v1" } else { "https://example.com/v1" };
+        let placeholder = if provider.id == "ollama" {
+            "http://127.0.0.1:11434/v1"
+        } else {
+            "https://example.com/v1"
+        };
         let mut slot = state.pages.settings.ai.base_url.take();
         let mut last = std::mem::take(&mut state.pages.settings.ai.base_url_placeholder);
-        let input = pref_input(&mut slot, "customBaseUrl", &prefs.custom_base_url, placeholder, &mut last, window, cx);
+        let input = pref_input(
+            &mut slot,
+            "customBaseUrl",
+            &prefs.custom_base_url,
+            placeholder,
+            &mut last,
+            window,
+            cx,
+        );
         state.pages.settings.ai.base_url = slot;
         state.pages.settings.ai.base_url_placeholder = last;
         conn = conn.child(
@@ -617,7 +729,13 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                 .flex()
                 .flex_col()
                 .gap(r(0.375))
-                .child(div().text_sm_tw().medium().text_color(t.text).child("Base URL"))
+                .child(
+                    div()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child("Base URL"),
+                )
                 .child(field(&input, false, cx)),
         );
     }
@@ -633,16 +751,19 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                 .text_xs_tw()
                 .text_color(t.text_muted)
                 .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .child("Endpoint:\u{a0}")
-                        .child(div().font_family("JetBrains Mono").text_color(t.text_secondary).child(derived_url.clone())),
+                    div().flex().flex_wrap().child("Endpoint:\u{a0}").child(
+                        div()
+                            .font_family("JetBrains Mono")
+                            .text_color(t.text_secondary)
+                            .child(derived_url.clone()),
+                    ),
                 ),
         );
     }
     if provider.id == "selfhost_server" {
-        let server_enabled = server_config.as_ref().is_some_and(|c| c["enabled"].as_bool() == Some(true));
+        let server_enabled = server_config
+            .as_ref()
+            .is_some_and(|c| c["enabled"].as_bool() == Some(true));
         conn = conn.child(
             div()
                 .flex()
@@ -669,7 +790,11 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
             .api_key
             .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).masked(true)))
             .clone();
-        let ph = if key_present { "Replace saved key".to_string() } else { format!("{} API key", provider.name) };
+        let ph = if key_present {
+            "Replace saved key".to_string()
+        } else {
+            format!("{} API key", provider.name)
+        };
         let mut last = std::mem::take(&mut state.pages.settings.ai.api_key_placeholder);
         set_placeholder(&input, ph, &mut last, window, cx);
         state.pages.settings.ai.api_key_placeholder = last;
@@ -686,7 +811,13 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm_tw().medium().text_color(t.text).child("API key"))
+                .child(
+                    div()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child("API key"),
+                )
                 .child(div().text_xs_tw().text_color(t.text_muted).child(note))
                 .child(field(&input, true, cx))
                 .child(
@@ -698,7 +829,9 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                             button("settings-ai-save-key")
                                 .disabled(busy || draft_empty)
                                 .label("Save key")
-                                .on_click(cx.listener(|this, _, window, cx| this.ai_save_key(window, cx))),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.ai_save_key(window, cx)),
+                                ),
                         )
                         .child(
                             button("settings-ai-clear-key")
@@ -711,52 +844,72 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                             button("settings-ai-test")
                                 .secondary()
                                 .disabled(
-                                    busy
-                                        || (!key_present && provider.id != "ollama")
+                                    busy || (!key_present && provider.id != "ollama")
                                         || prefs.model.trim().is_empty()
                                         || derived_url.is_empty(),
                                 )
                                 .label("Test connection")
-                                .on_click(cx.listener(|this, _, _, cx| this.ai_test_connection(cx))),
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.ai_test_connection(cx)),
+                                ),
                         ),
                 ),
         );
     }
 
     // ----- Models -----
-    let mut header = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(div().text_sm_tw().medium().text_color(t.text).child("Models"));
+    let mut header = div().flex().items_center().justify_between().gap_2().child(
+        div()
+            .text_sm_tw()
+            .medium()
+            .text_color(t.text)
+            .child("Models"),
+    );
     if provider.supports_model_list {
         header = header.child(
             button("settings-ai-refresh-models")
                 .sm()
                 .ghost()
-                .disabled(loading_models || busy || (derived_url.is_empty() && provider.id != "selfhost_server"))
-                .label(if loading_models { "Loading…" } else { "Refresh models" })
+                .disabled(
+                    loading_models
+                        || busy
+                        || (derived_url.is_empty() && provider.id != "selfhost_server"),
+                )
+                .label(if loading_models {
+                    "Loading…"
+                } else {
+                    "Refresh models"
+                })
                 .on_click(cx.listener(|this, _, _, cx| this.ai_refresh_models(cx))),
         );
     }
-    let mut models_card = card(cx)
-        .child(header)
-        .child(div().text_xs_tw().text_color(t.text_muted).child(if provider.supports_model_list {
-            "Listed from your provider. Custom IDs you add are saved for this provider."
-        } else {
-            "This endpoint has no model list. Pick a supported model or add the exact ID."
-        }))
-        .child(
-            select(
-                "settings-ai-model",
-                prefs.model.clone(),
-                models.iter().map(|(id, label)| opt(id.clone(), label.clone())).collect(),
-            )
-            .label("Active model")
-            .placeholder(if loading_models { "Loading models…" } else { "Select model" })
-            .on_change(|model, _, cx| ai::set_prefs(json!({ "model": model.to_string() }), cx)),
-        );
+    let mut models_card =
+        card(cx)
+            .child(header)
+            .child(div().text_xs_tw().text_color(t.text_muted).child(
+                if provider.supports_model_list {
+                    "Listed from your provider. Custom IDs you add are saved for this provider."
+                } else {
+                    "This endpoint has no model list. Pick a supported model or add the exact ID."
+                },
+            ))
+            .child(
+                select(
+                    "settings-ai-model",
+                    prefs.model.clone(),
+                    models
+                        .iter()
+                        .map(|(id, label)| opt(id.clone(), label.clone()))
+                        .collect(),
+                )
+                .label("Active model")
+                .placeholder(if loading_models {
+                    "Loading models…"
+                } else {
+                    "Select model"
+                })
+                .on_change(|model, _, cx| ai::set_prefs(json!({ "model": model.to_string() }), cx)),
+            );
     if let Some(err) = models_error {
         let lower = err.to_lowercase();
         let text = if lower.contains("invalid_api_key") || err.contains("401") {
@@ -768,17 +921,29 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
             err.clone()
         };
         models_card = models_card.child(
-            div().text_xs_tw().line_height(r(0.75 * 1.375)).text_color(t.danger).child(text),
+            div()
+                .text_xs_tw()
+                .line_height(r(0.75 * 1.375))
+                .text_color(t.danger)
+                .child(text),
         );
     }
     if provider.id == "selfhost_server" {
-        let default_model = server_config.as_ref().and_then(|c| c["defaultModel"].as_str()).map(String::from);
+        let default_model = server_config
+            .as_ref()
+            .and_then(|c| c["defaultModel"].as_str())
+            .map(String::from);
         models_card = models_card.child(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_xs_tw().text_color(t.text_muted).child("Models are managed by this server's administrator."))
+                .child(
+                    div()
+                        .text_xs_tw()
+                        .text_color(t.text_muted)
+                        .child("Models are managed by this server's administrator."),
+                )
                 .child(
                     div().flex().child(
                         button("settings-ai-server-default")
@@ -787,7 +952,10 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                             .disabled(default_model.as_deref().unwrap_or("").is_empty())
                             .label("Use server default")
                             .on_click(move |_, _, cx| {
-                                ai::set_prefs(json!({ "model": default_model.clone().unwrap_or_default() }), cx)
+                                ai::set_prefs(
+                                    json!({ "model": default_model.clone().unwrap_or_default() }),
+                                    cx,
+                                )
                             }),
                     ),
                 ),
@@ -798,7 +966,13 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
             .settings
             .ai
             .model_draft
-            .get_or_insert_with(|| cx.new(|cx| TextareaState::new(window, cx).rows(2).placeholder("Exact model ID")))
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .rows(2)
+                        .placeholder("Exact model ID")
+                })
+            })
             .clone();
         let draft_text = draft.read(cx).value().to_string();
         models_card = models_card
@@ -857,13 +1031,21 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                 let prefs = prefs.clone();
                 let models = models.clone();
                 move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                    let remaining: Vec<String> =
-                        prefs.custom_models_for(&prefs.provider_id).iter().filter(|m| **m != id).cloned().collect();
+                    let remaining: Vec<String> = prefs
+                        .custom_models_for(&prefs.provider_id)
+                        .iter()
+                        .filter(|m| **m != id)
+                        .cloned()
+                        .collect();
                     let mut custom = prefs.custom_models.clone();
                     custom.insert(prefs.provider_id.clone(), remaining);
                     let mut patch = json!({ "customModels": custom });
                     if prefs.model == id {
-                        patch["model"] = json!(models.iter().find(|(m, _)| *m != id).map(|(m, _)| m.clone()).unwrap_or_default());
+                        patch["model"] = json!(models
+                            .iter()
+                            .find(|(m, _)| *m != id)
+                            .map(|(m, _)| m.clone())
+                            .unwrap_or_default());
                     }
                     ai::set_prefs(patch, cx);
                 }
@@ -883,19 +1065,32 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
                             .text_color(t.text_secondary)
                             .child(id.clone()),
                     )
-                    .child(button(("settings-ai-remove-model", i)).sm().ghost().label("Remove").on_click(remove)),
+                    .child(
+                        button(("settings-ai-remove-model", i))
+                            .sm()
+                            .ghost()
+                            .label("Remove")
+                            .on_click(remove),
+                    ),
             );
         }
     }
 
     // ----- Agent behavior -----
-    let mode = select("settings-ai-mode", prefs.mode.clone(), vec![opt("ask", "Ask"), opt("agent", "Agent")])
-        .label("Default mode")
-        .on_change(|v, _, cx| ai::set_prefs(json!({ "mode": v.to_string() }), cx));
+    let mode = select(
+        "settings-ai-mode",
+        prefs.mode.clone(),
+        vec![opt("ask", "Ask"), opt("agent", "Agent")],
+    )
+    .label("Default mode")
+    .on_change(|v, _, cx| ai::set_prefs(json!({ "mode": v.to_string() }), cx));
     let access = select(
         "settings-ai-access",
         prefs.access.clone(),
-        vec![opt("confirm", "Confirm each command"), opt("full", "Full access (no approval)")],
+        vec![
+            opt("confirm", "Confirm each command"),
+            opt("full", "Full access (no approval)"),
+        ],
     )
     .label("Default access")
     .on_change(|v, _, cx| ai::set_prefs(json!({ "access": v.to_string() }), cx));
@@ -909,12 +1104,22 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
         div().flex().flex_col().gap_3().child(mode).child(access)
     };
     let mut agent = card(cx)
-        .child(div().text_sm_tw().medium().text_color(t.text).child("Agent behavior"))
+        .child(
+            div()
+                .text_sm_tw()
+                .medium()
+                .text_color(t.text)
+                .child("Agent behavior"),
+        )
         .child(pair)
         .child(
-            setting_toggle("settings-ai-context", "Include terminal context", prefs.include_terminal_context)
-                .description("Send recent terminal output with your request.")
-                .on_change(|on, _, cx| ai::set_prefs(json!({ "includeTerminalContext": on }), cx)),
+            setting_toggle(
+                "settings-ai-context",
+                "Include terminal context",
+                prefs.include_terminal_context,
+            )
+            .description("Send recent terminal output with your request.")
+            .on_change(|on, _, cx| ai::set_prefs(json!({ "includeTerminalContext": on }), cx)),
         );
     if prefs.access == "full" {
         let red = theme::css("#f87171");
@@ -938,7 +1143,14 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
     let web = web_search(state, &prefs, window, cx);
 
     let ui = &state.pages.settings.ai;
-    let mut body = div().flex().flex_col().gap_5().child(conn).child(models_card).child(agent).child(web);
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(conn)
+        .child(models_card)
+        .child(agent)
+        .child(web);
     if let Some(s) = ui.status.clone() {
         body = body.child(div().text_xs_tw().text_color(t.text_secondary).child(s));
     }
@@ -951,7 +1163,12 @@ pub(super) fn render(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx
 }
 
 /// AiWebSearchSettings.tsx.
-fn web_search(state: &mut AppState, prefs: &AiPrefs, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn web_search(
+    state: &mut AppState,
+    prefs: &AiPrefs,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let provider = prefs.web_search_provider.as_str();
     let name = match provider {
@@ -1002,7 +1219,15 @@ fn web_search(state: &mut AppState, prefs: &AiPrefs, window: &mut Window, cx: &m
         "searxng" => {
             let mut slot = state.pages.settings.ai.web.url.take();
             let mut last = String::from("https://search.example.com");
-            let input = pref_input(&mut slot, "webSearchUrl", &prefs.web_search_url, "https://search.example.com", &mut last, window, cx);
+            let input = pref_input(
+                &mut slot,
+                "webSearchUrl",
+                &prefs.web_search_url,
+                "https://search.example.com",
+                &mut last,
+                window,
+                cx,
+            );
             state.pages.settings.ai.web.url = slot;
             input.update(cx, |s, cx| s.set_disabled(busy, cx));
             out = out.child(
@@ -1028,7 +1253,11 @@ fn web_search(state: &mut AppState, prefs: &AiPrefs, window: &mut Window, cx: &m
                 .key
                 .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).masked(true)))
                 .clone();
-            let ph = if key_present { "Replace saved search key".to_string() } else { format!("{name} search API key") };
+            let ph = if key_present {
+                "Replace saved search key".to_string()
+            } else {
+                format!("{name} search API key")
+            };
             let mut last = std::mem::take(&mut state.pages.settings.ai.web.key_placeholder);
             set_placeholder(&input, ph, &mut last, window, cx);
             state.pages.settings.ai.web.key_placeholder = last;
@@ -1055,7 +1284,9 @@ fn web_search(state: &mut AppState, prefs: &AiPrefs, window: &mut Window, cx: &m
                                     .sm()
                                     .disabled(busy || draft_empty)
                                     .label("Save search key")
-                                    .on_click(cx.listener(|this, _, window, cx| this.ai_web_update_key(false, window, cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.ai_web_update_key(false, window, cx)
+                                    })),
                             )
                             .child(
                                 button("settings-ai-web-clear")
@@ -1063,7 +1294,9 @@ fn web_search(state: &mut AppState, prefs: &AiPrefs, window: &mut Window, cx: &m
                                     .ghost()
                                     .disabled(busy || !key_present)
                                     .label("Clear key")
-                                    .on_click(cx.listener(|this, _, window, cx| this.ai_web_update_key(true, window, cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.ai_web_update_key(true, window, cx)
+                                    })),
                             ),
                     ),
             );
@@ -1081,7 +1314,11 @@ fn web_search(state: &mut AppState, prefs: &AiPrefs, window: &mut Window, cx: &m
                 .sm()
                 .secondary()
                 .disabled(test_disabled)
-                .label(if busy { "Working…" } else { "Test web search" })
+                .label(if busy {
+                    "Working…"
+                } else {
+                    "Test web search"
+                })
                 .on_click(cx.listener(|this, _, _, cx| this.ai_web_test(cx))),
         ),
     );

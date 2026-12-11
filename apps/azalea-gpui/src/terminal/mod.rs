@@ -94,8 +94,15 @@ pub fn shared(id: &str) -> Option<Arc<TermShared>> {
 }
 
 fn create(id: &str, theme: &str) -> Arc<TermShared> {
-    let config = Config { scrolling_history: SCROLLBACK, ..Default::default() };
-    let term = Term::new(config, &GridSize { cols: 80, rows: 24 }, Listener { id: id.to_string() });
+    let config = Config {
+        scrolling_history: SCROLLBACK,
+        ..Default::default()
+    };
+    let term = Term::new(
+        config,
+        &GridSize { cols: 80, rows: 24 },
+        Listener { id: id.to_string() },
+    );
     let shared = Arc::new(TermShared {
         term: Mutex::new(term),
         parser: Mutex::new(Processor::new()),
@@ -130,7 +137,11 @@ fn push_context(id: &str, bytes: &[u8]) {
     entry.push_str(&chunk);
     let count = entry.chars().count();
     if count > 8000 {
-        let cut = entry.char_indices().nth(count - 8000).map(|(i, _)| i).unwrap_or(0);
+        let cut = entry
+            .char_indices()
+            .nth(count - 8000)
+            .map(|(i, _)| i)
+            .unwrap_or(0);
         entry.drain(..cut);
     }
 }
@@ -142,7 +153,9 @@ fn push_context(id: &str, bytes: &[u8]) {
 pub fn feed(id: &str, bytes: &[u8]) -> bool {
     push_context(id, bytes);
     crate::ai_command::tap_output(id, bytes);
-    let Some(shared) = shared(id) else { return false };
+    let Some(shared) = shared(id) else {
+        return false;
+    };
     {
         let mut parser = shared.parser.lock();
         let mut term = shared.term.lock();
@@ -187,7 +200,11 @@ pub fn on_event(id: &str, event: Event, cx: &mut App) {
 
 pub(crate) fn rgb_of(c: gpui::Hsla) -> Rgb {
     let r = c.to_rgb();
-    Rgb { r: (r.r * 255.).round() as u8, g: (r.g * 255.).round() as u8, b: (r.b * 255.).round() as u8 }
+    Rgb {
+        r: (r.r * 255.).round() as u8,
+        g: (r.g * 255.).round() as u8,
+        b: (r.b * 255.).round() as u8,
+    }
 }
 
 // ---------- input ----------
@@ -356,18 +373,21 @@ impl AppState {
         let view = cx.new(|cx| TerminalView::new(id_owned, shared, local, cx));
         VIEWS.with(|v| v.borrow_mut().insert(id.to_string(), view.downgrade()));
         let id_owned = id.to_string();
-        cx.subscribe(&view, move |this, _, event: &view::TerminalEvent, cx| match event {
-            view::TerminalEvent::Status(status, error) => {
-                this.on_terminal_view_status(&id_owned, status, error.clone(), cx)
-            }
-            view::TerminalEvent::Activate => {
-                if this.active_tab_id.as_deref() != Some(id_owned.as_str()) {
-                    this.active_tab_id = Some(id_owned.clone());
-                    this.after_view_change(cx);
-                    cx.notify();
+        cx.subscribe(
+            &view,
+            move |this, _, event: &view::TerminalEvent, cx| match event {
+                view::TerminalEvent::Status(status, error) => {
+                    this.on_terminal_view_status(&id_owned, status, error.clone(), cx)
                 }
-            }
-        })
+                view::TerminalEvent::Activate => {
+                    if this.active_tab_id.as_deref() != Some(id_owned.as_str()) {
+                        this.active_tab_id = Some(id_owned.clone());
+                        this.after_view_change(cx);
+                        cx.notify();
+                    }
+                }
+            },
+        )
         .detach();
         self.terminal_views.insert(id.to_string(), view);
     }
@@ -381,10 +401,11 @@ impl AppState {
 
     /// `term.focus()` on the active terminal, on its next frame.
     pub fn focus_active_terminal(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.active_tab_id.clone() else { return };
+        let Some(id) = self.active_tab_id.clone() else {
+            return;
+        };
         if let Some(view) = self.terminal_views.get(&id) {
             view.update(cx, |view, cx| view.request_focus(cx));
         }
     }
-
 }

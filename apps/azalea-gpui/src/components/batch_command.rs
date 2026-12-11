@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 
 use futures::{channel::mpsc, StreamExt};
+use gpui::Focusable;
 use gpui::{
     deferred, div, prelude::*, px, svg, AnyElement, Context, Entity, HighlightStyle, IntoElement,
     SharedString, StyledText, Window,
 };
-use gpui::Focusable;
 use gpui_component::input::{Textarea, TextareaState};
 
 use crate::api::{self, BatchEvent, Host, Snippet};
@@ -84,15 +84,26 @@ fn apply_event(results: &mut HashMap<String, BatchResult>, event: BatchEvent) {
                 }
             }
         }
-        BatchEvent::Output { host_id, text, stderr } => {
+        BatchEvent::Output {
+            host_id,
+            text,
+            stderr,
+        } => {
             if let Some(r) = results.get_mut(&host_id) {
                 match r.output.last_mut() {
-                    Some(last) if last.1 == stderr && last.0.encode_utf16().count() < 16384 => last.0.push_str(&text),
+                    Some(last) if last.1 == stderr && last.0.encode_utf16().count() < 16384 => {
+                        last.0.push_str(&text)
+                    }
                     _ => r.output.push((text, stderr)),
                 }
             }
         }
-        BatchEvent::Finished { host_id, status, exit_code, error } => {
+        BatchEvent::Finished {
+            host_id,
+            status,
+            exit_code,
+            error,
+        } => {
             if let Some(r) = results.get_mut(&host_id) {
                 r.status = status;
                 r.exit_code = exit_code;
@@ -169,7 +180,12 @@ impl AppState {
                 .map(|h| {
                     (
                         h.id.clone(),
-                        BatchResult { status: "queued".into(), output: Vec::new(), exit_code: None, error: None },
+                        BatchResult {
+                            status: "queued".into(),
+                            output: Vec::new(),
+                            exit_code: None,
+                            error: None,
+                        },
                     )
                 })
                 .collect(),
@@ -182,9 +198,16 @@ impl AppState {
         let core = bridge::core(cx);
         let id_for_run = batch_id.clone();
         let run = bridge::run(async move {
-            api::run_batch_command(&core, id_for_run, host_ids, command, timeout, move |event| {
-                let _ = tx.unbounded_send(event);
-            })
+            api::run_batch_command(
+                &core,
+                id_for_run,
+                host_ids,
+                command,
+                timeout,
+                move |event| {
+                    let _ = tx.unbounded_send(event);
+                },
+            )
             .await
         });
         cx.spawn(async move |this, cx| {
@@ -221,11 +244,9 @@ impl AppState {
                     for r in results.values_mut() {
                         if r.status == "queued" || r.status == "running" {
                             r.status = "failed".into();
-                            r.error = Some(
-                                failure
-                                    .clone()
-                                    .unwrap_or_else(|| "No final result received. Execution outcome is unknown.".into()),
-                            );
+                            r.error = Some(failure.clone().unwrap_or_else(|| {
+                                "No final result received. Execution outcome is unknown.".into()
+                            }));
                         }
                     }
                 }
@@ -237,7 +258,9 @@ impl AppState {
     }
 
     fn batch_stop(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.pages.batch.active_batch.clone() else { return };
+        let Some(id) = self.pages.batch.active_batch.clone() else {
+            return;
+        };
         self.pages.batch.stopping = true;
         if let Err(e) = api::cancel_batch_command(id) {
             self.pages.batch.error = Some(e);
@@ -250,23 +273,31 @@ impl AppState {
 /// The disclosure triangle of a `<details>` summary.
 fn disclosure(open: bool, color: gpui::Hsla) -> impl IntoElement {
     svg()
-        .path(if open { "icons/ui/disclosure-open.svg" } else { "icons/ui/disclosure-closed.svg" })
+        .path(if open {
+            "icons/ui/disclosure-open.svg"
+        } else {
+            "icons/ui/disclosure-closed.svg"
+        })
         .size(px(9.))
         .flex_none()
         .text_color(color)
 }
 
-pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+pub fn render(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     let hosts = state.batch_hosts_list();
-    if state.batch_hosts.is_none() {
-        return None;
-    }
+    state.batch_hosts.as_ref()?;
     let t = cx.az().clone();
     let command = state
         .pages
         .batch
         .command
-        .get_or_insert_with(|| cx.new(|cx| TextareaState::new(window, cx).rows(4).placeholder("uptime")))
+        .get_or_insert_with(|| {
+            cx.new(|cx| TextareaState::new(window, cx).rows(4).placeholder("uptime"))
+        })
         .clone();
     if std::mem::take(&mut state.pages.batch_opened) {
         // A fresh dialog (the component mounts again in the web app).
@@ -330,33 +361,44 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             for host in &hosts {
                 let id = host.id.clone();
                 let checked = b.selected.contains(&host.id);
-                let mut cb = checkbox(SharedString::from(format!("batch-host-{}", host.id)), host.name.clone(), checked)
-                    .muted(t.text_secondary)
-                    .styled(|d| d.min_h_11().rounded_lg_tw().px_3().py_2())
-                    .on_change({
-                        let weak = cx.entity().downgrade();
-                        move |checked, _, cx| {
-                            let id = id.clone();
-                            let _ = weak.update(cx, |this, cx| {
-                                let sel = &mut this.pages.batch.selected;
-                                if checked {
-                                    if !sel.contains(&id) {
-                                        sel.push(id);
-                                    }
-                                } else {
-                                    sel.retain(|s| *s != id);
+                let mut cb = checkbox(
+                    SharedString::from(format!("batch-host-{}", host.id)),
+                    host.name.clone(),
+                    checked,
+                )
+                .muted(t.text_secondary)
+                .styled(|d| d.min_h_11().rounded_lg_tw().px_3().py_2())
+                .on_change({
+                    let weak = cx.entity().downgrade();
+                    move |checked, _, cx| {
+                        let id = id.clone();
+                        let _ = weak.update(cx, |this, cx| {
+                            let sel = &mut this.pages.batch.selected;
+                            if checked {
+                                if !sel.contains(&id) {
+                                    sel.push(id);
                                 }
-                                cx.notify();
-                            });
-                        }
-                    });
+                            } else {
+                                sel.retain(|s| *s != id);
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
                 if !hide_address {
-                    cb = cb.description(format!("{}@{}:{}", host.username, host.hostname, host.port));
+                    cb = cb
+                        .description(format!("{}@{}:{}", host.username, host.hostname, host.port));
                 }
                 targets = targets.child(cb);
             }
             let mut fieldset = div()
-                .child(div().mb_2().text_sm_tw().medium().child(format!("Targets ({selected_count})")))
+                .child(
+                    div()
+                        .mb_2()
+                        .text_sm_tw()
+                        .medium()
+                        .child(format!("Targets ({selected_count})")),
+                )
                 .child(
                     div()
                         .rounded_lg_tw()
@@ -366,10 +408,20 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .child(vscroll("batch-targets-scroll", targets, window, cx).max_h(r(12.))),
                 );
             if hosts.is_empty() {
-                fieldset = fieldset.child(div().mt_2().text_sm_tw().child("Select hosts from the Hosts page first."));
+                fieldset = fieldset.child(
+                    div()
+                        .mt_2()
+                        .text_sm_tw()
+                        .child("Select hosts from the Hosts page first."),
+                );
             }
             if selected_count > 100 {
-                fieldset = fieldset.child(div().mt_2().text_sm_tw().child("Select at most 100 hosts per batch."));
+                fieldset = fieldset.child(
+                    div()
+                        .mt_2()
+                        .text_sm_tw()
+                        .child("Select at most 100 hosts per batch."),
+                );
             }
 
             let placeholder: SharedString = match b.snippet_state {
@@ -380,8 +432,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             };
             let mut options = vec![opt("", placeholder)];
             options.extend(b.snippets.iter().map(|s| opt(s.id.clone(), s.name.clone())));
-            let snippet_lookup: Vec<(String, String)> =
-                b.snippets.iter().map(|s| (s.id.clone(), s.command.clone())).collect();
+            let snippet_lookup: Vec<(String, String)> = b
+                .snippets
+                .iter()
+                .map(|s| (s.id.clone(), s.command.clone()))
+                .collect();
             let weak = cx.entity().downgrade();
             let snippet_select = select("batch-snippet", b.snippet_id.clone(), options)
                 .label("Saved snippet")
@@ -391,7 +446,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     let lookup = snippet_lookup.clone();
                     let _ = weak.update(cx, |this, cx| {
                         this.pages.batch.snippet_id = value.to_string();
-                        if let Some((_, cmd)) = lookup.iter().find(|(id, _)| id.as_str() == value.as_ref()) {
+                        if let Some((_, cmd)) =
+                            lookup.iter().find(|(id, _)| id.as_str() == value.as_ref())
+                        {
                             if let Some(c) = this.pages.batch.command.clone() {
                                 let cmd = cmd.clone();
                                 c.update(cx, |s, cx| s.set_value(cmd, window, cx));
@@ -416,7 +473,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .secondary()
                                 .size(BtnSize::Sm)
                                 .label("Retry snippets")
-                                .on_click(cx.listener(|this, _, _, cx| this.batch_load_snippets(cx))),
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.batch_load_snippets(cx)),
+                                ),
                         ),
                 );
             }
@@ -463,7 +522,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             );
         }
         Some(results) => {
-            let finished = results.values().filter(|r| r.status != "running" && r.status != "queued").count();
+            let finished = results
+                .values()
+                .filter(|r| r.status != "running" && r.status != "queued")
+                .count();
             let mut col = div()
                 .flex()
                 .flex_col()
@@ -496,7 +558,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     div()
                         .text_sm_tw()
                         .text_color(t.text_secondary)
-                        .child(format!("Timeout: {}.", prefs::batch_timeout_label(b.run_timeout))),
+                        .child(format!(
+                            "Timeout: {}.",
+                            prefs::batch_timeout_label(b.run_timeout)
+                        )),
                 );
             for host in hosts.iter().filter(|h| results.contains_key(&h.id)) {
                 let result = &results[&host.id];
@@ -540,7 +605,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         }
                         cx.notify();
                     }));
-                let mut details = div().rounded_lg_tw().border_1().border_color(t.border_subtle).child(summary);
+                let mut details = div()
+                    .rounded_lg_tw()
+                    .border_1()
+                    .border_color(t.border_subtle)
+                    .child(summary);
                 if open {
                     let mut inner = div().px_3().pb_3();
                     if !result.output.is_empty() {
@@ -552,7 +621,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 text.push_str("[stderr] ");
                                 highlights.push((
                                     start..text.len(),
-                                    HighlightStyle { color: Some(t.text_secondary), ..Default::default() },
+                                    HighlightStyle {
+                                        color: Some(t.text_secondary),
+                                        ..Default::default()
+                                    },
                                 ));
                             }
                             text.push_str(chunk);
@@ -570,7 +642,13 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .bg(t.bg_base)
                                 .text_color(t.text)
                                 .child(
-                                    vscroll(format!("batch-output-scroll-{}", host.id), pre, window, cx).max_h(r(18.)),
+                                    vscroll(
+                                        format!("batch-output-scroll-{}", host.id),
+                                        pre,
+                                        window,
+                                        cx,
+                                    )
+                                    .max_h(r(18.)),
                                 ),
                         );
                     } else {
@@ -602,7 +680,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         button("batch-stop")
             .secondary()
             .disabled(stopping)
-            .label(if stopping { "Stopping…" } else { "Stop batch" })
+            .label(if stopping {
+                "Stopping…"
+            } else {
+                "Stop batch"
+            })
             .on_click(cx.listener(|this, _, _, cx| this.batch_stop(cx)))
             .into_any_element()
     } else if has_results {
@@ -621,8 +703,13 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             .into_any_element()
     } else {
         button("batch-run")
-            .disabled(command_value.trim().is_empty() || selected_count == 0 || selected_count > 100)
-            .label(format!("Run on {selected_count} host{}", if selected_count == 1 { "" } else { "s" }))
+            .disabled(
+                command_value.trim().is_empty() || selected_count == 0 || selected_count > 100,
+            )
+            .label(format!(
+                "Run on {selected_count} host{}",
+                if selected_count == 1 { "" } else { "s" }
+            ))
             .on_click(cx.listener(|this, _, window, cx| this.batch_run(window, cx)))
             .into_any_element()
     };
@@ -645,7 +732,12 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .child(action);
 
     let viewport_h = window.viewport_size().height;
-    let panel_focus = state.pages.batch.panel_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+    let panel_focus = state
+        .pages
+        .batch
+        .panel_focus
+        .get_or_insert_with(|| cx.focus_handle())
+        .clone();
     let panel = div()
         .id("batch-dialog")
         .track_focus(&panel_focus)
@@ -684,7 +776,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .p(if sm { r(1.5) } else { r(0.75) })
         .bg(rgba8(0, 0, 0, 0.6))
         .occlude()
-        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.batch_close(cx)))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.batch_close(cx)),
+        )
         .child(panel);
     Some(deferred(backdrop).with_priority(2).into_any_element())
 }

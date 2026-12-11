@@ -63,7 +63,8 @@ impl AppState {
                         });
                     }
                     Err(err) => {
-                        let _ = this.update(cx, |this, cx| this.set_status(bridge::clean_err(err), cx));
+                        let _ =
+                            this.update(cx, |this, cx| this.set_status(bridge::clean_err(err), cx));
                         return None;
                     }
                 }
@@ -77,11 +78,14 @@ impl AppState {
 
             let host_id = target.id.clone();
             let core2 = core.clone();
-            let prepared = bridge::run(async move { api::prepare_ssh(&core2, host_id).await }).await;
+            let prepared =
+                bridge::run(async move { api::prepare_ssh(&core2, host_id).await }).await;
             let session_id = match prepared {
                 Ok(id) => id,
                 Err(err) => {
-                    let _ = this.update(cx, |this, cx| this.connect_failed(&target, String::new(), err, cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.connect_failed(&target, String::new(), err, cx)
+                    });
                     return None;
                 }
             };
@@ -108,8 +112,10 @@ impl AppState {
             });
             let sid = session_id.clone();
             let core2 = core.clone();
-            let started =
-                bridge::run(async move { api::start_ssh(&core2, sid, DEFAULT_COLS, DEFAULT_ROWS).await }).await;
+            let started = bridge::run(async move {
+                api::start_ssh(&core2, sid, DEFAULT_COLS, DEFAULT_ROWS).await
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(err) = &started {
                     this.connect_failed(&target, session_id.clone(), err.clone(), cx);
@@ -121,7 +127,13 @@ impl AppState {
         })
     }
 
-    fn connect_failed(&mut self, target: &Host, session_id: String, err: String, cx: &mut Context<Self>) {
+    fn connect_failed(
+        &mut self,
+        target: &Host,
+        session_id: String,
+        err: String,
+        cx: &mut Context<Self>,
+    ) {
         let msg = err;
         self.status_message = format!("Connection failed: {msg}").into();
         let logs = vec![format!("Failed to start session: {msg}")];
@@ -202,11 +214,20 @@ impl AppState {
     }
 
     pub fn request_close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else { return };
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
         let local = api::is_local_session(tab_id);
-        let title = if local { "Close terminal?" } else { "Close connection?" };
+        let title = if local {
+            "Close terminal?"
+        } else {
+            "Close connection?"
+        };
         let message = if local {
-            format!("Close \"{}\"? Anything running in it will be stopped.", tab.title)
+            format!(
+                "Close \"{}\"? Anything running in it will be stopped.",
+                tab.title
+            )
         } else {
             format!("Disconnect from \"{}\"?", tab.title)
         };
@@ -312,9 +333,19 @@ impl AppState {
             self.broadcasting = false;
         }
         crate::terminal::set_broadcast_targets(self.broadcast_ids());
-        let ssh = self.tabs.iter().filter(|t| !api::is_local_session(&t.id)).count();
+        let ssh = self
+            .tabs
+            .iter()
+            .filter(|t| !api::is_local_session(&t.id))
+            .count();
         let local = self.tabs.len() - ssh;
-        crate::integrations::presence::send(ssh, local, self.files_panel_session_id.is_some(), self.batch_hosts.is_some(), cx);
+        crate::integrations::presence::send(
+            ssh,
+            local,
+            self.files_panel_session_id.is_some(),
+            self.batch_hosts.is_some(),
+            cx,
+        );
     }
 
     pub fn broadcast_ids(&self) -> Vec<String> {
@@ -342,7 +373,12 @@ impl AppState {
         }
     }
 
-    fn set_reconnect_phase(&mut self, session_id: &str, phase: ReconnectPhase, next_retry_at: Option<i64>) {
+    fn set_reconnect_phase(
+        &mut self,
+        session_id: &str,
+        phase: ReconnectPhase,
+        next_retry_at: Option<i64>,
+    ) {
         if let Some(info) = self.reconnect_ui.get_mut(session_id) {
             info.phase = phase;
             if let Some(at) = next_retry_at {
@@ -351,14 +387,25 @@ impl AppState {
         }
     }
 
-    pub fn schedule_reconnect(&mut self, session_id: &str, last_error: Option<String>, cx: &mut Context<Self>) {
-        if self.closing_tabs.contains(session_id) || self.reconnect_timers.contains_key(session_id) {
+    pub fn schedule_reconnect(
+        &mut self,
+        session_id: &str,
+        last_error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing_tabs.contains(session_id) || self.reconnect_timers.contains_key(session_id)
+        {
             return;
         }
-        let attempt = self.reconnect_attempts.get(session_id).copied().unwrap_or(0);
+        let attempt = self
+            .reconnect_attempts
+            .get(session_id)
+            .copied()
+            .unwrap_or(0);
         let delay = RECONNECT_DELAYS_MS[(attempt as usize).min(RECONNECT_DELAYS_MS.len() - 1)];
         let next_retry_at = crate::util::now_ms() + delay as i64;
-        self.reconnect_attempts.insert(session_id.to_string(), attempt + 1);
+        self.reconnect_attempts
+            .insert(session_id.to_string(), attempt + 1);
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
             tab.status = TabStatus::Reconnecting;
             if last_error.is_some() {
@@ -367,7 +414,12 @@ impl AppState {
         }
         self.reconnect_ui.insert(
             session_id.to_string(),
-            ReconnectInfo { attempt: attempt + 1, next_retry_at, phase: ReconnectPhase::Disconnected, last_error },
+            ReconnectInfo {
+                attempt: attempt + 1,
+                next_retry_at,
+                phase: ReconnectPhase::Disconnected,
+                last_error,
+            },
         );
         if attempt == 0 {
             self.status_message = "Disconnected - checking host…".into();
@@ -375,18 +427,26 @@ impl AppState {
         let check_at = 900u64.min((delay as f64 * 0.35).floor() as u64);
         let id = session_id.to_string();
         let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(check_at)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(check_at))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.set_reconnect_phase(&id, ReconnectPhase::Checking, None);
                 cx.notify();
             });
-            cx.background_executor().timer(Duration::from_millis(delay - check_at)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(delay - check_at))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 // Detach this task's slot before starting the next attempt.
                 if let Some(task) = this.reconnect_timers.remove(&id) {
                     task.detach();
                 }
-                this.set_reconnect_phase(&id, ReconnectPhase::Reconnecting, Some(crate::util::now_ms()));
+                this.set_reconnect_phase(
+                    &id,
+                    ReconnectPhase::Reconnecting,
+                    Some(crate::util::now_ms()),
+                );
                 this.run_reconnect(id.clone(), cx);
                 cx.notify();
             });
@@ -399,8 +459,10 @@ impl AppState {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let sid = session_id.clone();
-            let result =
-                bridge::run(async move { api::reconnect_ssh(&core, sid, DEFAULT_COLS, DEFAULT_ROWS).await }).await;
+            let result = bridge::run(async move {
+                api::reconnect_ssh(&core, sid, DEFAULT_COLS, DEFAULT_ROWS).await
+            })
+            .await;
             if let Err(err) = result {
                 let _ = this.update(cx, |this, cx| {
                     this.schedule_reconnect(&session_id, Some(bridge::clean_err(err)), cx)
@@ -418,11 +480,18 @@ impl AppState {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
             tab.status = TabStatus::Reconnecting;
         }
-        let last_error = self.reconnect_ui.get(session_id).and_then(|i| i.last_error.clone());
+        let last_error = self
+            .reconnect_ui
+            .get(session_id)
+            .and_then(|i| i.last_error.clone());
         self.reconnect_ui.insert(
             session_id.to_string(),
             ReconnectInfo {
-                attempt: self.reconnect_attempts.get(session_id).copied().unwrap_or(1),
+                attempt: self
+                    .reconnect_attempts
+                    .get(session_id)
+                    .copied()
+                    .unwrap_or(1),
                 next_retry_at: crate::util::now_ms(),
                 phase: ReconnectPhase::Reconnecting,
                 last_error,
@@ -455,7 +524,9 @@ impl AppState {
             }
         }));
         self.listeners.push(on("connection-log", |this, p, cx| {
-            let (Some(id), Some(msg)) = (p["session_id"].as_str(), p["message"].as_str()) else { return };
+            let (Some(id), Some(msg)) = (p["session_id"].as_str(), p["message"].as_str()) else {
+                return;
+            };
             if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) {
                 tab.logs.push(msg.to_string());
                 cx.notify();
@@ -483,31 +554,39 @@ impl AppState {
                 cx.notify();
             }
         }));
-        self.listeners.push(on("host-os-updated", |this, _, cx| this.refresh_hosts(cx)));
-        self.listeners.push(on("port-forward-status", |this, p, cx| {
-            if let Ok(status) = serde_json::from_value::<PortForwardStatus>(p.clone()) {
-                let session = this.forward_statuses.entry(status.session_id.clone()).or_default();
-                if status.state == "stopped" {
-                    session.remove(&status.forward_id);
-                } else {
-                    session.insert(status.forward_id.clone(), status);
+        self.listeners
+            .push(on("host-os-updated", |this, _, cx| this.refresh_hosts(cx)));
+        self.listeners
+            .push(on("port-forward-status", |this, p, cx| {
+                if let Ok(status) = serde_json::from_value::<PortForwardStatus>(p.clone()) {
+                    let session = this
+                        .forward_statuses
+                        .entry(status.session_id.clone())
+                        .or_default();
+                    if status.state == "stopped" {
+                        session.remove(&status.forward_id);
+                    } else {
+                        session.insert(status.forward_id.clone(), status);
+                    }
+                    cx.notify();
                 }
+            }));
+        self.listeners
+            .push(on("azalea-open-settings-ai", |this, _, cx| {
+                this.settings_mounted = true;
+                this.viewing_terminal = false;
+                this.requested_nav = crate::pages::NavPage::Settings;
+                this.focus_settings_ai = true;
+                this.sync_nav();
+                this.after_view_change(cx);
                 cx.notify();
-            }
-        }));
-        self.listeners.push(on("azalea-open-settings-ai", |this, _, cx| {
-            this.settings_mounted = true;
-            this.viewing_terminal = false;
-            this.requested_nav = crate::pages::NavPage::Settings;
-            this.focus_settings_ai = true;
-            this.sync_nav();
-            this.after_view_change(cx);
-            cx.notify();
-        }));
+            }));
     }
 
     fn on_terminal_status(&mut self, p: &Value, cx: &mut Context<Self>) {
-        let Some(session_id) = p["session_id"].as_str().map(str::to_string) else { return };
+        let Some(session_id) = p["session_id"].as_str().map(str::to_string) else {
+            return;
+        };
         let status = p["status"].as_str().unwrap_or("").to_string();
         let error = p["error"].as_str().map(str::to_string);
 
@@ -543,7 +622,9 @@ impl AppState {
                 self.set_status("Server host key changed", cx);
                 return;
             }
-            let Some(index) = self.tabs.iter().position(|t| t.id == session_id) else { return };
+            let Some(index) = self.tabs.iter().position(|t| t.id == session_id) else {
+                return;
+            };
             let mut logs = self.tabs[index].logs.clone();
             logs.push(format!("Error: {msg}"));
             let had = self.tabs[index].had_connected;
@@ -561,7 +642,11 @@ impl AppState {
             }
             {
                 let tab = &mut self.tabs[index];
-                tab.status = if had { TabStatus::Reconnecting } else { TabStatus::Error };
+                tab.status = if had {
+                    TabStatus::Reconnecting
+                } else {
+                    TabStatus::Error
+                };
                 tab.error = Some(msg.clone());
                 tab.logs = logs;
             }
@@ -595,8 +680,16 @@ impl AppState {
     }
 
     /// handleTerminalStatusChange: the terminal view's own status reports.
-    pub fn on_terminal_view_status(&mut self, session_id: &str, status: &str, error: Option<String>, cx: &mut Context<Self>) {
-        let Some(st) = TabStatus::parse(status) else { return };
+    pub fn on_terminal_view_status(
+        &mut self,
+        session_id: &str,
+        status: &str,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(st) = TabStatus::parse(status) else {
+            return;
+        };
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
             tab.status = st;
             tab.error = error;
@@ -610,7 +703,12 @@ impl AppState {
 
     // ---------- keyboard ----------
 
-    pub fn on_toggle_palette(&mut self, _: &crate::app::keys::ToggleCommandPalette, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_toggle_palette(
+        &mut self,
+        _: &crate::app::keys::ToggleCommandPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.command_palette_open = !self.command_palette_open;
         if self.command_palette_open {
             self.pages.open_palette(window, cx);
@@ -622,7 +720,12 @@ impl AppState {
         if self.command_palette_open {
             return;
         }
-        let cycle: Vec<String> = self.tabs.iter().filter(|t| !t.popped_out).map(|t| t.id.clone()).collect();
+        let cycle: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.popped_out)
+            .map(|t| t.id.clone())
+            .collect();
         if cycle.is_empty() {
             return;
         }
@@ -642,15 +745,30 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn on_next_tab(&mut self, _: &crate::app::keys::NextTab, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_next_tab(
+        &mut self,
+        _: &crate::app::keys::NextTab,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.cycle_tab(1, cx);
     }
 
-    pub fn on_previous_tab(&mut self, _: &crate::app::keys::PreviousTab, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_previous_tab(
+        &mut self,
+        _: &crate::app::keys::PreviousTab,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.cycle_tab(-1, cx);
     }
 
-    pub fn on_close_active_tab(&mut self, _: &crate::app::keys::CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_close_active_tab(
+        &mut self,
+        _: &crate::app::keys::CloseActiveTab,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.command_palette_open || !self.viewing_terminal {
             return;
         }
@@ -659,11 +777,18 @@ impl AppState {
         }
     }
 
-    pub fn on_duplicate_active_tab(&mut self, _: &crate::app::keys::DuplicateActiveTab, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_duplicate_active_tab(
+        &mut self,
+        _: &crate::app::keys::DuplicateActiveTab,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.command_palette_open || !self.viewing_terminal {
             return;
         }
-        let Some(tab) = self.active_tab().cloned() else { return };
+        let Some(tab) = self.active_tab().cloned() else {
+            return;
+        };
         if api::is_local_session(&tab.id) {
             self.open_local_terminal(cx);
             return;

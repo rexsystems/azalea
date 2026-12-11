@@ -23,19 +23,23 @@ pub trait Tw: Styled + Sized {
         self.text_size(px(size)).line_height(px(size * 1.5))
     }
     fn text_xs_tw(self) -> Self {
-        self.text_size(rems(0.8125)).line_height(rems(0.8125 / 0.75))
+        self.text_size(rems(0.8125))
+            .line_height(rems(0.8125 / 0.75))
     }
     fn text_sm_tw(self) -> Self {
-        self.text_size(rems(0.9375)).line_height(rems(0.9375 * 1.25 / 0.875))
+        self.text_size(rems(0.9375))
+            .line_height(rems(0.9375 * 1.25 / 0.875))
     }
     fn text_base_tw(self) -> Self {
         self.text_size(rems(1.0625)).line_height(rems(1.0625 * 1.5))
     }
     fn text_lg_tw(self) -> Self {
-        self.text_size(rems(1.1875)).line_height(rems(1.1875 * 1.75 / 1.125))
+        self.text_size(rems(1.1875))
+            .line_height(rems(1.1875 * 1.75 / 1.125))
     }
     fn text_xl_tw(self) -> Self {
-        self.text_size(rems(1.3125)).line_height(rems(1.3125 * 1.75 / 1.25))
+        self.text_size(rems(1.3125))
+            .line_height(rems(1.3125 * 1.75 / 1.25))
     }
     fn text_2xl_tw(self) -> Self {
         self.text_size(rems(1.5)).line_height(rems(2.0))

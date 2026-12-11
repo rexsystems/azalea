@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClipboardItem, FontStyle, FontWeight, HighlightStyle, InteractiveText,
-    SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window,
+    div, prelude::*, px, AnyElement, App, ClipboardItem, FontStyle, FontWeight, HighlightStyle,
+    InteractiveText, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window,
 };
 use markdown::mdast::{AlignKind, Node};
 
@@ -45,15 +45,32 @@ impl Ctx<'_> {
 }
 
 /// `<AiMarkdown text=… />`. `id` keeps per-block state (Copy feedback) apart.
-pub fn ai_markdown(id: impl Into<String>, text: &str, actions: &MdActions, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn ai_markdown(
+    id: impl Into<String>,
+    text: &str,
+    actions: &MdActions,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let t = cx.az().clone();
-    let mut ctx = Ctx { id: id.into(), seq: 0, actions };
+    let mut ctx = Ctx {
+        id: id.into(),
+        seq: 0,
+        actions,
+    };
     let tree = markdown::to_mdast(text, &markdown::ParseOptions::gfm()).ok();
     let blocks = match tree {
         Some(Node::Root(root)) => root.children,
         _ => Vec::new(),
     };
-    let mut out = div().flex().flex_col().gap(r(0.75)).min_w_0().text_px(14.).line_height(px(14. * 1.7)).text_color(t.text);
+    let mut out = div()
+        .flex()
+        .flex_col()
+        .gap(r(0.75))
+        .min_w_0()
+        .text_px(14.)
+        .line_height(px(14. * 1.7))
+        .text_color(t.text);
     for node in &blocks {
         if let Some(el) = block(node, &mut ctx, window, cx) {
             out = out.child(el);
@@ -66,7 +83,10 @@ fn block(node: &Node, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> Optio
     let t = cx.az().clone();
     Some(match node {
         Node::Heading(h) => {
-            let base = div().semibold().line_height(gpui::relative(1.375)).min_w_0();
+            let base = div()
+                .semibold()
+                .line_height(gpui::relative(1.375))
+                .min_w_0();
             let base = match h.depth {
                 1 => base.text_px(20.),
                 2 => base.text_px(18.),
@@ -75,7 +95,10 @@ fn block(node: &Node, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> Optio
             };
             base.child(inline(&h.children, ctx, cx)).into_any_element()
         }
-        Node::Paragraph(p) => div().min_w_0().child(inline(&p.children, ctx, cx)).into_any_element(),
+        Node::Paragraph(p) => div()
+            .min_w_0()
+            .child(inline(&p.children, ctx, cx))
+            .into_any_element(),
         Node::List(list) => {
             let mut el = div().flex().flex_col().gap(r(0.25)).pl(r(1.25));
             let mut n = list.start.unwrap_or(1);
@@ -133,13 +156,22 @@ fn block(node: &Node, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> Optio
         Node::ThematicBreak(_) => div().h(px(1.)).bg(t.border_subtle).into_any_element(),
         Node::Code(code) => code_block(code, ctx, window, cx),
         Node::Table(table) => {
-            let mut el = div().flex().flex_col().rounded_lg_tw().border_1().border_color(t.border_subtle).overflow_hidden().text_px(12.);
+            let mut el = div()
+                .flex()
+                .flex_col()
+                .rounded_lg_tw()
+                .border_1()
+                .border_color(t.border_subtle)
+                .overflow_hidden()
+                .text_px(12.);
             for (ri, row) in table.children.iter().enumerate() {
                 let Node::TableRow(row) = row else { continue };
                 let header = ri == 0;
                 let mut row_el = div().flex().w_full();
                 for (ci, cell) in row.children.iter().enumerate() {
-                    let Node::TableCell(cell) = cell else { continue };
+                    let Node::TableCell(cell) = cell else {
+                        continue;
+                    };
                     let align = table.align.get(ci).copied().unwrap_or(AlignKind::None);
                     let c = div()
                         .flex_1()
@@ -159,8 +191,13 @@ fn block(node: &Node, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> Optio
             el.into_any_element()
         }
         Node::Html(h) => div().child(h.value.clone()).into_any_element(),
-        Node::Definition(_) | Node::FootnoteDefinition(_) | Node::Yaml(_) | Node::Toml(_) => return None,
-        other => div().min_w_0().child(inline(std::slice::from_ref(other), ctx, cx)).into_any_element(),
+        Node::Definition(_) | Node::FootnoteDefinition(_) | Node::Yaml(_) | Node::Toml(_) => {
+            return None
+        }
+        other => div()
+            .min_w_0()
+            .child(inline(std::slice::from_ref(other), ctx, cx))
+            .into_any_element(),
     })
 }
 
@@ -176,21 +213,48 @@ fn collect(nodes: &[Node], style: HighlightStyle, out: &mut Inline, ctx: &Ctx, c
     for node in nodes {
         match node {
             Node::Text(s) => push(out, &s.value, style),
-            Node::Strong(s) => {
-                collect(&s.children, HighlightStyle { font_weight: Some(FontWeight::BOLD), ..style }, out, ctx, cx)
-            }
-            Node::Emphasis(s) => {
-                collect(&s.children, HighlightStyle { font_style: Some(FontStyle::Italic), ..style }, out, ctx, cx)
-            }
+            Node::Strong(s) => collect(
+                &s.children,
+                HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..style
+                },
+                out,
+                ctx,
+                cx,
+            ),
+            Node::Emphasis(s) => collect(
+                &s.children,
+                HighlightStyle {
+                    font_style: Some(FontStyle::Italic),
+                    ..style
+                },
+                out,
+                ctx,
+                cx,
+            ),
             Node::Delete(s) => collect(
                 &s.children,
-                HighlightStyle { strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: None }), ..style },
+                HighlightStyle {
+                    strikethrough: Some(StrikethroughStyle {
+                        thickness: px(1.),
+                        color: None,
+                    }),
+                    ..style
+                },
                 out,
                 ctx,
                 cx,
             ),
             Node::InlineCode(c) => {
-                push(out, &c.value, HighlightStyle { background_color: Some(t.bg_card), ..style });
+                push(
+                    out,
+                    &c.value,
+                    HighlightStyle {
+                        background_color: Some(t.bg_card),
+                        ..style
+                    },
+                );
             }
             Node::Link(l) => {
                 let start = out.text.len();
@@ -198,7 +262,11 @@ fn collect(nodes: &[Node], style: HighlightStyle, out: &mut Inline, ctx: &Ctx, c
                     &l.children,
                     HighlightStyle {
                         color: Some(t.accent),
-                        underline: Some(UnderlineStyle { thickness: px(1.), color: Some(t.accent), wavy: false }),
+                        underline: Some(UnderlineStyle {
+                            thickness: px(1.),
+                            color: Some(t.accent),
+                            wavy: false,
+                        }),
                         ..style
                     },
                     out,
@@ -248,7 +316,12 @@ fn inline(nodes: &[Node], ctx: &mut Ctx, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn code_block(code: &markdown::mdast::Code, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
+fn code_block(
+    code: &markdown::mdast::Code,
+    ctx: &mut Ctx,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let t = cx.az().clone();
     let lang: String = [code.lang.as_deref(), code.meta.as_deref()]
         .into_iter()
@@ -256,12 +329,21 @@ fn code_block(code: &markdown::mdast::Code, ctx: &mut Ctx, window: &mut Window, 
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let body = code.value.strip_suffix('\n').unwrap_or(&code.value).to_string();
-    let action = parse_suggested_actions(&format!("```{lang}\n{body}\n```")).into_iter().next();
-    let awaiting = action.as_ref().and_then(|a| ctx.actions.pending.iter().find(|p| *p == a).cloned());
+    let body = code
+        .value
+        .strip_suffix('\n')
+        .unwrap_or(&code.value)
+        .to_string();
+    let action = parse_suggested_actions(&format!("```{lang}\n{body}\n```"))
+        .into_iter()
+        .next();
+    let awaiting = action
+        .as_ref()
+        .and_then(|a| ctx.actions.pending.iter().find(|p| *p == a).cloned());
     let is_first_pending = awaiting.is_some() && ctx.actions.pending.first() == awaiting.as_ref();
     let lower = lang.to_lowercase();
-    let is_snippet = lower == "snippet" || lower.starts_with("snippet ") || lower.starts_with("snippet\t");
+    let is_snippet =
+        lower == "snippet" || lower.starts_with("snippet ") || lower.starts_with("snippet\t");
     let label = match &action {
         Some(PendingAction::Write { path, .. }) => format!("write {path}"),
         _ if is_snippet => {
@@ -280,30 +362,43 @@ fn code_block(code: &markdown::mdast::Code, ctx: &mut Ctx, window: &mut Window, 
     let copy_label = copy_state.read(cx).unwrap_or("Copy");
     let disabled = ctx.actions.disabled;
 
-    let mut buttons = div().flex().flex_none().flex_wrap().justify_end().gap_1().child({
-        let code = body.clone();
-        let state = copy_state.clone();
-        div().id(SharedString::from(format!("{base_id}-copytip"))).tooltip(crate::ui::tooltip::text("Copy code")).child(
-            button(SharedString::from(format!("{base_id}-copy"))).xs().ghost().label(copy_label).on_click(move |_, window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                state.update(cx, |s, cx| {
-                    *s = Some("Copied");
-                    cx.notify();
-                });
-                window.refresh();
-                let state = state.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(Duration::from_secs(2)).await;
-                    let _ = state.update(cx, |s, cx| {
-                        *s = None;
-                        cx.notify();
-                    });
-                    let _ = cx.update(|cx| cx.refresh_windows());
-                })
-                .detach();
-            }),
-        )
-    });
+    let mut buttons = div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .justify_end()
+        .gap_1()
+        .child({
+            let code = body.clone();
+            let state = copy_state.clone();
+            div()
+                .id(SharedString::from(format!("{base_id}-copytip")))
+                .tooltip(crate::ui::tooltip::text("Copy code"))
+                .child(
+                    button(SharedString::from(format!("{base_id}-copy")))
+                        .xs()
+                        .ghost()
+                        .label(copy_label)
+                        .on_click(move |_, window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                            state.update(cx, |s, cx| {
+                                *s = Some("Copied");
+                                cx.notify();
+                            });
+                            window.refresh();
+                            let state = state.clone();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor().timer(Duration::from_secs(2)).await;
+                                state.update(cx, |s, cx| {
+                                    *s = None;
+                                    cx.notify();
+                                });
+                                cx.update(|cx| cx.refresh_windows());
+                            })
+                            .detach();
+                        }),
+                )
+        });
     if let Some(awaiting) = awaiting {
         let on_approve = ctx.actions.on_approve.clone();
         buttons = buttons.child(
@@ -412,7 +507,11 @@ fn code_block(code: &markdown::mdast::Code, ctx: &mut Ctx, window: &mut Window, 
 mod tests {
     #[test]
     fn parses_gfm() {
-        let tree = markdown::to_mdast("| a | b |\n|---|--:|\n| 1 | 2 |\n\n~~x~~", &markdown::ParseOptions::gfm()).unwrap();
+        let tree = markdown::to_mdast(
+            "| a | b |\n|---|--:|\n| 1 | 2 |\n\n~~x~~",
+            &markdown::ParseOptions::gfm(),
+        )
+        .unwrap();
         let s = format!("{tree:?}");
         assert!(s.contains("Table"));
         assert!(s.contains("Delete"));

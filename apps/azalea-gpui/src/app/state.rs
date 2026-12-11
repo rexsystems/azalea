@@ -42,7 +42,10 @@ pub struct PendingPrompt {
 }
 
 impl PendingPrompt {
-    pub fn new(title: impl Into<SharedString>, on_confirm: impl Fn(String, &mut AppState, &mut Window, &mut Context<AppState>) + 'static) -> Self {
+    pub fn new(
+        title: impl Into<SharedString>,
+        on_confirm: impl Fn(String, &mut AppState, &mut Window, &mut Context<AppState>) + 'static,
+    ) -> Self {
         Self {
             title: title.into(),
             message: None,
@@ -399,7 +402,10 @@ impl AppState {
     }
 
     pub fn set_sync_status(&mut self, status: api::SyncStatus, cx: &mut Context<Self>) {
-        let was_disconnected = self.sync_status.as_ref().map_or(false, |s| s.auth_disconnected);
+        let was_disconnected = self
+            .sync_status
+            .as_ref()
+            .is_some_and(|s| s.auth_disconnected);
         let now_disconnected = status.auth_disconnected;
         self.sync_status = Some(status);
         if now_disconnected && !was_disconnected {
@@ -408,7 +414,8 @@ impl AppState {
                 .as_ref()
                 .map(|a| a.label.clone())
                 .unwrap_or_else(|| "this profile".into());
-            self.status_message = format!("Account on {label} was disconnected. Reconnect again.").into();
+            self.status_message =
+                format!("Account on {label} was disconnected. Reconnect again.").into();
         }
         cx.notify();
     }
@@ -444,14 +451,17 @@ impl AppState {
     pub fn after_view_change(&mut self, cx: &mut Context<Self>) {
         // The drawer belongs to the page it was opened on.
         if self.drawer_open
-            && (self.viewing_terminal || (self.drawer_page.is_some() && self.drawer_page != Some(self.nav_page)))
+            && (self.viewing_terminal
+                || (self.drawer_page.is_some() && self.drawer_page != Some(self.nav_page)))
         {
             self.close_drawer(cx);
         }
         // File browser and AI chat stay tied to the active session only.
         let keep = |current: &Option<String>, this: &Self| -> bool {
             match current {
-                Some(id) => this.viewing_terminal && this.active_tab_id.as_deref() == Some(id.as_str()),
+                Some(id) => {
+                    this.viewing_terminal && this.active_tab_id.as_deref() == Some(id.as_str())
+                }
                 None => true,
             }
         };
@@ -470,7 +480,10 @@ impl AppState {
         on_confirm: impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.pending_confirm = Some(PendingConfirm { confirm, on_confirm: Box::new(on_confirm) });
+        self.pending_confirm = Some(PendingConfirm {
+            confirm,
+            on_confirm: Box::new(on_confirm),
+        });
         cx.notify();
     }
 

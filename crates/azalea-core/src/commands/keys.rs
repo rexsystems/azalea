@@ -1,5 +1,5 @@
-use crate::host::{AppHandle, State};
 use crate::host::dialog::{MessageDialogButtons, MessageDialogKind};
+use crate::host::{AppHandle, State};
 
 use crate::keys::{
     delete_private_key, generate_key as generate_ssh_key, get_private_key,

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
+use crate::host::{AppHandle, State};
 use parking_lot::Mutex;
 use serde::Deserialize;
-use crate::host::{AppHandle, State};
 
 use crate::store::accounts::{
     account_db_path, valid_account_id, AccountKind, AccountRecord, AccountRegistry,

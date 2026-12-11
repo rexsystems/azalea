@@ -12,10 +12,10 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
 
+use crate::host::{AppHandle, State};
 use parking_lot::Mutex;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use crate::host::{AppHandle, State};
 use tokio::sync::oneshot;
 
 pub const DEFAULT_PORT: u16 = 47821;

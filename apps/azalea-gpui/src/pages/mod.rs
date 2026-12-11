@@ -56,7 +56,11 @@ impl Pages {
 }
 
 /// renderNavPage
-pub fn render_nav_page(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub fn render_nav_page(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let columns = crate::prefs::layout() == crate::prefs::LayoutId::Columns;
     let page = state.nav_page;
     if columns && page == NavPage::Home {

@@ -9,12 +9,17 @@ use crate::bridge;
 impl AppState {
     /// handleSignInForSync
     pub fn handle_sign_in_for_sync(&mut self, cx: &mut Context<Self>) {
-        let Some(account) = self.active_account.clone() else { return };
+        let Some(account) = self.active_account.clone() else {
+            return;
+        };
         if account.kind == AccountKind::Offline {
             return;
         }
         if account.kind == AccountKind::Selfhost && account.web_url.is_none() {
-            self.set_status("Use the account menu to sign in with email and password.", cx);
+            self.set_status(
+                "Use the account menu to sign in with email and password.",
+                cx,
+            );
             return;
         }
         self.set_status("Opening browser to sign in…", cx);
@@ -52,11 +57,25 @@ impl AppState {
 
     /// After a sign-in: a profile without a vault yet gets the vault dialog.
     pub fn after_sign_in(&mut self, cx: &mut Context<Self>) {
-        let offline = self.active_account.as_ref().is_some_and(|a| a.kind == AccountKind::Offline);
-        let no_vault = self.sync_status.as_ref().is_some_and(|s| s.vault_exists == Some(false));
+        let offline = self
+            .active_account
+            .as_ref()
+            .is_some_and(|a| a.kind == AccountKind::Offline);
+        let no_vault = self
+            .sync_status
+            .as_ref()
+            .is_some_and(|s| s.vault_exists == Some(false));
         if !offline && no_vault {
-            let label = self.active_account.as_ref().map(|a| a.label.clone()).unwrap_or_default();
-            let email = self.sync_status.as_ref().and_then(|s| s.email.clone()).unwrap_or_default();
+            let label = self
+                .active_account
+                .as_ref()
+                .map(|a| a.label.clone())
+                .unwrap_or_default();
+            let email = self
+                .sync_status
+                .as_ref()
+                .and_then(|s| s.email.clone())
+                .unwrap_or_default();
             self.open_vault_dialog(label, email, Some(false), cx);
         }
     }

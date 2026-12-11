@@ -372,7 +372,7 @@ struct AuthUser {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct AuthSession {
+pub struct AuthSession {
     access_token: String,
     refresh_token: String,
     expires_in: i64,

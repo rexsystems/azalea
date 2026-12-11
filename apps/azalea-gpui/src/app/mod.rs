@@ -5,19 +5,19 @@ pub mod actions;
 pub mod connect_screen;
 pub mod dialogs;
 pub mod host_drawer;
-pub mod popovers;
-pub mod sync_dialogs;
-pub mod sync_flow;
 pub mod keys;
 pub mod main_view;
 pub mod popout;
+pub mod popovers;
 pub mod sessions;
 pub mod shell;
-pub mod split;
-pub mod workspaces;
 pub mod single_instance;
+pub mod split;
 pub mod state;
+pub mod sync_dialogs;
+pub mod sync_flow;
 pub mod tray;
+pub mod workspaces;
 
 pub use state::*;
 
@@ -77,7 +77,7 @@ pub fn open_main_window(cx: &mut App) {
     });
     cx.spawn(async move |cx| match result.await {
         Ok(handle) => {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 if cx.has_global::<MainWindow>() {
                     cx.global_mut::<MainWindow>().handle = Some(handle);
                 }
@@ -102,7 +102,9 @@ pub fn show_main_window(cx: &mut App) {
     let handle = cx.try_global::<MainWindow>().and_then(|m| m.handle);
     match handle {
         Some(handle) => {
-            let shown = handle.update(cx, |_, window, _| window.activate_window()).is_ok();
+            let shown = handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok();
             if !shown {
                 open_main_window(cx);
             }
@@ -144,5 +146,6 @@ pub fn before_quit(cx: &mut App) {
 
 /// Whether the main window is open (the web app's `document.visibilityState`).
 pub fn window_visible(cx: &App) -> bool {
-    cx.try_global::<MainWindow>().map_or(false, |m| m.handle.is_some())
+    cx.try_global::<MainWindow>()
+        .is_some_and(|m| m.handle.is_some())
 }

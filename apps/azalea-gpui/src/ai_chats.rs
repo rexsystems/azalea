@@ -37,7 +37,11 @@ pub struct WebSource {
 impl From<AiWebSource> for WebSource {
     fn from(s: AiWebSource) -> Self {
         let v = serde_json::to_value(s).unwrap_or_default();
-        serde_json::from_value(v).unwrap_or(WebSource { title: String::new(), url: String::new(), snippet: String::new() })
+        serde_json::from_value(v).unwrap_or(WebSource {
+            title: String::new(),
+            url: String::new(),
+            snippet: String::new(),
+        })
     }
 }
 
@@ -131,13 +135,17 @@ pub struct MemoryNote {
 // ---------- chats ----------
 
 fn migrate_chats_v1() -> Vec<ChatThread> {
-    let Some(raw) = kv::get(CHATS_KEY_V1) else { return Vec::new() };
+    let Some(raw) = kv::get(CHATS_KEY_V1) else {
+        return Vec::new();
+    };
     let Ok(all) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw) else {
         return Vec::new();
     };
     let mut flat = Vec::new();
     for (session_id, list) in all {
-        let Ok(list) = serde_json::from_value::<Vec<ChatThread>>(list) else { continue };
+        let Ok(list) = serde_json::from_value::<Vec<ChatThread>>(list) else {
+            continue;
+        };
         for mut t in list {
             if t.session_id.is_empty() {
                 t.session_id = session_id.clone();
@@ -153,24 +161,40 @@ fn migrate_chats_v1() -> Vec<ChatThread> {
     }
     flat.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     flat.truncate(MAX_THREADS);
-    kv::set(CHATS_KEY, serde_json::to_string(&flat).unwrap_or_else(|_| "[]".into()));
+    kv::set(
+        CHATS_KEY,
+        serde_json::to_string(&flat).unwrap_or_else(|_| "[]".into()),
+    );
     kv::remove(CHATS_KEY_V1);
     flat
 }
 
 fn load_all_threads() -> Vec<ChatThread> {
-    let Some(raw) = kv::get(CHATS_KEY) else { return migrate_chats_v1() };
-    let Ok(list) = serde_json::from_str::<Vec<ChatThread>>(&raw) else { return Vec::new() };
+    let Some(raw) = kv::get(CHATS_KEY) else {
+        return migrate_chats_v1();
+    };
+    let Ok(list) = serde_json::from_str::<Vec<ChatThread>>(&raw) else {
+        return Vec::new();
+    };
     let mut list: Vec<ChatThread> = list
         .into_iter()
         .map(|mut t| {
-            let stopped_at = if t.updated_at != 0 { t.updated_at } else { now_ms() };
+            let stopped_at = if t.updated_at != 0 {
+                t.updated_at
+            } else {
+                now_ms()
+            };
             for message in &mut t.messages {
-                let Some(work) = message.work.as_mut() else { continue };
+                let Some(work) = message.work.as_mut() else {
+                    continue;
+                };
                 if !work.is_active() {
                     continue;
                 }
-                work.elapsed_ms += work.active_since.map(|s| (stopped_at - s).max(0)).unwrap_or(0);
+                work.elapsed_ms += work
+                    .active_since
+                    .map(|s| (stopped_at - s).max(0))
+                    .unwrap_or(0);
                 work.active_since = None;
                 work.status = "stopped".into();
                 for event in &mut work.events {
@@ -224,13 +248,22 @@ pub fn save_thread(thread: &ChatThread) -> Result<(), String> {
 }
 
 pub fn delete_thread(id: &str) {
-    let _ = save_all_threads(load_all_threads().into_iter().filter(|t| t.id != id).collect());
+    let _ = save_all_threads(
+        load_all_threads()
+            .into_iter()
+            .filter(|t| t.id != id)
+            .collect(),
+    );
 }
 
 fn rand_base36(len: usize) -> String {
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     let bytes = *uuid::Uuid::new_v4().as_bytes();
-    bytes.iter().take(len).map(|b| DIGITS[(*b as usize) % 36] as char).collect()
+    bytes
+        .iter()
+        .take(len)
+        .map(|b| DIGITS[(*b as usize) % 36] as char)
+        .collect()
 }
 
 pub fn new_thread_id() -> String {
@@ -250,9 +283,14 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 pub fn thread_preview(thread: &ChatThread, max: usize) -> String {
-    let first_user =
-        thread.messages.iter().find(|m| m.role == "user" && !m.content.starts_with("Command output:"));
-    let source = first_user.map(|m| m.content.as_str()).filter(|s| !s.is_empty()).unwrap_or(&thread.title);
+    let first_user = thread
+        .messages
+        .iter()
+        .find(|m| m.role == "user" && !m.content.starts_with("Command output:"));
+    let source = first_user
+        .map(|m| m.content.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&thread.title);
     let text = collapse_ws(source);
     if text.chars().count() <= max {
         return text;
@@ -262,17 +300,29 @@ pub fn thread_preview(thread: &ChatThread, max: usize) -> String {
 
 pub fn search_threads(query: &str, exclude_id: Option<&str>) -> Vec<ChatThread> {
     let q = query.trim().to_lowercase();
-    let all: Vec<ChatThread> =
-        load_all_threads().into_iter().filter(|t| Some(t.id.as_str()) != exclude_id).collect();
+    let all: Vec<ChatThread> = load_all_threads()
+        .into_iter()
+        .filter(|t| Some(t.id.as_str()) != exclude_id)
+        .collect();
     if q.is_empty() {
         return all;
     }
     let tokens: Vec<&str> = q.split_whitespace().collect();
     all.into_iter()
         .filter(|t| {
-            let messages = t.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
-            let hay =
-                format!("{}\n{}\n{}", t.title, t.host_label.as_deref().unwrap_or(""), messages).to_lowercase();
+            let messages = t
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let hay = format!(
+                "{}\n{}\n{}",
+                t.title,
+                t.host_label.as_deref().unwrap_or(""),
+                messages
+            )
+            .to_lowercase();
             tokens.iter().all(|tok| hay.contains(tok))
         })
         .collect()
@@ -289,9 +339,14 @@ fn find_related_threads(query: &str, exclude_id: Option<&str>, limit: usize) -> 
         .into_iter()
         .take(limit)
         .map(|t| {
-            let user =
-                t.messages.iter().find(|m| m.role == "user" && !m.content.starts_with("Command output:"));
-            let asst = t.messages.iter().find(|m| m.role == "assistant" && !m.content.trim().is_empty());
+            let user = t
+                .messages
+                .iter()
+                .find(|m| m.role == "user" && !m.content.starts_with("Command output:"));
+            let asst = t
+                .messages
+                .iter()
+                .find(|m| m.role == "assistant" && !m.content.trim().is_empty());
             let parts: Vec<&str> = [user, asst]
                 .into_iter()
                 .flatten()
@@ -300,9 +355,17 @@ fn find_related_threads(query: &str, exclude_id: Option<&str>, limit: usize) -> 
                 .collect();
             let snippet = cut(&collapse_ws(&parts.join("\n---\n")), 500);
             RelatedChat {
-                title: if t.title.is_empty() { "Chat".into() } else { t.title.clone() },
+                title: if t.title.is_empty() {
+                    "Chat".into()
+                } else {
+                    t.title.clone()
+                },
                 host_label: t.host_label.clone(),
-                snippet: if snippet.is_empty() { thread_preview(&t, 160) } else { snippet },
+                snippet: if snippet.is_empty() {
+                    thread_preview(&t, 160)
+                } else {
+                    snippet
+                },
             }
         })
         .collect()
@@ -311,15 +374,22 @@ fn find_related_threads(query: &str, exclude_id: Option<&str>, limit: usize) -> 
 // ---------- memory ----------
 
 fn load_memory() -> Vec<MemoryNote> {
-    let Some(raw) = kv::get(MEMORY_KEY) else { return Vec::new() };
-    let Ok(mut list) = serde_json::from_str::<Vec<MemoryNote>>(&raw) else { return Vec::new() };
+    let Some(raw) = kv::get(MEMORY_KEY) else {
+        return Vec::new();
+    };
+    let Ok(mut list) = serde_json::from_str::<Vec<MemoryNote>>(&raw) else {
+        return Vec::new();
+    };
     list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     list
 }
 
 fn save_memory(mut notes: Vec<MemoryNote>) {
     notes.truncate(MAX_MEMORY);
-    kv::set(MEMORY_KEY, serde_json::to_string(&notes).unwrap_or_else(|_| "[]".into()));
+    kv::set(
+        MEMORY_KEY,
+        serde_json::to_string(&notes).unwrap_or_else(|_| "[]".into()),
+    );
 }
 
 pub fn get_memory() -> Vec<MemoryNote> {
@@ -420,7 +490,9 @@ fn locale_string(ms: i64) -> String {
 pub fn format_history_catalog_for_prompt(exclude_id: Option<&str>, limit: usize) -> String {
     let threads: Vec<ChatThread> = list_all_threads()
         .into_iter()
-        .filter(|t| Some(t.id.as_str()) != exclude_id && t.messages.iter().any(|m| m.role == "user"))
+        .filter(|t| {
+            Some(t.id.as_str()) != exclude_id && t.messages.iter().any(|m| m.role == "user")
+        })
         .take(limit)
         .collect();
     if threads.is_empty() {
@@ -429,22 +501,46 @@ pub fn format_history_catalog_for_prompt(exclude_id: Option<&str>, limit: usize)
     let mut lines =
         vec!["Older local chats on this PC (titles only; ask the user or search context if you need details):".to_string()];
     for t in threads {
-        let host = t.host_label.as_ref().map(|h| format!(" @ {h}")).unwrap_or_default();
+        let host = t
+            .host_label
+            .as_ref()
+            .map(|h| format!(" @ {h}"))
+            .unwrap_or_default();
         let title = if t.title.is_empty() { "Chat" } else { &t.title };
-        lines.push(format!("- [{}] {}{} ({})", t.id, title, host, locale_string(t.updated_at)));
+        lines.push(format!(
+            "- [{}] {}{} ({})",
+            t.id,
+            title,
+            host,
+            locale_string(t.updated_at)
+        ));
     }
     lines.join("\n")
 }
 
-pub fn format_related_chats_for_prompt(query: &str, exclude_id: Option<&str>, limit: usize) -> String {
+pub fn format_related_chats_for_prompt(
+    query: &str,
+    exclude_id: Option<&str>,
+    limit: usize,
+) -> String {
     let related = find_related_threads(query, exclude_id, limit);
     if related.is_empty() {
         return String::new();
     }
     let mut parts = vec!["Possibly relevant snippets from prior local chats:".to_string()];
     for (i, r) in related.iter().enumerate() {
-        let host = r.host_label.as_ref().map(|h| format!(" @ {h}")).unwrap_or_default();
-        parts.push(format!("### Prior chat {}: {}{}\n{}", i + 1, r.title, host, r.snippet));
+        let host = r
+            .host_label
+            .as_ref()
+            .map(|h| format!(" @ {h}"))
+            .unwrap_or_default();
+        parts.push(format!(
+            "### Prior chat {}: {}{}\n{}",
+            i + 1,
+            r.title,
+            host,
+            r.snippet
+        ));
     }
     parts.join("\n\n")
 }
@@ -457,13 +553,21 @@ pub enum PendingAction {
     Write { path: String, content: String },
 }
 
-impl PendingAction {
-}
+impl PendingAction {}
 
 fn is_shell_fence(header: &str) -> bool {
     matches!(
         header.to_lowercase().as_str(),
-        "bash" | "sh" | "shell" | "zsh" | "powershell" | "pwsh" | "ps1" | "cmd" | "console" | "terminal"
+        "bash"
+            | "sh"
+            | "shell"
+            | "zsh"
+            | "powershell"
+            | "pwsh"
+            | "ps1"
+            | "cmd"
+            | "console"
+            | "terminal"
     )
 }
 
@@ -479,16 +583,23 @@ pub fn parse_suggested_actions(text: &str) -> Vec<PendingAction> {
         if let Some(w) = re(&WRITE, r"(?i)^write\s+path=(.+)$").captures(header) {
             let path = w[1].trim().to_string();
             if !path.is_empty() {
-                out.push(PendingAction::Write { path, content: body.to_string() });
+                out.push(PendingAction::Write {
+                    path,
+                    content: body.to_string(),
+                });
             }
             continue;
         }
         if is_shell_fence(header) {
             let command = body.trim();
             if !command.is_empty()
-                && command.split('\n').any(|line| !line.trim().is_empty() && !line.trim().starts_with('#'))
+                && command
+                    .split('\n')
+                    .any(|line| !line.trim().is_empty() && !line.trim().starts_with('#'))
             {
-                out.push(PendingAction::Shell { command: command.to_string() });
+                out.push(PendingAction::Shell {
+                    command: command.to_string(),
+                });
             }
         }
     }
@@ -496,13 +607,21 @@ pub fn parse_suggested_actions(text: &str) -> Vec<PendingAction> {
 }
 
 pub fn export_threads_json(threads: &[ChatThread]) -> String {
-    let exported_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let exported_at = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let value = json!({ "version": 1, "exportedAt": exported_at, "threads": threads });
-    format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&value).unwrap_or_default()
+    )
 }
 
 pub fn build_system_prompt(mode: &str, access: &str, os_hint: Option<&str>) -> String {
-    let os = os_hint.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown Linux/Unix");
+    let os = os_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown Linux/Unix");
     let shared = [
         format!("Remote OS hint: {os}."),
         "Write short and direct. No filler, no ceremony, no long disclaimers.".into(),
@@ -533,8 +652,12 @@ pub fn build_system_prompt(mode: &str, access: &str, os_hint: Option<&str>) -> S
         "Access mode is CONFIRM: each ```bash / ```write needs Approve. Do not spam approve prompts with show-only content.".into()
     });
     lines.push("One small step at a time. No long diagnostic pipelines to stall.".into());
-    lines.push("If you only need to show something, emit ```snippet. Do not use ```bash for that.".into());
-    lines.push("After a command or write runs you get the result. Use that for the next step.".into());
+    lines.push(
+        "If you only need to show something, emit ```snippet. Do not use ```bash for that.".into(),
+    );
+    lines.push(
+        "After a command or write runs you get the result. Use that for the next step.".into(),
+    );
     lines.push("When done, short summary with no bash/write fences.".into());
     lines.join("\n")
 }
@@ -552,7 +675,11 @@ pub fn strip_ansi(text: &str) -> String {
 
 pub enum DisplayItem<'a> {
     Message(&'a ChatMessage),
-    Run { work: &'a WorkSummary, messages: Vec<&'a ChatMessage>, final_message: Option<&'a ChatMessage> },
+    Run {
+        work: &'a WorkSummary,
+        messages: Vec<&'a ChatMessage>,
+        final_message: Option<&'a ChatMessage>,
+    },
 }
 
 /// `projectAiConversation`: one run per request, one final answer.
@@ -578,9 +705,19 @@ pub fn project_conversation(messages: &[ChatMessage]) -> Vec<DisplayItem<'_>> {
             }
             next += 1;
         }
-        let final_message =
-            if work.status == "done" { run.iter().rev().find(|m| !m.content.trim().is_empty()).copied() } else { None };
-        items.push(DisplayItem::Run { work, messages: run, final_message });
+        let final_message = if work.status == "done" {
+            run.iter()
+                .rev()
+                .find(|m| !m.content.trim().is_empty())
+                .copied()
+        } else {
+            None
+        };
+        items.push(DisplayItem::Run {
+            work,
+            messages: run,
+            final_message,
+        });
         i = next;
     }
     items
@@ -606,7 +743,10 @@ pub fn has_search_fence(text: &str) -> bool {
 
 pub fn visible_ai_text(text: &str) -> String {
     static HIDE: OnceLock<Regex> = OnceLock::new();
-    re(&HIDE, r"(?i)```search\s*\n[\s\S]*?(?:```|$)").replace_all(text, "").trim().to_string()
+    re(&HIDE, r"(?i)```search\s*\n[\s\S]*?(?:```|$)")
+        .replace_all(text, "")
+        .trim()
+        .to_string()
 }
 
 pub fn web_search_prompt(enabled: bool) -> String {
@@ -677,7 +817,11 @@ pub fn format_relative_time(ts: i64) -> String {
         return format!("{day}d ago");
     }
     use chrono::TimeZone;
-    chrono::Local.timestamp_millis_opt(ts).single().map(|d| d.format("%-m/%-d/%Y").to_string()).unwrap_or_default()
+    chrono::Local
+        .timestamp_millis_opt(ts)
+        .single()
+        .map(|d| d.format("%-m/%-d/%Y").to_string())
+        .unwrap_or_default()
 }
 
 /// `shortAiError`.
@@ -688,7 +832,10 @@ pub fn short_ai_error(raw: &str) -> String {
     static RATE: OnceLock<Regex> = OnceLock::new();
     static MSG: OnceLock<Regex> = OnceLock::new();
     static TRAIL_JSON: OnceLock<Regex> = OnceLock::new();
-    let text = re(&PREFIX, r"(?i)^Error:\s*").replace(raw, "").trim().to_string();
+    let text = re(&PREFIX, r"(?i)^Error:\s*")
+        .replace(raw, "")
+        .trim()
+        .to_string();
     if re(&KEY, r"(?i)invalid_api_key|permission_denied|401").is_match(&text) {
         return "Invalid API key. Check Settings → AI.".into();
     }
@@ -706,8 +853,15 @@ pub fn short_ai_error(raw: &str) -> String {
             return format!("{}…", cut(&decoded, 137));
         }
     }
-    let without_json = re(&TRAIL_JSON, r"\{[\s\S]*\}$").replace(&text, "").trim().to_string();
-    let compact = collapse_ws(if without_json.is_empty() { &text } else { &without_json });
+    let without_json = re(&TRAIL_JSON, r"\{[\s\S]*\}$")
+        .replace(&text, "")
+        .trim()
+        .to_string();
+    let compact = collapse_ws(if without_json.is_empty() {
+        &text
+    } else {
+        &without_json
+    });
     if compact.chars().count() > 140 {
         format!("{}…", cut(&compact, 137))
     } else {
@@ -726,8 +880,13 @@ mod tests {
         assert_eq!(
             a,
             vec![
-                PendingAction::Shell { command: "ls -la".into() },
-                PendingAction::Write { path: "/tmp/a.txt".into(), content: "hello".into() }
+                PendingAction::Shell {
+                    command: "ls -la".into()
+                },
+                PendingAction::Write {
+                    path: "/tmp/a.txt".into(),
+                    content: "hello".into()
+                }
             ]
         );
     }
@@ -741,13 +900,22 @@ mod tests {
 
     #[test]
     fn ansi() {
-        assert_eq!(strip_ansi("\x1b[31mred\x1b[0m\r\n\x1b]0;title\x07x"), "red\nx");
+        assert_eq!(
+            strip_ansi("\x1b[31mred\x1b[0m\r\n\x1b]0;title\x07x"),
+            "red\nx"
+        );
     }
 
     #[test]
     fn errors() {
-        assert_eq!(short_ai_error("Error: 401 unauthorized"), "Invalid API key. Check Settings → AI.");
-        assert_eq!(short_ai_error(r#"bad {"error":{"message":"Model not found"}}"#), "Model not found");
+        assert_eq!(
+            short_ai_error("Error: 401 unauthorized"),
+            "Invalid API key. Check Settings → AI."
+        );
+        assert_eq!(
+            short_ai_error(r#"bad {"error":{"message":"Model not found"}}"#),
+            "Model not found"
+        );
         assert_eq!(format_work_duration(65_000), "1m 5s");
     }
 }

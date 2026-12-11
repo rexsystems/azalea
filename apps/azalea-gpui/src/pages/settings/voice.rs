@@ -3,7 +3,9 @@
 use std::future::Future;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, Animation, AnimationExt, AnyElement, Context, IntoElement, Window};
+use gpui::{
+    div, prelude::*, px, Animation, AnimationExt, AnyElement, Context, IntoElement, Window,
+};
 
 use crate::api::{self, VoicePrefsView, VoiceStatus};
 use crate::app::AppState;
@@ -13,7 +15,13 @@ use crate::ui::controls::{button, setting_toggle};
 use crate::ui::select::{opt, select};
 use crate::ui::style::Tw;
 
-const ACTIVE_PHASES: [&str; 5] = ["listening", "recognizing", "thinking", "speaking", "starting"];
+const ACTIVE_PHASES: [&str; 5] = [
+    "listening",
+    "recognizing",
+    "thinking",
+    "speaking",
+    "starting",
+];
 
 #[derive(Default)]
 pub struct VoiceUi {
@@ -25,7 +33,9 @@ pub struct VoiceUi {
 }
 
 fn clean_error(err: String) -> String {
-    err.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or(err)
+    err.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or(err)
 }
 
 impl AppState {
@@ -40,20 +50,21 @@ impl AppState {
             Err(err) => self.pages.settings.voice.error = Some(err),
         }
         let weak = cx.entity().downgrade();
-        self.pages.settings.voice.listener = Some(bridge::listen("azalea-voice-status", move |payload, cx| {
-            let Some(next) = api::voice_status_from(payload) else { return };
-            let _ = weak.update(cx, |this, cx| {
-                let ui = &mut this.pages.settings.voice;
-                // Drop our own copy of an error the backend already shows.
-                if next.phase != "error" {
-                    ui.error = None;
-                } else if ui.error.as_deref() == Some(next.message.as_str()) {
-                    ui.error = None;
-                }
-                ui.status = Some(next);
-                cx.notify();
-            });
-        }));
+        self.pages.settings.voice.listener =
+            Some(bridge::listen("azalea-voice-status", move |payload, cx| {
+                let Some(next) = api::voice_status_from(payload) else {
+                    return;
+                };
+                let _ = weak.update(cx, |this, cx| {
+                    let ui = &mut this.pages.settings.voice;
+                    // Drop our own copy of an error the backend already shows.
+                    if next.phase != "error" || ui.error.as_deref() == Some(next.message.as_str()) {
+                        ui.error = None;
+                    }
+                    ui.status = Some(next);
+                    cx.notify();
+                });
+            }));
     }
 
     /// `run(action)`: busy while the action runs, its error shown below.
@@ -85,7 +96,9 @@ impl AppState {
 
     fn voice_save(&mut self, patch: impl FnOnce(&mut VoicePrefsView), cx: &mut Context<Self>) {
         let ui = &self.pages.settings.voice;
-        let Some(status) = ui.status.as_ref() else { return };
+        let Some(status) = ui.status.as_ref() else {
+            return;
+        };
         if ui.busy {
             return;
         }
@@ -98,7 +111,11 @@ impl AppState {
     }
 }
 
-pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub(super) fn render(
+    state: &mut AppState,
+    _window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     state.voice_section_mounted(cx);
     let t = cx.az().clone();
     let ui = &state.pages.settings.voice;
@@ -106,7 +123,11 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
         return div()
             .text_sm_tw()
             .text_color(t.text_muted)
-            .child(ui.error.clone().unwrap_or_else(|| "Loading voice settings…".into()))
+            .child(
+                ui.error
+                    .clone()
+                    .unwrap_or_else(|| "Loading voice settings…".into()),
+            )
             .into_any_element();
     };
     let busy = ui.busy;
@@ -117,7 +138,11 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
         .error
         .clone()
         .or(status.reply_error.clone())
-        .or(if is_error { Some(status.message.clone()) } else { None });
+        .or(if is_error {
+            Some(status.message.clone())
+        } else {
+            None
+        });
     let show_status = !status.message.is_empty() && !is_error && alert.is_none();
     let prefs = status.preferences.clone();
 
@@ -148,8 +173,21 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_none().size(px(8.)).flex().items_center().justify_center().child(dot))
-                .child(div().text_sm_tw().text_color(t.text_muted).child(status.message.clone())),
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(8.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(dot),
+                )
+                .child(
+                    div()
+                        .text_sm_tw()
+                        .text_color(t.text_muted)
+                        .child(status.message.clone()),
+                ),
         );
     }
 
@@ -224,9 +262,12 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
                   checked: bool,
                   set: fn(&mut VoicePrefsView, bool)| {
         let view = view.clone();
-        setting_toggle(id, label, checked).description(desc).disabled(controls_disabled).on_change(move |on, _, cx| {
-            view.update(cx, |this, cx| this.voice_save(|p| set(p, on), cx))
-        })
+        setting_toggle(id, label, checked)
+            .description(desc)
+            .disabled(controls_disabled)
+            .on_change(move |on, _, cx| {
+                view.update(cx, |this, cx| this.voice_save(|p| set(p, on), cx))
+            })
     };
     let mut group = dim(div().flex().flex_col().gap_3()).child(toggle(
         "settings-voice-tray",
@@ -295,7 +336,12 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
             "Pick the language you speak for short commands. If a saved name is misheard, repeat it. Ambiguous names never wake a server.",
         ));
     if let Some(mic) = status.microphone.clone() {
-        out = out.child(div().text_xs_tw().text_color(t.text_muted).child(format!("Microphone: {mic}")));
+        out = out.child(
+            div()
+                .text_xs_tw()
+                .text_color(t.text_muted)
+                .child(format!("Microphone: {mic}")),
+        );
     }
     if !status.speech_available {
         out = out.child(div().text_sm_tw().text_color(t.text_muted).child(
@@ -313,7 +359,10 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
                     .disabled(controls_disabled || !status.speech_available)
                     .label("Test voice reply")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.voice_run(|core| async move { api::voice_test_reply(&core).await.map(|_| None) }, cx)
+                        this.voice_run(
+                            |core| async move { api::voice_test_reply(&core).await.map(|_| None) },
+                            cx,
+                        )
                     })),
             )
             .child(
@@ -322,7 +371,10 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
                     .disabled(controls_disabled || !prefs.enabled)
                     .label("Restart listening")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.voice_run(|core| async move { api::voice_restart(&core).await.map(Some) }, cx)
+                        this.voice_run(
+                            |core| async move { api::voice_restart(&core).await.map(Some) },
+                            cx,
+                        )
                     })),
             ),
     );
@@ -347,7 +399,12 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
                 .p_3()
                 .text_sm_tw()
                 .child(div().text_color(t.text_muted).child(cmd))
-                .child(div().mt_1().text_color(t.text).child(status.last_reply.clone().unwrap_or_default())),
+                .child(
+                    div()
+                        .mt_1()
+                        .text_color(t.text)
+                        .child(status.last_reply.clone().unwrap_or_default()),
+                ),
         );
     }
     out.into_any_element()

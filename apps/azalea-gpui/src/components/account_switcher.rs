@@ -9,7 +9,10 @@ use crate::ui::style::Tw;
 
 pub fn email_initials(email: &str) -> String {
     let local = email.trim().split('@').next().unwrap_or("");
-    let cleaned: String = local.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let cleaned: String = local
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
     match cleaned.chars().count() {
         0 => "AZ".into(),
         1 => format!("{cleaned}{cleaned}").to_uppercase(),
@@ -41,16 +44,29 @@ pub fn user_avatar(email: Option<&str>, size: f32, cx: &App) -> AnyElement {
         .and_then(|e| crate::components::gravatar::image(e, size, cx));
     el = match email.map(str::trim).filter(|e| !e.is_empty()) {
         Some(_) if picture.is_some() => el.child(
-            gpui::img(picture.unwrap()).block().size_full().object_fit(gpui::ObjectFit::Cover),
+            gpui::img(picture.unwrap())
+                .block()
+                .size_full()
+                .object_fit(gpui::ObjectFit::Cover),
         ),
         Some(email) => el.child(email_initials(email)),
-        None => el.child(icon(IconName::User).size((size * 0.48).round()).stroke(1.75)),
+        None => el.child(
+            icon(IconName::User)
+                .size((size * 0.48).round())
+                .stroke(1.75),
+        ),
     };
     el.into_any_element()
 }
 
 /// `<PlanBadge>`.
-pub fn plan_badge(plan: &str, plan_name: Option<&str>, role: Option<&str>, md: bool, cx: &App) -> Option<AnyElement> {
+pub fn plan_badge(
+    plan: &str,
+    plan_name: Option<&str>,
+    role: Option<&str>,
+    md: bool,
+    cx: &App,
+) -> Option<AnyElement> {
     let t = cx.az();
     let is_admin = role.unwrap_or("").eq_ignore_ascii_case("admin");
     let normalized = plan.trim().to_lowercase();
@@ -69,7 +85,13 @@ pub fn plan_badge(plan: &str, plan_name: Option<&str>, role: Option<&str>, md: b
     } else {
         plan.replace(['-', '_'], " ")
     };
-    let color = if is_admin { t.danger } else if is_pro { t.accent } else { t.text_muted };
+    let color = if is_admin {
+        t.danger
+    } else if is_pro {
+        t.accent
+    } else {
+        t.text_muted
+    };
     Some(
         div()
             .flex_none()
@@ -130,14 +152,22 @@ impl crate::app::AppState {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let t = cx.az().clone();
-        let view = SwitcherView { active: self.active_account.as_ref(), sync_status: self.sync_status.as_ref() };
+        let view = SwitcherView {
+            active: self.active_account.as_ref(),
+            sync_status: self.sync_status.as_ref(),
+        };
         let needs_auth = view.needs_auth();
         let disconnected = view.auth_disconnected();
         let logged_in = view.logged_in();
         let email = view.display_email();
         let title: SharedString = match &email {
             Some(e) => crate::util::mask_email(e).into(),
-            None => self.active_account.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| "Local".into()).into(),
+            None => self
+                .active_account
+                .as_ref()
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| "Local".into())
+                .into(),
         };
         let subtitle: SharedString = if disconnected {
             "Disconnected".into()
@@ -152,7 +182,11 @@ impl crate::app::AppState {
             div()
                 .id("acct-warning")
                 .text_color(warning_color())
-                .tooltip(crate::ui::tooltip::text(if disconnected { "Account disconnected" } else { "Not signed in" }))
+                .tooltip(crate::ui::tooltip::text(if disconnected {
+                    "Account disconnected"
+                } else {
+                    "Not signed in"
+                }))
                 .child(icon(IconName::AlertTriangle).size(if compact { 14. } else { 15. }))
         });
         let badge = if logged_in {
@@ -165,7 +199,9 @@ impl crate::app::AppState {
         let open = self.account_panel_open;
         let toggle = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.acct_toggle(cx));
         let bounds_cell = self.account_panel.trigger_bounds.clone();
-        let measure = gpui::canvas(move |b, _, _| bounds_cell.set(Some(b)), |_, _, _, _| {}).absolute().inset_0();
+        let measure = gpui::canvas(move |b, _, _| bounds_cell.set(Some(b)), |_, _, _, _| {})
+            .absolute()
+            .inset_0();
         let panel = self.render_account_panel(compact, _window, cx);
         if compact {
             div()
@@ -189,8 +225,16 @@ impl crate::app::AppState {
                     None => div()
                         .text_px(11.)
                         .medium()
-                        .text_color(if needs_auth { warning_color() } else { t.text_secondary })
-                        .child(if needs_auth { subtitle.clone() } else { "Accounts".into() })
+                        .text_color(if needs_auth {
+                            warning_color()
+                        } else {
+                            t.text_secondary
+                        })
+                        .child(if needs_auth {
+                            subtitle.clone()
+                        } else {
+                            "Accounts".into()
+                        })
                         .into_any_element(),
                 })
                 .into_any_element()
@@ -220,24 +264,47 @@ impl crate::app::AppState {
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
-                                .child(div().truncate().text_xs_tw().medium().text_color(t.text).child(title))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs_tw()
+                                        .medium()
+                                        .text_color(t.text)
+                                        .child(title),
+                                )
                                 .children(warning),
                         )
-                        .child(div().mt_1().flex().items_center().gap_1p5().child(match badge {
-                            Some(b) => b,
-                            None => div()
-                                .truncate()
-                                .text_px(10.)
-                                .semibold()
-                                .text_color(if needs_auth { warning_color() } else { t.text_muted })
-                                .child(subtitle)
-                                .into_any_element(),
-                        })),
+                        .child(
+                            div()
+                                .mt_1()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(match badge {
+                                    Some(b) => b,
+                                    None => div()
+                                        .truncate()
+                                        .text_px(10.)
+                                        .semibold()
+                                        .text_color(if needs_auth {
+                                            warning_color()
+                                        } else {
+                                            t.text_muted
+                                        })
+                                        .child(subtitle)
+                                        .into_any_element(),
+                                }),
+                        ),
                 )
                 .child(
-                    div()
-                        .text_color(t.text_muted)
-                        .child(icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(14.)),
+                    div().text_color(t.text_muted).child(
+                        icon(if open {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(14.),
+                    ),
                 )
                 .into_any_element()
         }
@@ -297,7 +364,9 @@ pub struct AccountPanelUi {
 }
 
 fn clean(err: &str) -> String {
-    err.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or_else(|| err.to_string())
+    err.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or_else(|| err.to_string())
 }
 
 fn kind_icon(kind: &AccountKind) -> AnyElement {
@@ -308,14 +377,19 @@ fn kind_icon(kind: &AccountKind) -> AnyElement {
         AccountKind::Dropbox => "dropbox",
         _ => return icon(IconName::SquareTerminal).size(14.).into_any_element(),
     };
-    gpui::img(SharedString::from(format!("provider-icons/{file}.svg"))).size(px(14.)).flex_none().into_any_element()
+    gpui::img(SharedString::from(format!("provider-icons/{file}.svg")))
+        .size(px(14.))
+        .flex_none()
+        .into_any_element()
 }
 
 fn account_detail(account: &AccountRecord) -> String {
     if let Some(email) = account.email.as_deref().filter(|e| !e.is_empty()) {
         crate::util::mask_email(email)
     } else if let Some(base) = account.base_url.as_deref().filter(|b| !b.is_empty()) {
-        base.trim_start_matches("https://").trim_start_matches("http://").to_string()
+        base.trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .to_string()
     } else {
         kind_label(&account.kind).to_string()
     }
@@ -323,8 +397,12 @@ fn account_detail(account: &AccountRecord) -> String {
 
 impl AppState {
     fn acct_form_email(&self) -> Option<String> {
-        let view = SwitcherView { active: self.active_account.as_ref(), sync_status: self.sync_status.as_ref() };
-        view.display_email().or_else(|| self.active_account.as_ref().and_then(|a| a.email.clone()))
+        let view = SwitcherView {
+            active: self.active_account.as_ref(),
+            sync_status: self.sync_status.as_ref(),
+        };
+        view.display_email()
+            .or_else(|| self.active_account.as_ref().and_then(|a| a.email.clone()))
     }
 
     /// `close()`
@@ -338,7 +416,12 @@ impl AppState {
     }
 
     pub fn acct_toggle(&mut self, cx: &mut Context<Self>) {
-        if self.account_panel.closed_at.take().is_some_and(|t| t.elapsed().as_millis() < 400) {
+        if self
+            .account_panel
+            .closed_at
+            .take()
+            .is_some_and(|t| t.elapsed().as_millis() < 400)
+        {
             return;
         }
         if self.account_panel_open {
@@ -374,7 +457,12 @@ impl AppState {
     }
 
     /// Runs a profile handler; closes the panel when it succeeds.
-    fn acct_run(&mut self, task: gpui::Task<Result<(), String>>, reset_form: bool, cx: &mut Context<Self>) {
+    fn acct_run(
+        &mut self,
+        task: gpui::Task<Result<(), String>>,
+        reset_form: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.account_panel.busy = true;
         self.account_panel.error = None;
         cx.notify();
@@ -408,7 +496,12 @@ impl AppState {
 
     /// continueSelfhost
     fn acct_continue_selfhost(&mut self, cx: &mut Context<Self>) {
-        let url = self.account_panel.server_url.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+        let url = self
+            .account_panel
+            .server_url
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
         if self.account_panel.busy || url.trim().is_empty() {
             return;
         }
@@ -419,7 +512,9 @@ impl AppState {
             let probe = match crate::selfhost_url::resolve(&url) {
                 Ok(urls) => {
                     let (b, w) = (urls.base_url.clone(), urls.web_url.clone());
-                    bridge::run(async move { api::probe_selfhost(b, w).await }).await.map(|p| (urls, p))
+                    bridge::run(async move { api::probe_selfhost(b, w).await })
+                        .await
+                        .map(|p| (urls, p))
                 }
                 Err(e) => Err(e),
             };
@@ -430,9 +525,16 @@ impl AppState {
                     return;
                 }
             };
-            let resolved =
-                if probe.api_base_url.is_empty() { urls.base_url.clone() } else { probe.api_base_url.clone() };
-            let web = if probe.has_web_ui { probe.web_url.clone().or(urls.web_url.clone()) } else { None };
+            let resolved = if probe.api_base_url.is_empty() {
+                urls.base_url.clone()
+            } else {
+                probe.api_base_url.clone()
+            };
+            let web = if probe.has_web_ui {
+                probe.web_url.clone().or(urls.web_url.clone())
+            } else {
+                None
+            };
             let _ = this.update(cx, |this, _| {
                 let ui = &mut this.account_panel;
                 ui.resolved_base = Some(resolved.clone());
@@ -441,11 +543,18 @@ impl AppState {
             });
             if probe.has_web_ui && (probe.web_url.is_some() || urls.web_url.is_some()) {
                 let Some(web) = web else {
-                    let _ = this.update(cx, |this, cx| this.acct_fail("Web UI URL missing.".into(), cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.acct_fail("Web UI URL missing.".into(), cx)
+                    });
                     return;
                 };
                 let _ = this.update(cx, |this, cx| {
-                    let task = this.connect_selfhost_browser(probe.instance_name.clone(), resolved, web, cx);
+                    let task = this.connect_selfhost_browser(
+                        probe.instance_name.clone(),
+                        resolved,
+                        web,
+                        cx,
+                    );
                     this.acct_run(task, true, cx);
                 });
                 return;
@@ -461,9 +570,15 @@ impl AppState {
     /// finishSelfhost
     fn acct_finish_selfhost(&mut self, cx: &mut Context<Self>) {
         let ui = &self.account_panel;
-        let (Some(base), Some(name)) = (ui.resolved_base.clone(), ui.instance_name.clone()) else { return };
+        let (Some(base), Some(name)) = (ui.resolved_base.clone(), ui.instance_name.clone()) else {
+            return;
+        };
         let email = ui.email.as_ref().map(|e| value(e, cx)).unwrap_or_default();
-        let password = ui.password.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+        let password = ui
+            .password
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
         if ui.busy || email.trim().is_empty() || password.is_empty() {
             return;
         }
@@ -474,7 +589,9 @@ impl AppState {
 
     /// finishReauth
     fn acct_finish_reauth(&mut self, cx: &mut Context<Self>) {
-        let Some(active) = self.active_account.clone() else { return };
+        let Some(active) = self.active_account.clone() else {
+            return;
+        };
         if self.account_panel.busy {
             return;
         }
@@ -484,9 +601,23 @@ impl AppState {
                 self.handle_sign_in_for_sync(cx);
                 return;
             }
-            let typed = self.account_panel.email.as_ref().map(|e| value(e, cx).trim().to_string()).unwrap_or_default();
-            let email = if typed.is_empty() { self.acct_form_email().unwrap_or_default() } else { typed };
-            let password = self.account_panel.password.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+            let typed = self
+                .account_panel
+                .email
+                .as_ref()
+                .map(|e| value(e, cx).trim().to_string())
+                .unwrap_or_default();
+            let email = if typed.is_empty() {
+                self.acct_form_email().unwrap_or_default()
+            } else {
+                typed
+            };
+            let password = self
+                .account_panel
+                .password
+                .as_ref()
+                .map(|e| value(e, cx))
+                .unwrap_or_default();
             if email.is_empty() || password.is_empty() {
                 return;
             }
@@ -536,7 +667,12 @@ impl AppState {
     }
 
     /// The `#azalea-account-switcher-panel` portal.
-    pub fn render_account_panel(&mut self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_account_panel(
+        &mut self,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         // `azalea-browser-login`: a change clears the one-time code.
         let waiting = api::is_browser_login_pending();
         if waiting != self.account_panel.browser_waiting {
@@ -552,18 +688,42 @@ impl AppState {
         let t = cx.az().clone();
 
         // Fields (created once, kept across steps like React state).
-        let server = acct_input(&mut self.account_panel.server_url, false, "https://azalea.example.com", window, cx, |this, cx| {
-            this.acct_continue_selfhost(cx)
-        });
-        let email = acct_input(&mut self.account_panel.email, false, "admin@example.com", window, cx, |_, _| {});
-        let password = acct_input(&mut self.account_panel.password, true, "••••••••", window, cx, |this, cx| {
-            match this.account_panel.step {
+        let server = acct_input(
+            &mut self.account_panel.server_url,
+            false,
+            "https://azalea.example.com",
+            window,
+            cx,
+            |this, cx| this.acct_continue_selfhost(cx),
+        );
+        let email = acct_input(
+            &mut self.account_panel.email,
+            false,
+            "admin@example.com",
+            window,
+            cx,
+            |_, _| {},
+        );
+        let password = acct_input(
+            &mut self.account_panel.password,
+            true,
+            "••••••••",
+            window,
+            cx,
+            |this, cx| match this.account_panel.step {
                 AddStep::SelfhostLogin => this.acct_finish_selfhost(cx),
                 AddStep::Reauth => this.acct_finish_reauth(cx),
                 _ => {}
-            }
-        });
-        let code = acct_input(&mut self.account_panel.browser_code, false, "One-time sign-in code", window, cx, |_, _| {});
+            },
+        );
+        let code = acct_input(
+            &mut self.account_panel.browser_code,
+            false,
+            "One-time sign-in code",
+            window,
+            cx,
+            |_, _| {},
+        );
 
         // Pending field updates.
         let ui = &mut self.account_panel;
@@ -586,8 +746,20 @@ impl AppState {
         let step = self.account_panel.step;
         // The reauth fields have no placeholders in the web form.
         let reauth = step == AddStep::Reauth;
-        email.update(cx, |s, cx| s.set_placeholder(if reauth { "" } else { "admin@example.com" }, window, cx));
-        password.update(cx, |s, cx| s.set_placeholder(if reauth { "" } else { "••••••••" }, window, cx));
+        email.update(cx, |s, cx| {
+            s.set_placeholder(if reauth { "" } else { "admin@example.com" }, window, cx)
+        });
+        password.update(cx, |s, cx| {
+            s.set_placeholder(
+                if reauth {
+                    ""
+                } else {
+                    "••••••••"
+                },
+                window,
+                cx,
+            )
+        });
         if self.account_panel.autofocus {
             let target = match step {
                 AddStep::Selfhost => Some(server.clone()),
@@ -603,19 +775,35 @@ impl AppState {
             }
         }
 
-        let view = SwitcherView { active: self.active_account.as_ref(), sync_status: self.sync_status.as_ref() };
+        let view = SwitcherView {
+            active: self.active_account.as_ref(),
+            sync_status: self.sync_status.as_ref(),
+        };
         let needs_auth = view.needs_auth();
         let disconnected = view.auth_disconnected();
         let form_email = self.acct_form_email();
         let busy = self.account_panel.busy;
         let error = self.account_panel.error.clone();
         let active = self.active_account.clone();
-        let active_label = active.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| "this profile".into());
+        let active_label = active
+            .as_ref()
+            .map(|a| a.label.clone())
+            .unwrap_or_else(|| "this profile".into());
 
         let field = |state: &Entity<InputState>, window: &Window, cx: &App| {
-            field_frame(state, window, cx).px_3().py_2().text_xs_tw().child(input_slot(bare_input(state, false).text_xs_tw()))
+            field_frame(state, window, cx)
+                .px_3()
+                .py_2()
+                .text_xs_tw()
+                .child(input_slot(bare_input(state, false).text_xs_tw()))
         };
-        let field_label = |text: &'static str| div().text_px(10.).medium().text_color(t.text_muted).child(text);
+        let field_label = |text: &'static str| {
+            div()
+                .text_px(10.)
+                .medium()
+                .text_color(t.text_muted)
+                .child(text)
+        };
         let error_el = |pad: bool| {
             error.clone().map(|e| {
                 div()
@@ -641,9 +829,15 @@ impl AppState {
                 }))
                 .child(icon(IconName::ArrowLeft).size(14.))
         };
-        let heading = |text: &'static str| div().text_xs_tw().medium().text_color(t.text).child(text);
+        let heading =
+            |text: &'static str| div().text_xs_tw().medium().text_color(t.text).child(text);
         let primary = |id: &'static str, label: SharedString, disabled: bool| {
-            button(id).home_primary().xs().w_full().disabled(disabled).label(label)
+            button(id)
+                .home_primary()
+                .xs()
+                .w_full()
+                .disabled(disabled)
+                .label(label)
         };
 
         let body: AnyElement = if waiting {
@@ -718,7 +912,9 @@ impl AppState {
                                 .px_1p5()
                                 .text_px(10.)
                                 .text_color(t.text_muted)
-                                .child("Import hosts and keys from another profile into the active one."),
+                                .child(
+                                "Import hosts and keys from another profile into the active one.",
+                            ),
                         )
                         .child(
                             div()
@@ -742,11 +938,17 @@ impl AppState {
                                         .text_color(t.text_secondary)
                                         .when(busy, |d| d.opacity(0.5))
                                         .when(!busy, |d| {
-                                            d.hover(move |s| s.bg(t.bg_card_hover)).on_click(cx.listener(
-                                                move |this, _, _, cx| this.acct_copy_from(id.clone(), cx),
-                                            ))
+                                            d.hover(move |s| s.bg(t.bg_card_hover)).on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.acct_copy_from(id.clone(), cx)
+                                                }),
+                                            )
                                         })
-                                        .child(div().text_color(t.text_muted).child(kind_icon(&account.kind)))
+                                        .child(
+                                            div()
+                                                .text_color(t.text_muted)
+                                                .child(kind_icon(&account.kind)),
+                                        )
                                         .child(
                                             div()
                                                 .min_w_0()
@@ -792,7 +994,15 @@ impl AppState {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(choice_row("acct-gdrive", provider_icon("google-drive"), "Google Drive", "Temporarily unavailable", true, |_, _| {}, cx))
+                            .child(choice_row(
+                                "acct-gdrive",
+                                provider_icon("google-drive"),
+                                "Google Drive",
+                                "Temporarily unavailable",
+                                true,
+                                |_, _| {},
+                                cx,
+                            ))
                             .child(choice_row(
                                 "acct-onedrive",
                                 provider_icon("onedrive"),
@@ -873,7 +1083,8 @@ impl AppState {
                         .into_any_element()
                 }
                 AddStep::SelfhostLogin => {
-                    let ready = !value(&email, cx).trim().is_empty() && !value(&password, cx).is_empty();
+                    let ready =
+                        !value(&email, cx).trim().is_empty() && !value(&password, cx).is_empty();
                     let ui = &self.account_panel;
                     let name = ui.instance_name.clone().unwrap_or_default();
                     let base = ui.resolved_base.clone();
@@ -929,10 +1140,12 @@ impl AppState {
                     let kind = active.as_ref().map(|a| a.kind.clone());
                     let has_web = active.as_ref().is_some_and(|a| a.web_url.is_some());
                     let sign_in_browser = |id: &'static str, cx: &mut Context<Self>| {
-                        primary(id, "Sign in with browser".into(), busy).on_click(cx.listener(|this, _, _, cx| {
-                            this.acct_close(cx);
-                            this.handle_sign_in_for_sync(cx);
-                        }))
+                        primary(id, "Sign in with browser".into(), busy).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.acct_close(cx);
+                                this.handle_sign_in_for_sync(cx);
+                            },
+                        ))
                     };
                     let mut col = div()
                         .flex()
@@ -952,7 +1165,9 @@ impl AppState {
                                 .text_px(11.)
                                 .line_height(gpui::relative(1.625))
                                 .text_color(t.text_muted)
-                                .child(format!("Account on {active_label} was disconnected. Sign in again.")),
+                                .child(format!(
+                                    "Account on {active_label} was disconnected. Sign in again."
+                                )),
                         );
                     col = match kind {
                         Some(AccountKind::Selfhost) if has_web => col.child(sign_in_browser("acct-reauth-browser", cx)),
@@ -985,7 +1200,9 @@ impl AppState {
                     };
                     col.into_any_element()
                 }
-                AddStep::Menu => self.render_account_menu(needs_auth, disconnected, busy, error.clone(), cx),
+                AddStep::Menu => {
+                    self.render_account_menu(needs_auth, disconnected, busy, error.clone(), cx)
+                }
             }
         };
 
@@ -1008,14 +1225,23 @@ impl AppState {
             .bg(t.bg_panel)
             .shadow_lg()
             .on_mouse_down_out(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                if this.account_panel.trigger_bounds.get().is_some_and(|tb| tb.contains(&ev.position)) {
+                if this
+                    .account_panel
+                    .trigger_bounds
+                    .get()
+                    .is_some_and(|tb| tb.contains(&ev.position))
+                {
                     return;
                 }
                 this.account_panel.closed_at = Some(Instant::now());
                 this.acct_close(cx);
             }))
             .child(body);
-        Some(deferred(anchored().anchor(anchor).position(pos).child(panel)).with_priority(3).into_any_element())
+        Some(
+            deferred(anchored().anchor(anchor).position(pos).child(panel))
+                .with_priority(3)
+                .into_any_element(),
+        )
     }
 
     fn render_account_menu(
@@ -1029,9 +1255,15 @@ impl AppState {
         let t = cx.az().clone();
         let warn = warning_color();
         let active = self.active_account.clone();
-        let active_label = active.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| "this profile".into());
+        let active_label = active
+            .as_ref()
+            .map(|a| a.label.clone())
+            .unwrap_or_else(|| "this profile".into());
         let accounts = self.accounts.clone();
-        let offline_count = accounts.iter().filter(|a| a.kind == AccountKind::Offline).count();
+        let offline_count = accounts
+            .iter()
+            .filter(|a| a.kind == AccountKind::Offline)
+            .count();
         let total = accounts.len();
 
         let banner = needs_auth.then(|| {
@@ -1072,12 +1304,17 @@ impl AppState {
 
         let rows = accounts.into_iter().map(|account| {
             let is_active = active.as_ref().is_some_and(|a| a.id == account.id);
-            let can_remove = total > 1 && (account.kind != AccountKind::Offline || offline_count > 1);
+            let can_remove =
+                total > 1 && (account.kind != AccountKind::Offline || offline_count > 1);
             let show_warn = is_active && needs_auth;
             let id = account.id.clone();
             let id2 = account.id.clone();
             let detail = if show_warn {
-                if disconnected { "Disconnected".to_string() } else { "Sign in".to_string() }
+                if disconnected {
+                    "Disconnected".to_string()
+                } else {
+                    "Sign in".to_string()
+                }
             } else {
                 account_detail(&account)
             };
@@ -1100,10 +1337,15 @@ impl AppState {
                         .py_2()
                         .text_color(t.text_secondary)
                         .when(!busy && !is_active, |d| {
-                            d.hover(move |s| s.bg(t.bg_card_hover))
-                                .on_click(cx.listener(move |this, _, _, cx| this.acct_switch(id.clone(), cx)))
+                            d.hover(move |s| s.bg(t.bg_card_hover)).on_click(
+                                cx.listener(move |this, _, _, cx| this.acct_switch(id.clone(), cx)),
+                            )
                         })
-                        .child(div().text_color(t.text_muted).child(kind_icon(&account.kind)))
+                        .child(
+                            div()
+                                .text_color(t.text_muted)
+                                .child(kind_icon(&account.kind)),
+                        )
                         .child(
                             div()
                                 .min_w_0()
@@ -1117,7 +1359,11 @@ impl AppState {
                                         .medium()
                                         .text_color(t.text)
                                         .child(div().truncate().child(account.label.clone()))
-                                        .when(show_warn, |d| d.child(icon(IconName::AlertTriangle).size(12.).color(warn))),
+                                        .when(show_warn, |d| {
+                                            d.child(
+                                                icon(IconName::AlertTriangle).size(12.).color(warn),
+                                            )
+                                        }),
                                 )
                                 .child(
                                     div()
@@ -1128,7 +1374,9 @@ impl AppState {
                                         .child(detail),
                                 ),
                         )
-                        .when(is_active && !show_warn, |d| d.child(icon(IconName::Check).size(14.).color(t.accent))),
+                        .when(is_active && !show_warn, |d| {
+                            d.child(icon(IconName::Check).size(14.).color(t.accent))
+                        }),
                 )
                 .when(can_remove, |d| {
                     d.child(
@@ -1152,24 +1400,28 @@ impl AppState {
                 })
         });
 
-        let footer_item = |id: &'static str, name: IconName, label: &'static str, color: gpui::Hsla| {
-            div()
-                .id(id)
-                .flex()
-                .w_full()
-                .items_center()
-                .gap_2p5()
-                .px_3()
-                .py_2()
-                .text_xs_tw()
-                .text_color(color)
-                .hover(move |s| s.bg(t.bg_card_hover))
-                .child(icon(name).size(14.))
-                .child(label)
-        };
-        let selfhost_no_web =
-            active.as_ref().is_some_and(|a| a.kind == AccountKind::Selfhost && a.web_url.is_none());
-        let not_offline = active.as_ref().is_some_and(|a| a.kind != AccountKind::Offline);
+        let footer_item =
+            |id: &'static str, name: IconName, label: &'static str, color: gpui::Hsla| {
+                div()
+                    .id(id)
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .gap_2p5()
+                    .px_3()
+                    .py_2()
+                    .text_xs_tw()
+                    .text_color(color)
+                    .hover(move |s| s.bg(t.bg_card_hover))
+                    .child(icon(name).size(14.))
+                    .child(label)
+            };
+        let selfhost_no_web = active
+            .as_ref()
+            .is_some_and(|a| a.kind == AccountKind::Selfhost && a.web_url.is_none());
+        let not_offline = active
+            .as_ref()
+            .is_some_and(|a| a.kind != AccountKind::Offline);
 
         div()
             .children(banner)
@@ -1180,7 +1432,14 @@ impl AppState {
                     .overflow_y_scroll()
                     .py_1p5()
                     .children(rows)
-                    .children(error.map(|e| div().px_3().pb_1().text_px(11.).text_color(t.danger).child(e))),
+                    .children(error.map(|e| {
+                        div()
+                            .px_3()
+                            .pb_1()
+                            .text_px(11.)
+                            .text_color(t.danger)
+                            .child(e)
+                    })),
             )
             .child(
                 div()
@@ -1189,26 +1448,44 @@ impl AppState {
                     .py_1p5()
                     .child(
                         footer_item("acct-add", IconName::Plus, "Add account", t.text_secondary)
-                            .on_click(cx.listener(|this, _, _, cx| this.acct_step(AddStep::Choose, cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.acct_step(AddStep::Choose, cx)),
+                            ),
                     )
                     .when(total > 1, |d| {
                         d.child(
-                            footer_item("acct-copy", IconName::Copy, "Copy data from profile", t.text_secondary)
-                                .on_click(cx.listener(|this, _, _, cx| this.acct_step(AddStep::CopyFrom, cx))),
+                            footer_item(
+                                "acct-copy",
+                                IconName::Copy,
+                                "Copy data from profile",
+                                t.text_secondary,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.acct_step(AddStep::CopyFrom, cx)),
+                            ),
                         )
                     })
                     .child(
-                        footer_item("acct-manage", IconName::User, "Account settings", t.text_secondary).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.acct_close(cx);
-                                this.open_settings_focus("sync", cx);
-                            }),
-                        ),
+                        footer_item(
+                            "acct-manage",
+                            IconName::User,
+                            "Account settings",
+                            t.text_secondary,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.acct_close(cx);
+                            this.open_settings_focus("sync", cx);
+                        })),
                     )
                     .when(disconnected && not_offline, |d| {
                         d.child(
-                            footer_item("acct-reconnect", IconName::AlertTriangle, "Reconnect", warn)
-                                .on_click(cx.listener(|this, _, _, cx| this.acct_open_reauth(cx))),
+                            footer_item(
+                                "acct-reconnect",
+                                IconName::AlertTriangle,
+                                "Reconnect",
+                                warn,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.acct_open_reauth(cx))),
                         )
                     })
                     .when(!disconnected && needs_auth, |d| {
@@ -1218,8 +1495,19 @@ impl AppState {
                                     .home_primary()
                                     .xs()
                                     .w_full()
-                                    .icon(if selfhost_no_web { IconName::Server } else { IconName::Globe }, 14.)
-                                    .label(if selfhost_no_web { "Connect account" } else { "Sign in with browser" })
+                                    .icon(
+                                        if selfhost_no_web {
+                                            IconName::Server
+                                        } else {
+                                            IconName::Globe
+                                        },
+                                        14.,
+                                    )
+                                    .label(if selfhost_no_web {
+                                        "Connect account"
+                                    } else {
+                                        "Sign in with browser"
+                                    })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if selfhost_no_web {
                                             this.acct_open_reauth(cx);
@@ -1237,7 +1525,10 @@ impl AppState {
 }
 
 fn provider_icon(file: &'static str) -> AnyElement {
-    gpui::img(SharedString::from(format!("provider-icons/{file}.svg"))).size(px(16.)).flex_none().into_any_element()
+    gpui::img(SharedString::from(format!("provider-icons/{file}.svg")))
+        .size(px(16.))
+        .flex_none()
+        .into_any_element()
 }
 
 /// `ChoiceRow`
@@ -1262,7 +1553,8 @@ fn choice_row(
         .py_2()
         .when(disabled, |d| d.opacity(0.5))
         .when(!disabled, |d| {
-            d.hover(move |s| s.bg(t.bg_card_hover)).on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+            d.hover(move |s| s.bg(t.bg_card_hover))
+                .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
         })
         .child(
             div()
@@ -1281,7 +1573,12 @@ fn choice_row(
                 .min_w_0()
                 .flex_1()
                 .child(div().text_xs_tw().medium().text_color(t.text).child(title))
-                .child(div().text_px(10.).text_color(t.text_muted).child(description)),
+                .child(
+                    div()
+                        .text_px(10.)
+                        .text_color(t.text_muted)
+                        .child(description),
+                ),
         )
         .into_any_element()
 }
@@ -1297,7 +1594,11 @@ fn acct_input(
     if let Some(e) = slot {
         return e.clone();
     }
-    let e = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(masked));
+    let e = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .masked(masked)
+    });
     cx.subscribe(&e, move |this, _, ev: &InputEvent, cx| match ev {
         InputEvent::PressEnter { .. } => on_enter(this, cx),
         InputEvent::Change => cx.notify(),

@@ -9,7 +9,6 @@ use serde_json::Value;
 use crate::api::{self, AccountKind, SyncStatus};
 use crate::app::AppState;
 use crate::bridge;
-use azalea_core::host::AppHandle;
 use crate::components::account_switcher::plan_badge;
 use crate::components::sync_resolution;
 use crate::theme::{self, rgba8, ActiveAz};
@@ -19,6 +18,7 @@ use crate::ui::icon::{icon, IconName};
 use crate::ui::overlay::backdrop;
 use crate::ui::style::{r, Tw};
 use crate::util::mask_email;
+use azalea_core::host::AppHandle;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Busy {
@@ -76,30 +76,49 @@ fn sync_state_label(s: &SyncStatus) -> &'static str {
         return "Storage full - upload blocked";
     }
     if !s.unlocked {
-        return if s.vault_exists == Some(false) { "No remote vault" } else { "Locked" };
+        return if s.vault_exists == Some(false) {
+            "No remote vault"
+        } else {
+            "Locked"
+        };
     }
     if s.remote_version.is_some_and(|v| v > s.last_synced_version) {
         return "Remote has newer changes";
     }
-    if s.local_estimated_bytes.is_some_and(|b| b != s.cloud_used_bytes) {
+    if s.local_estimated_bytes
+        .is_some_and(|b| b != s.cloud_used_bytes)
+    {
         return "Local changes pending";
     }
     "In sync"
 }
 
 fn clean(err: &str) -> String {
-    err.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or_else(|| err.to_string())
+    err.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or_else(|| err.to_string())
 }
 
 /// runPreview: the preview, or the notice/error it ends with.
-async fn preview_step(core: &AppHandle, settings: Value, storage_blocked: bool, after: &mut After) -> Result<(), String> {
+async fn preview_step(
+    core: &AppHandle,
+    settings: Value,
+    storage_blocked: bool,
+    after: &mut After,
+) -> Result<(), String> {
     if storage_blocked {
-        after.error = Some("Vault is full. Remove hosts or keys on this device, then try again.".into());
+        after.error =
+            Some("Vault is full. Remove hosts or keys on this device, then try again.".into());
         return Ok(());
     }
     let next = api::sync_preview(core, settings).await?;
     match next["status"].as_str() {
-        Some("in_sync") => after.notice = Some(format!("Already in sync (v{}).", next["version"].as_i64().unwrap_or(0))),
+        Some("in_sync") => {
+            after.notice = Some(format!(
+                "Already in sync (v{}).",
+                next["version"].as_i64().unwrap_or(0)
+            ))
+        }
         Some("push" | "pull" | "conflict") => after.preview = Some(next),
         _ => {}
     }
@@ -126,8 +145,13 @@ impl AppState {
     }
 
     /// The web's `run(kind, action)`: busy, clear messages, act, then reload the status.
-    fn sync_ui_run<F, Fut>(&mut self, kind: Busy, first_notice: Option<&str>, action: F, cx: &mut Context<Self>)
-    where
+    fn sync_ui_run<F, Fut>(
+        &mut self,
+        kind: Busy,
+        first_notice: Option<&str>,
+        action: F,
+        cx: &mut Context<Self>,
+    ) where
         F: FnOnce(AppHandle, Value, bool) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<After, String>> + Send + 'static,
     {
@@ -178,7 +202,10 @@ impl AppState {
     }
 
     fn sync_ui_browser_login(&mut self, cx: &mut Context<Self>) {
-        let personal = self.active_account.as_ref().is_some_and(|a| a.kind.is_personal_cloud());
+        let personal = self
+            .active_account
+            .as_ref()
+            .is_some_and(|a| a.kind.is_personal_cloud());
         self.sync_ui_run(
             Busy::Auth,
             Some("Opening your browser… complete the sign-in there, then return here."),
@@ -188,7 +215,10 @@ impl AppState {
                 } else {
                     api::sync_browser_login(&core).await?;
                 }
-                Ok(After { notice: Some("Signed in.".into()), ..Default::default() })
+                Ok(After {
+                    notice: Some("Signed in.".into()),
+                    ..Default::default()
+                })
             },
             cx,
         );
@@ -196,13 +226,26 @@ impl AppState {
 
     fn sync_ui_password_login(&mut self, cx: &mut Context<Self>) {
         let ui = &self.pages.settings.sync;
-        let typed = ui.login_email.as_ref().map(|e| value(e, cx).trim().to_string()).unwrap_or_default();
+        let typed = ui
+            .login_email
+            .as_ref()
+            .map(|e| value(e, cx).trim().to_string())
+            .unwrap_or_default();
         let email = if typed.is_empty() {
-            self.sync_status.as_ref().and_then(|s| s.email.clone()).unwrap_or_default().trim().to_string()
+            self.sync_status
+                .as_ref()
+                .and_then(|s| s.email.clone())
+                .unwrap_or_default()
+                .trim()
+                .to_string()
         } else {
             typed
         };
-        let password = ui.login_password.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+        let password = ui
+            .login_password
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
         self.sync_ui_run(
             Busy::Auth,
             None,
@@ -211,7 +254,11 @@ impl AppState {
                     return Err("Error: Email and password are required.".into());
                 }
                 api::sync_password_login(&core, email, password).await?;
-                Ok(After { notice: Some("Signed in.".into()), clear: true, ..Default::default() })
+                Ok(After {
+                    notice: Some("Signed in.".into()),
+                    clear: true,
+                    ..Default::default()
+                })
             },
             cx,
         );
@@ -219,8 +266,16 @@ impl AppState {
 
     fn sync_ui_setup(&mut self, cx: &mut Context<Self>) {
         let ui = &self.pages.settings.sync;
-        let pass = ui.passphrase.as_ref().map(|e| value(e, cx)).unwrap_or_default();
-        let confirm = ui.passphrase_confirm.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+        let pass = ui
+            .passphrase
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
+        let confirm = ui
+            .passphrase_confirm
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
         self.sync_ui_run(
             Busy::Setup,
             None,
@@ -245,7 +300,11 @@ impl AppState {
 
     fn sync_ui_unlock(&mut self, cx: &mut Context<Self>) {
         let ui = &self.pages.settings.sync;
-        let secret = ui.passphrase.as_ref().map(|e| value(e, cx)).unwrap_or_default();
+        let secret = ui
+            .passphrase
+            .as_ref()
+            .map(|e| value(e, cx))
+            .unwrap_or_default();
         let recovery = ui.use_recovery;
         self.sync_ui_run(
             Busy::Unlock,
@@ -256,7 +315,11 @@ impl AppState {
                 } else {
                     api::sync_unlock(&core, Some(secret), None).await?;
                 }
-                let mut after = After { notice: Some("Vault unlocked.".into()), clear: true, ..Default::default() };
+                let mut after = After {
+                    notice: Some("Vault unlocked.".into()),
+                    clear: true,
+                    ..Default::default()
+                };
                 preview_step(&core, settings, blocked, &mut after).await?;
                 Ok(after)
             },
@@ -312,21 +375,29 @@ impl AppState {
                         let version = outcome["version"].as_i64().unwrap_or(0);
                         match outcome["status"].as_str() {
                             Some("in_sync") => {
-                                this.pages.settings.sync.notice = Some(format!("Already in sync (v{version})."))
+                                this.pages.settings.sync.notice =
+                                    Some(format!("Already in sync (v{version})."))
                             }
                             Some("pushed") => {
-                                this.pages.settings.sync.notice = Some(format!("Local changes uploaded (v{version})."))
+                                this.pages.settings.sync.notice =
+                                    Some(format!("Local changes uploaded (v{version})."))
                             }
                             Some("pulled") => {
                                 // onVaultApplied, then onDataRefresh.
                                 this.refresh_sync_data(cx);
-                                let settings = outcome.get("settings").cloned().filter(|v| !v.is_null());
-                                crate::settings_export::apply_imported_settings(settings.as_ref(), cx);
+                                let settings =
+                                    outcome.get("settings").cloned().filter(|v| !v.is_null());
+                                crate::settings_export::apply_imported_settings(
+                                    settings.as_ref(),
+                                    cx,
+                                );
                                 this.refresh_sync_data(cx);
-                                this.pages.settings.sync.notice = Some(format!("Cloud vault downloaded (v{version})."));
+                                this.pages.settings.sync.notice =
+                                    Some(format!("Cloud vault downloaded (v{version})."));
                             }
                             Some("conflict") => {
-                                this.pages.settings.sync.error = Some("Sync conflict - choose which version to keep.".into())
+                                this.pages.settings.sync.error =
+                                    Some("Sync conflict - choose which version to keep.".into())
                             }
                             _ => {}
                         }
@@ -350,7 +421,9 @@ impl AppState {
     }
 
     fn sync_ui_copy_recovery(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.pages.settings.sync.recovery_key.clone() else { return };
+        let Some(key) = self.pages.settings.sync.recovery_key.clone() else {
+            return;
+        };
         cx.write_to_clipboard(ClipboardItem::new_string(key));
         let ui = &mut self.pages.settings.sync;
         ui.recovery_copied = true;
@@ -358,7 +431,9 @@ impl AppState {
         let seq = ui.copy_seq;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.pages.settings.sync.copy_seq == seq {
                     this.pages.settings.sync.recovery_copied = false;
@@ -388,7 +463,11 @@ fn field(input: &Entity<InputState>, mono: bool, cx: &gpui::App) -> gpui::Div {
         .child(input_slot(bare_input(input, mono)))
 }
 
-fn on_enter(input: &Entity<InputState>, f: fn(&mut AppState, &mut Context<AppState>), cx: &mut Context<AppState>) {
+fn on_enter(
+    input: &Entity<InputState>,
+    f: fn(&mut AppState, &mut Context<AppState>),
+    cx: &mut Context<AppState>,
+) {
     cx.subscribe(input, move |this, _, ev: &InputEvent, cx| {
         if let InputEvent::PressEnter { .. } = ev {
             f(this, cx);
@@ -415,10 +494,21 @@ fn storage_panel(status: &SyncStatus, kind: Option<&AccountKind>, cx: &gpui::App
     let device = (status.unlocked)
         .then_some(status.local_estimated_bytes)
         .flatten()
-        .map(|b| div().text_xs_tw().text_color(t.text_muted).child(format!("This device (estimated): {}", fmt_bytes(b))));
+        .map(|b| {
+            div()
+                .text_xs_tw()
+                .text_color(t.text_muted)
+                .child(format!("This device (estimated): {}", fmt_bytes(b)))
+        });
     if kind.is_some_and(|k| k.is_personal_cloud()) || status.plan == "personal" {
         return frame
-            .child(div().text_xs_tw().medium().text_color(t.text).child("Personal cloud storage"))
+            .child(
+                div()
+                    .text_xs_tw()
+                    .medium()
+                    .text_color(t.text)
+                    .child("Personal cloud storage"),
+            )
             .child(div().text_xs_tw().text_color(t.text_muted).child(
                 "Encrypted vault in your own Drive / OneDrive / Dropbox. No Azalea plan limit.",
             ))
@@ -427,7 +517,11 @@ fn storage_panel(status: &SyncStatus, kind: Option<&AccountKind>, cx: &gpui::App
     }
     let used = status.cloud_used_bytes;
     let limit = status.storage_limit_bytes;
-    let pct = if limit > 0 { ((used as f64 / limit as f64) * 100.).round().min(100.) as f32 } else { 0. };
+    let pct = if limit > 0 {
+        ((used as f64 / limit as f64) * 100.).round().min(100.) as f32
+    } else {
+        0.
+    };
     let amber = theme::css("#fbbf24");
     let mut out = frame
         .child(
@@ -436,27 +530,52 @@ fn storage_panel(status: &SyncStatus, kind: Option<&AccountKind>, cx: &gpui::App
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(div().text_xs_tw().medium().text_color(t.text).child("Vault storage"))
-                .children(plan_badge(&status.plan, Some(&status.plan_name), Some(&status.role), false, cx)),
-        )
-        .child(
-            div().mt_2().h(r(0.375)).w_full().rounded_full().bg(rgba8(255, 255, 255, 0.08)).child(
-                div()
-                    .h_full()
-                    .rounded_full()
-                    .w(gpui::relative(pct / 100.))
-                    .bg(if status.storage_blocked { amber } else { t.accent }),
-            ),
+                .child(
+                    div()
+                        .text_xs_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child("Vault storage"),
+                )
+                .children(plan_badge(
+                    &status.plan,
+                    Some(&status.plan_name),
+                    Some(&status.role),
+                    false,
+                    cx,
+                )),
         )
         .child(
             div()
-                .text_xs_tw()
-                .text_color(t.text_muted)
-                .child(format!("{} / {} on this instance", fmt_bytes(used), fmt_bytes(limit))),
+                .mt_2()
+                .h(r(0.375))
+                .w_full()
+                .rounded_full()
+                .bg(rgba8(255, 255, 255, 0.08))
+                .child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .w(gpui::relative(pct / 100.))
+                        .bg(if status.storage_blocked {
+                            amber
+                        } else {
+                            t.accent
+                        }),
+                ),
         )
+        .child(div().text_xs_tw().text_color(t.text_muted).child(format!(
+            "{} / {} on this instance",
+            fmt_bytes(used),
+            fmt_bytes(limit)
+        )))
         .children(device);
     if status.storage_blocked {
-        let plan = if status.plan_name.is_empty() { status.plan.clone() } else { status.plan_name.clone() };
+        let plan = if status.plan_name.is_empty() {
+            status.plan.clone()
+        } else {
+            status.plan_name.clone()
+        };
         out = out.child(div().text_xs_tw().text_color(amber).child(format!(
             "Your vault is too large for the {plan} plan. Remove hosts or keys locally, then sync again."
         )));
@@ -464,9 +583,16 @@ fn storage_panel(status: &SyncStatus, kind: Option<&AccountKind>, cx: &gpui::App
     out.into_any_element()
 }
 
-pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub(super) fn render(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
-    if state.sync_status.is_none() && state.pages.settings.sync.busy.is_none() && state.pages.settings.sync.error.is_none() {
+    if state.sync_status.is_none()
+        && state.pages.settings.sync.busy.is_none()
+        && state.pages.settings.sync.error.is_none()
+    {
         state.sync_ui_refresh_status(cx);
     }
     let auto_sync = crate::prefs::auto_sync();
@@ -480,7 +606,11 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     let password_input = match ui.login_password.clone() {
         Some(p) => p,
         None => {
-            let p = cx.new(|cx| InputState::new(window, cx).placeholder("Password").masked(true));
+            let p = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Password")
+                    .masked(true)
+            });
             on_enter(&p, |this, cx| this.sync_ui_password_login(cx), cx);
             state.pages.settings.sync.login_password = Some(p.clone());
             p
@@ -490,11 +620,17 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     let pass_input = match ui.passphrase.clone() {
         Some(p) => p,
         None => {
-            let p = cx.new(|cx| InputState::new(window, cx).placeholder("Master passphrase").masked(true));
+            let p = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Master passphrase")
+                    .masked(true)
+            });
             cx.subscribe(&p, |this: &mut AppState, s, ev: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     // Only the unlock field submits on Enter, and only with a value.
-                    let unlocking = this.sync_status.as_ref().is_some_and(|st| st.logged_in && st.vault_exists != Some(false) && !st.unlocked);
+                    let unlocking = this.sync_status.as_ref().is_some_and(|st| {
+                        st.logged_in && st.vault_exists != Some(false) && !st.unlocked
+                    });
                     if unlocking && !s.read(cx).value().is_empty() {
                         this.sync_ui_unlock(cx);
                     }
@@ -508,7 +644,13 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     let ui = &mut state.pages.settings.sync;
     let confirm_input = ui
         .passphrase_confirm
-        .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder("Confirm passphrase").masked(true)))
+        .get_or_insert_with(|| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Confirm passphrase")
+                    .masked(true)
+            })
+        })
         .clone();
 
     if std::mem::take(&mut state.pages.settings.sync.clear_inputs) {
@@ -522,7 +664,12 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     if server_email.is_some() && state.pages.settings.sync.seen_email != server_email {
         state.pages.settings.sync.seen_email = server_email.clone();
         if value(&email_input, cx).is_empty() {
-            set_value(&email_input, server_email.clone().unwrap_or_default(), window, cx);
+            set_value(
+                &email_input,
+                server_email.clone().unwrap_or_default(),
+                window,
+                cx,
+            );
         }
     }
 
@@ -541,7 +688,10 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
         _ => "Local",
     };
     let profile_card = |cx: &gpui::App| {
-        let email = account.as_ref().and_then(|a| a.email.clone()).or_else(|| status.as_ref().and_then(|s| s.email.clone()));
+        let email = account
+            .as_ref()
+            .and_then(|a| a.email.clone())
+            .or_else(|| status.as_ref().and_then(|s| s.email.clone()));
         let mut sub = kind_title.to_string();
         if let Some(e) = email.filter(|e| !e.is_empty()) {
             sub.push_str(&format!(" · {}", mask_email(&e)));
@@ -554,13 +704,40 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                     .text_sm_tw()
                     .medium()
                     .text_color(t.text)
-                    .child(account.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| kind_title.to_string())),
+                    .child(
+                        account
+                            .as_ref()
+                            .map(|a| a.label.clone())
+                            .unwrap_or_else(|| kind_title.to_string()),
+                    ),
             )
-            .child(div().mt(r(0.125)).truncate().text_px(11.).text_color(t.text_muted).child(sub));
+            .child(
+                div()
+                    .mt(r(0.125))
+                    .truncate()
+                    .text_px(11.)
+                    .text_color(t.text_muted)
+                    .child(sub),
+            );
         if kind == Some(AccountKind::Selfhost) {
-            if let Some(base) = account.as_ref().and_then(|a| a.base_url.clone()).filter(|b| !b.is_empty()) {
-                let shown = base.strip_prefix("https://").or_else(|| base.strip_prefix("http://")).unwrap_or(&base).to_string();
-                left = left.child(div().mt(r(0.125)).truncate().text_px(11.).text_color(t.text_muted).child(shown));
+            if let Some(base) = account
+                .as_ref()
+                .and_then(|a| a.base_url.clone())
+                .filter(|b| !b.is_empty())
+            {
+                let shown = base
+                    .strip_prefix("https://")
+                    .or_else(|| base.strip_prefix("http://"))
+                    .unwrap_or(&base)
+                    .to_string();
+                left = left.child(
+                    div()
+                        .mt(r(0.125))
+                        .truncate()
+                        .text_px(11.)
+                        .text_color(t.text_muted)
+                        .child(shown),
+                );
             }
         }
         let badge = status
@@ -574,7 +751,16 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
             .py(r(0.625))
             .border_color(t.border_subtle)
             .bg(t.bg_base)
-            .child(div().flex().flex_wrap().items_center().justify_between().gap_2().child(left).children(badge))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(left)
+                    .children(badge),
+            )
     };
     let muted_sm = |s: &'static str| div().text_sm_tw().text_color(t.text_muted).child(s);
     let muted_xs = |s: &'static str| div().text_xs_tw().text_color(t.text_muted).child(s);
@@ -816,7 +1002,13 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
 }
 
 /// Placeholder and masking that change with the step (setup / unlock / recovery key).
-fn set_placeholder_masked(input: &Entity<InputState>, placeholder: &'static str, masked: bool, window: &mut Window, cx: &mut Context<AppState>) {
+fn set_placeholder_masked(
+    input: &Entity<InputState>,
+    placeholder: &'static str,
+    masked: bool,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
     thread_local! {
         static LAST: std::cell::RefCell<std::collections::HashMap<gpui::EntityId, (&'static str, bool)>> = Default::default();
     }
@@ -835,7 +1027,11 @@ fn set_placeholder_masked(input: &Entity<InputState>, placeholder: &'static str,
 }
 
 /// The section's dialogs: the sync preview and the one-time recovery key.
-pub(super) fn dialogs(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+pub(super) fn dialogs(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
     let mut out = Vec::new();
     let t = cx.az().clone();
     let ui = &state.pages.settings.sync;

@@ -55,7 +55,12 @@ pub struct Tracker {
 
 impl Tracker {
     pub fn new(token: &str) -> Self {
-        Self { token: token.to_string(), buffer: String::new(), started: false, output: String::new() }
+        Self {
+            token: token.to_string(),
+            buffer: String::new(),
+            started: false,
+            output: String::new(),
+        }
     }
 
     pub fn push(&mut self, chunk: &str) -> Option<CommandResult> {
@@ -80,8 +85,14 @@ impl Tracker {
             let rest = &self.buffer[at + prefix.len()..];
             let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if !digits.is_empty() && rest[digits.len()..].starts_with('\x07') {
-                self.output = tail(&format!("{}{}", self.output, &self.buffer[..at]), MAX_OUTPUT);
-                return Some(CommandResult { output: self.output.clone(), exit_code: digits.parse().unwrap_or(0) });
+                self.output = tail(
+                    &format!("{}{}", self.output, &self.buffer[..at]),
+                    MAX_OUTPUT,
+                );
+                return Some(CommandResult {
+                    output: self.output.clone(),
+                    exit_code: digits.parse().unwrap_or(0),
+                });
             }
             from = at + prefix.len();
         }
@@ -89,8 +100,16 @@ impl Tracker {
         let keep = self.token.len() + 40;
         let count = self.buffer.chars().count();
         if count > keep {
-            let cut = self.buffer.char_indices().nth(count - keep).map(|(i, _)| i).unwrap_or(0);
-            self.output = tail(&format!("{}{}", self.output, &self.buffer[..cut]), MAX_OUTPUT);
+            let cut = self
+                .buffer
+                .char_indices()
+                .nth(count - keep)
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            self.output = tail(
+                &format!("{}{}", self.output, &self.buffer[..cut]),
+                MAX_OUTPUT,
+            );
             self.buffer = self.buffer[cut..].to_string();
         }
         None
@@ -154,7 +173,9 @@ fn decode_stream(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
 /// Called from `terminal::feed` on the backend thread.
 pub fn tap_output(id: &str, bytes: &[u8]) {
     let mut taps = TAPS.lock();
-    let Some(tap) = taps.as_mut().and_then(|t| t.get_mut(id)) else { return };
+    let Some(tap) = taps.as_mut().and_then(|t| t.get_mut(id)) else {
+        return;
+    };
     if tap.result.is_some() {
         return;
     }
@@ -208,7 +229,11 @@ pub fn prepare(session_id: &str, command: &str, powershell: bool) -> Result<Run,
     let (tx, rx) = mpsc::unbounded();
     let token = format!("azalea_{}", uuid::Uuid::new_v4().simple());
     Ok(Run {
-        abort: AbortHandle { session_id: session_id.to_string(), stopped: Arc::new(AtomicBool::new(false)), wake: tx },
+        abort: AbortHandle {
+            session_id: session_id.to_string(),
+            stopped: Arc::new(AtomicBool::new(false)),
+            wake: tx,
+        },
         session_id: session_id.to_string(),
         command: command.to_string(),
         powershell,
@@ -299,7 +324,9 @@ impl Run {
             }
             if self.disconnected.load(Ordering::Acquire) {
                 drop(status);
-                return Err(CommandError::Failed("Terminal disconnected before command completion.".into()));
+                return Err(CommandError::Failed(
+                    "Terminal disconnected before command completion.".into(),
+                ));
             }
             if self.rx.next().await.is_none() {
                 drop(status);

@@ -4,6 +4,7 @@
 //! name, address, username or command reaches this module, so none can reach
 //! Discord, whatever the setting.
 
+use crate::host::State;
 use discord_rich_presence::{
     activity::{Activity, Assets, Button, Timestamps},
     DiscordIpc, DiscordIpcClient,
@@ -18,7 +19,6 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use crate::host::State;
 
 /// Public ID of the "Azalea" app in the Discord Developer Portal.
 /// A fork can point at its own app with AZALEA_DISCORD_CLIENT_ID at build time.

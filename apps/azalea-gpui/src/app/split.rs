@@ -7,7 +7,9 @@ use crate::app::AppState;
 impl AppState {
     /// splitActiveTab: unsplit, or pick what goes beside the active tab.
     pub fn split_active_tab(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab().cloned() else { return };
+        let Some(tab) = self.active_tab().cloned() else {
+            return;
+        };
         if let Some(mate) = tab.split_with_id.clone() {
             for t in self.tabs.iter_mut() {
                 if t.id == tab.id || t.id == mate {

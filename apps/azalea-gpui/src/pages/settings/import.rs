@@ -48,7 +48,9 @@ fn host_key(h: &SshDirHostCandidate) -> String {
 
 fn clean_error(err: impl ToString) -> String {
     let s = err.to_string();
-    s.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or(s)
+    s.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or(s)
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -75,7 +77,10 @@ impl AppState {
         self.import_load_export(cx);
         self.pages.settings.import.export_poll = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(EXPORT_REFRESH).await;
-            if this.update(cx, |this, cx| this.import_load_export(cx)).is_err() {
+            if this
+                .update(cx, |this, cx| this.import_load_export(cx))
+                .is_err()
+            {
                 break;
             }
         }));
@@ -98,7 +103,8 @@ impl AppState {
         cx.notify();
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let result = bridge::run(async move { api::ssh_config_export_set(&core, enabled).await }).await;
+            let result =
+                bridge::run(async move { api::ssh_config_export_set(&core, enabled).await }).await;
             let _ = this.update(cx, |this, cx| {
                 let ui = &mut this.pages.settings.import;
                 match result {
@@ -132,17 +138,27 @@ impl AppState {
                     Ok(result) => {
                         ui.keys_visible = LIST_PAGE;
                         ui.hosts_visible = LIST_PAGE;
-                        ui.selected_keys =
-                            result.keys.iter().filter(|k| !k.already_imported).map(|k| k.path.clone()).collect();
-                        ui.selected_hosts =
-                            result.hosts.iter().filter(|h| !h.already_imported).map(host_key).collect();
+                        ui.selected_keys = result
+                            .keys
+                            .iter()
+                            .filter(|k| !k.already_imported)
+                            .map(|k| k.path.clone())
+                            .collect();
+                        ui.selected_hosts = result
+                            .hosts
+                            .iter()
+                            .filter(|h| !h.already_imported)
+                            .map(host_key)
+                            .collect();
                         let keep = std::mem::take(&mut ui.pending_notice_keep);
                         if keep {
                         } else if !result.exists {
                             ui.notice = Some(format!("No .ssh folder at {}", result.ssh_dir));
                         } else if result.keys.is_empty() && result.hosts.is_empty() {
-                            ui.notice =
-                                Some(format!("Scanned {}. No private keys or Host entries found.", result.ssh_dir));
+                            ui.notice = Some(format!(
+                                "Scanned {}. No private keys or Host entries found.",
+                                result.ssh_dir
+                            ));
                         }
                         ui.scan = Some(result);
                     }
@@ -162,16 +178,28 @@ impl AppState {
     fn import_run_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ui = &mut self.pages.settings.import;
         let Some(scan) = ui.scan.as_ref() else { return };
-        let passphrase = ui.passphrase.as_ref().map(|p| value(p, cx)).unwrap_or_default();
-        let hosts: Vec<SshDirHostCandidate> =
-            scan.hosts.iter().filter(|h| ui.selected_hosts.contains(&host_key(h))).cloned().collect();
+        let passphrase = ui
+            .passphrase
+            .as_ref()
+            .map(|p| value(p, cx))
+            .unwrap_or_default();
+        let hosts: Vec<SshDirHostCandidate> = scan
+            .hosts
+            .iter()
+            .filter(|h| ui.selected_hosts.contains(&host_key(h)))
+            .cloned()
+            .collect();
         let key_paths: Vec<String> = ui.selected_keys.iter().cloned().collect();
         ui.importing = true;
         ui.error = None;
         ui.notice = None;
         cx.notify();
         let core = bridge::core(cx);
-        let passphrase = if passphrase.trim().is_empty() { None } else { Some(passphrase) };
+        let passphrase = if passphrase.trim().is_empty() {
+            None
+        } else {
+            Some(passphrase)
+        };
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let result = bridge::run(async move { api::import_ssh_dir(&core, key_paths, hosts, passphrase) }).await;
@@ -212,7 +240,11 @@ impl AppState {
     }
 }
 
-pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub(super) fn render(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let busy = state.backup_busy;
     let passphrase = state
@@ -225,10 +257,11 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     let ui = &state.pages.settings.import;
     let disabled = busy || ui.scanning || ui.importing;
     let can_import = !ui.selected_keys.is_empty() || !ui.selected_hosts.is_empty();
-    let needs_passphrase = ui
-        .scan
-        .as_ref()
-        .is_some_and(|s| s.keys.iter().any(|k| ui.selected_keys.contains(&k.path) && k.encrypted));
+    let needs_passphrase = ui.scan.as_ref().is_some_and(|s| {
+        s.keys
+            .iter()
+            .any(|k| ui.selected_keys.contains(&k.path) && k.encrypted)
+    });
     let passphrase_empty = value(&passphrase, cx).trim().is_empty();
 
     let header = div()
@@ -295,7 +328,10 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
             .pl_2()
             .pr(r(0.375))
     };
-    let load_more = |id: &'static str, more: usize, on: Box<dyn Fn(&mut AppState)>, cx: &mut Context<AppState>| {
+    let load_more = |id: &'static str,
+                     more: usize,
+                     on: Box<dyn Fn(&mut AppState)>,
+                     cx: &mut Context<AppState>| {
         let hover = t.bg_card_hover;
         let mut b = div()
             .id(id)
@@ -309,16 +345,24 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
             .text_color(t.text_secondary)
             .child(format!("Load more ({more} left)"));
         if !disabled {
-            b = b.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |this, _, _, cx| {
-                on(this);
-                cx.notify();
-            }));
+            b = b
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    on(this);
+                    cx.notify();
+                }));
         }
         b
     };
 
     if let Some(scan) = ui.scan.as_ref() {
-        ssh = ssh.child(div().text_px(11.).text_color(t.text_muted).child(scan.ssh_dir.clone()));
+        ssh = ssh.child(
+            div()
+                .text_px(11.)
+                .text_color(t.text_muted)
+                .child(scan.ssh_dir.clone()),
+        );
 
         if !scan.keys.is_empty() {
             let mut list = list_frame();
@@ -327,7 +371,11 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                 let label = format!(
                     "{}{}{}",
                     key.name,
-                    if key.already_imported { " (already imported)" } else { "" },
+                    if key.already_imported {
+                        " (already imported)"
+                    } else {
+                        ""
+                    },
                     if key.encrypted { " (encrypted)" } else { "" }
                 );
                 let desc = [key.key_type.clone(), key.fingerprint.clone()]
@@ -336,7 +384,11 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join(" · ");
-                let desc = if desc.is_empty() { key.path.clone() } else { desc };
+                let desc = if desc.is_empty() {
+                    key.path.clone()
+                } else {
+                    desc
+                };
                 let path = key.path.clone();
                 let view = cx.entity();
                 let hover = t.bg_card_hover;
@@ -344,7 +396,12 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                     checkbox(("settings-import-key", i), label, checked)
                         .description(desc)
                         .disabled(key.already_imported || disabled)
-                        .styled(move |d| d.rounded_lg_tw().px_2().py(r(0.375)).hover(move |s| s.bg(hover)))
+                        .styled(move |d| {
+                            d.rounded_lg_tw()
+                                .px_2()
+                                .py(r(0.375))
+                                .hover(move |s| s.bg(hover))
+                        })
                         .on_change(move |_, _, cx| {
                             view.update(cx, |this, cx| {
                                 let set = &mut this.pages.settings.import.selected_keys;
@@ -390,14 +447,24 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
             for (i, host) in scan.hosts.iter().take(ui.hosts_visible).enumerate() {
                 let key = host_key(host);
                 let checked = ui.selected_hosts.contains(&key);
-                let label =
-                    format!("{}{}", host.name, if host.already_imported { " (already imported)" } else { "" });
+                let label = format!(
+                    "{}{}",
+                    host.name,
+                    if host.already_imported {
+                        " (already imported)"
+                    } else {
+                        ""
+                    }
+                );
                 let desc = format!(
                     "{}@{}:{}{}",
                     host.username,
                     host.hostname,
                     host.port,
-                    host.identity_file.as_ref().map(|f| format!(" · {f}")).unwrap_or_default()
+                    host.identity_file
+                        .as_ref()
+                        .map(|f| format!(" · {f}"))
+                        .unwrap_or_default()
                 );
                 let view = cx.entity();
                 let hover = t.bg_card_hover;
@@ -405,7 +472,12 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                     checkbox(("settings-import-host", i), label, checked)
                         .description(desc)
                         .disabled(host.already_imported || disabled)
-                        .styled(move |d| d.rounded_lg_tw().px_2().py(r(0.375)).hover(move |s| s.bg(hover)))
+                        .styled(move |d| {
+                            d.rounded_lg_tw()
+                                .px_2()
+                                .py(r(0.375))
+                                .hover(move |s| s.bg(hover))
+                        })
                         .on_change(move |_, _, cx| {
                             view.update(cx, |this, cx| {
                                 let set = &mut this.pages.settings.import.selected_hosts;
@@ -487,13 +559,16 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
         .border_t_1()
         .border_color(t.border_subtle)
         .pt(r(1.25))
-        .child(div().text_sm_tw().medium().text_color(t.text).child("Azalea backup / other files"))
         .child(
             div()
-                .text_xs_tw()
-                .text_color(t.text_muted)
-                .child("Import an Azalea backup JSON, an OpenSSH config, or another supported host export."),
+                .text_sm_tw()
+                .medium()
+                .text_color(t.text)
+                .child("Azalea backup / other files"),
         )
+        .child(div().text_xs_tw().text_color(t.text_muted).child(
+            "Import an Azalea backup JSON, an OpenSSH config, or another supported host export.",
+        ))
         .child(
             div()
                 .flex()
@@ -505,7 +580,9 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                         .disabled(busy || ui.importing)
                         .icon(IconName::Upload, 16.)
                         .label("Import file")
-                        .on_click(cx.listener(|this, _, _, cx| this.handle_import_backup(false, cx))),
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.handle_import_backup(false, cx)),
+                        ),
                 )
                 .child(
                     button("settings-import-replace")
@@ -513,7 +590,9 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                         .flex_1()
                         .disabled(busy || ui.importing)
                         .label("Replace & import")
-                        .on_click(cx.listener(|this, _, _, cx| this.handle_import_backup(true, cx))),
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.handle_import_backup(true, cx)),
+                        ),
                 ),
         );
 
@@ -522,7 +601,12 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
         section = section.child(div().text_xs_tw().text_color(t.danger).child(err));
     }
     if let Some(notice) = ui.notice.clone() {
-        section = section.child(div().text_xs_tw().text_color(t.text_secondary).child(notice));
+        section = section.child(
+            div()
+                .text_xs_tw()
+                .text_color(t.text_secondary)
+                .child(notice),
+        );
     }
 
     div()
@@ -540,7 +624,9 @@ fn export_section(state: &AppState, cx: &mut Context<AppState>) -> Option<AnyEle
             div()
                 .text_xs_tw()
                 .text_color(t.danger)
-                .child(format!("Could not read the ssh config export setting: {err}"))
+                .child(format!(
+                    "Could not read the ssh config export setting: {err}"
+                ))
                 .into_any_element()
         });
     };
@@ -578,7 +664,10 @@ fn export_section(state: &AppState, cx: &mut Context<AppState>) -> Option<AnyEle
 
     if status.enabled {
         let p = |s: String| div().child(SharedString::from(s));
-        let mut first = format!("{} written to {path}.", plural(status.exported_hosts, "host", "hosts"));
+        let mut first = format!(
+            "{} written to {path}.",
+            plural(status.exported_hosts, "host", "hosts")
+        );
         if status.skipped_hosts > 0 {
             first.push_str(&format!(
                 " {} left out because the address or user name has spaces, quotes or # in it.",

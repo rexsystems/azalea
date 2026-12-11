@@ -23,7 +23,10 @@ impl AppState {
     /// The section mounts with the About tab and checks quietly.
     pub(super) fn update_section_mounted(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.pages.settings.update;
-        *ui = UpdateUi { generation: ui.generation + 1, ..Default::default() };
+        *ui = UpdateUi {
+            generation: ui.generation + 1,
+            ..Default::default()
+        };
         if updater::supported() {
             self.update_run_check(true, cx);
         }
@@ -75,15 +78,23 @@ impl AppState {
 
     fn update_install(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.pages.settings.update;
-        let Some(version) = ui.pending_version.clone() else { return };
+        let Some(version) = ui.pending_version.clone() else {
+            return;
+        };
         // The GPUI build has no signed installer bundles yet (GPUI_PORT_NOTES.md).
-        ui.error = Some(format!("Download Azalea {version} from azalea.rexsystems.me to install it."));
+        ui.error = Some(format!(
+            "Download Azalea {version} from azalea.rexsystems.me to install it."
+        ));
         ui.status = None;
         cx.notify();
     }
 }
 
-pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub(super) fn render(
+    state: &mut AppState,
+    _window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let ui = &state.pages.settings.update;
     let busy = ui.busy;
@@ -122,7 +133,13 @@ pub(super) fn render(state: &mut AppState, _window: &mut Window, cx: &mut Contex
         .py_3()
         .child(buttons);
     if let Some(status) = ui.status.clone() {
-        card = card.child(div().mt_3().text_xs_tw().text_color(t.text_secondary).child(status));
+        card = card.child(
+            div()
+                .mt_3()
+                .text_xs_tw()
+                .text_color(t.text_secondary)
+                .child(status),
+        );
     }
     if let Some(error) = ui.error.clone() {
         card = card.child(div().mt_3().text_xs_tw().text_color(t.danger).child(error));

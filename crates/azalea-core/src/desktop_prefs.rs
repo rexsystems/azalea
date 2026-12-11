@@ -1,8 +1,8 @@
 //! Desktop-only preferences (close-to-tray, etc.), separate from Voice.
 
+use crate::host::{AppHandle, State};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, sync::Mutex};
-use crate::host::{AppHandle, State};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rusqlite::{params, Connection};
 use crate::host::AppHandle;
+use rusqlite::{params, Connection};
 use uuid::Uuid;
 
 use crate::models::{

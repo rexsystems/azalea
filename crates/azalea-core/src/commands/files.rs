@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use crate::host::AppHandle;
+use serde::{Deserialize, Serialize};
 
 /// Hard cap so a stray pick cannot pull a multi-gigabyte file into memory.
 const MAX_TEXT_FILE_BYTES: u64 = 16 * 1024 * 1024;

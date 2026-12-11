@@ -1,5 +1,15 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// UI code passes many closures and view parameters around; these style lints
+// would only push the same code into type aliases and builder structs.
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::large_enum_variant,
+    clippy::needless_range_loop,
+    clippy::only_used_in_recursion,
+    clippy::unnecessary_sort_by
+)]
 
 mod ai;
 mod ai_chats;
@@ -10,13 +20,13 @@ mod assets;
 mod bridge;
 mod components;
 mod custom_css;
-mod selfhost_url;
-mod settings_export;
-mod telemetry;
 mod integrations;
 mod kv;
 mod pages;
 mod prefs;
+mod selfhost_url;
+mod settings_export;
+mod telemetry;
 mod terminal;
 mod theme;
 mod ui;
@@ -49,7 +59,10 @@ fn main() {
         // Another Azalea is running; it has been asked to show its window.
         return;
     }
-    let data_dir = core.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let data_dir = core
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir());
     kv::init(data_dir);
     telemetry::install_crash_reporting();
 
@@ -90,5 +103,7 @@ fn on_shell_message(msg: ShellMsg, cx: &mut App) {
 
 pub fn window_icon() -> Option<Arc<image::RgbaImage>> {
     let bytes = assets::bytes("app-icon.png")?;
-    image::load_from_memory(bytes).ok().map(|img| Arc::new(img.to_rgba8()))
+    image::load_from_memory(bytes)
+        .ok()
+        .map(|img| Arc::new(img.to_rgba8()))
 }

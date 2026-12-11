@@ -1,7 +1,9 @@
 //! AddServerDrawer.tsx: add or edit a saved host in the right-hand drawer.
 
 use azalea_core::models::{Host, HostOptions, HOST_COLORS};
-use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, Entity, Focusable, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, ElementId, Entity, Focusable, SharedString, Window,
+};
 use gpui_component::input::{InputState, Textarea, TextareaState};
 
 use super::state::AppState;
@@ -55,7 +57,10 @@ fn depends_on(hosts: &[Host], candidate: &Host, id: &str) -> bool {
         if n == id {
             return true;
         }
-        next = hosts.iter().find(|h| h.id == n).and_then(|h| h.options.jump_host_id.clone());
+        next = hosts
+            .iter()
+            .find(|h| h.id == n)
+            .and_then(|h| h.options.jump_host_id.clone());
     }
     false
 }
@@ -112,7 +117,11 @@ impl AppState {
         });
         let password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(if is_edit { "Leave blank to keep current" } else { "Optional" })
+                .placeholder(if is_edit {
+                    "Leave blank to keep current"
+                } else {
+                    "Optional"
+                })
                 .masked(true)
         });
         let show_advanced = options.jump_host_id.is_some()
@@ -127,7 +136,12 @@ impl AppState {
             password,
             tag_draft: mk(window, cx, "web, prod, eu-west", ""),
             notes,
-            startup: mk(window, cx, "Optional", options.startup_command.as_deref().unwrap_or("")),
+            startup: mk(
+                window,
+                cx,
+                "Optional",
+                options.startup_command.as_deref().unwrap_or(""),
+            ),
             mac: mk(window, cx, "AA:BB:CC:DD:EE:FF", &mac),
             port,
             group_id,
@@ -146,7 +160,9 @@ impl AppState {
     /// The effects AddServerDrawer runs on each change.
     fn sync_host_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_edit = self.editing_host.is_some();
-        let Some(f) = self.host_form.as_mut() else { return };
+        let Some(f) = self.host_form.as_mut() else {
+            return;
+        };
         // nameTouched
         let name = value(&f.name, cx);
         if name != f.last_name {
@@ -158,7 +174,12 @@ impl AppState {
         // Fill the display name from the address until the user types one.
         let hostname = value(&f.hostname, cx);
         if !is_edit && !f.name_touched && !hostname.is_empty() && name.is_empty() {
-            let short = hostname.split('.').next().filter(|s| !s.is_empty()).unwrap_or(&hostname).to_string();
+            let short = hostname
+                .split('.')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&hostname)
+                .to_string();
             f.auto_name = short.clone();
             f.last_name = short.clone();
             set_value(&f.name, short, window, cx);
@@ -196,7 +217,9 @@ impl AppState {
     }
 
     fn host_form_submit(&mut self, connect_after: bool, cx: &mut Context<Self>) {
-        let Some(f) = self.host_form.as_mut() else { return };
+        let Some(f) = self.host_form.as_mut() else {
+            return;
+        };
         let mut values = HostFormValues {
             name: value(&f.name, cx),
             hostname: value(&f.hostname, cx),
@@ -218,7 +241,12 @@ impl AppState {
             cx.notify();
             return;
         }
-        let key_id = values.key_id.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(String::from);
+        let key_id = values
+            .key_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(String::from);
         let has_password = !values.password.trim().is_empty();
         values.auth_type = if key_id.is_some() {
             "key"
@@ -233,13 +261,24 @@ impl AppState {
         values.username = values.username.trim().to_string();
         let trimmed = values.name.trim().to_string();
         values.name = if trimmed.is_empty() {
-            values.hostname.split('.').next().filter(|s| !s.is_empty()).unwrap_or(&values.hostname).to_string()
+            values
+                .hostname
+                .split('.')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&values.hostname)
+                .to_string()
         } else {
             trimmed
         };
         let draft = value(&f.tag_draft, cx);
         if !draft.trim().is_empty() {
-            values.options.tags.extend(draft.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
+            values.options.tags.extend(
+                draft
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty()),
+            );
         }
         f.saving = true;
         f.error = None;
@@ -258,7 +297,11 @@ impl AppState {
         }
     }
 
-    pub fn render_host_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_host_drawer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.show_host_drawer() {
             self.host_form = None;
             return None;
@@ -281,32 +324,66 @@ impl AppState {
             .collect();
         let jump_candidates: Vec<Host> = all_hosts
             .iter()
-            .filter(|h| editing.as_ref().is_none_or(|e| !depends_on(&all_hosts, h, &e.id)))
+            .filter(|h| {
+                editing
+                    .as_ref()
+                    .is_none_or(|e| !depends_on(&all_hosts, h, &e.id))
+            })
             .cloned()
             .collect();
         let f = self.host_form.as_ref()?;
         let view = cx.entity().downgrade();
 
-        let section_title = |text: &'static str| div().text_sm_tw().medium().text_color(t.text_secondary).child(text);
-        let label = |text: &'static str| div().text_sm_tw().medium().text_color(t.text_secondary).child(text);
+        let section_title = |text: &'static str| {
+            div()
+                .text_sm_tw()
+                .medium()
+                .text_color(t.text_secondary)
+                .child(text)
+        };
+        let label = |text: &'static str| {
+            div()
+                .text_sm_tw()
+                .medium()
+                .text_color(t.text_secondary)
+                .child(text)
+        };
         let hint = |text: &'static str| div().text_xs_tw().text_color(t.text_muted).child(text);
 
         let mut body = div().flex().flex_col().gap_5();
         body = body
             .child(section_title("Connection"))
-            .child(text_field(&f.name).label("Display name").hint("Shown in your host list"))
+            .child(
+                text_field(&f.name)
+                    .label("Display name")
+                    .hint("Shown in your host list"),
+            )
             .child(
                 div()
                     .flex()
                     .gap_3()
-                    .child(div().flex_1().min_w_0().child(text_field(&f.hostname).label("Address")))
-                    .child(div().w(px(80.)).flex_none().child(text_field(&f.port_input).label("Port"))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(text_field(&f.hostname).label("Address")),
+                    )
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .flex_none()
+                            .child(text_field(&f.port_input).label("Port")),
+                    ),
             )
             .child(text_field(&f.username).label("Username"));
 
         if !groups.is_empty() {
             let mut opts = vec![opt("", "No group").icon(IconName::WindowClose)];
-            opts.extend(groups.iter().map(|g| opt(g.id.clone(), g.name.clone()).icon(IconName::Folder)));
+            opts.extend(
+                groups
+                    .iter()
+                    .map(|g| opt(g.id.clone(), g.name.clone()).icon(IconName::Folder)),
+            );
             let v = view.clone();
             body = body.child(
                 select("drawer-group", f.group_id.clone().unwrap_or_default(), opts)
@@ -335,7 +412,11 @@ impl AppState {
                 .py(r(0.375))
                 .text_xs_tw()
                 .cursor_pointer()
-                .border_color(if current_color.is_none() { t.accent } else { t.border_subtle })
+                .border_color(if current_color.is_none() {
+                    t.accent
+                } else {
+                    t.border_subtle
+                })
                 .text_color(t.text_secondary)
                 .hover(move |s| s.bg(t.bg_card_hover))
                 .on_click(move |_, _, cx| {
@@ -389,7 +470,9 @@ impl AppState {
                 .gap(r(0.375))
                 .child(label("Label color"))
                 .child(swatches)
-                .child(hint("Marks the host and its terminal tabs, for example red for production.")),
+                .child(hint(
+                    "Marks the host and its terminal tabs, for example red for production.",
+                )),
         );
 
         // Tags
@@ -446,7 +529,9 @@ impl AppState {
             if has_tags {
                 draft_state.update(cx, |s, cx| s.set_placeholder("", window, cx));
             } else {
-                draft_state.update(cx, |s, cx| s.set_placeholder("web, prod, eu-west", window, cx));
+                draft_state.update(cx, |s, cx| {
+                    s.set_placeholder("web, prod, eu-west", window, cx)
+                });
             }
             tag_box = tag_box.child(
                 div()
@@ -459,7 +544,9 @@ impl AppState {
                     .capture_key_down(move |ev: &gpui::KeyDownEvent, window, cx| {
                         let key = ev.keystroke.key.as_str();
                         let _ = v.update(cx, |this, cx| {
-                            let Some(f) = this.host_form.as_mut() else { return };
+                            let Some(f) = this.host_form.as_mut() else {
+                                return;
+                            };
                             let draft = value(&f.tag_draft, cx);
                             if key == "enter" && !draft.trim().is_empty() {
                                 let mut tags = f.options.tags.clone();
@@ -468,13 +555,22 @@ impl AppState {
                                 set_value(&f.tag_draft, "", window, cx);
                                 cx.stop_propagation();
                                 cx.notify();
-                            } else if key == "backspace" && draft.is_empty() && !f.options.tags.is_empty() {
+                            } else if key == "backspace"
+                                && draft.is_empty()
+                                && !f.options.tags.is_empty()
+                            {
                                 f.options.tags.pop();
                                 cx.notify();
                             }
                         });
                     })
-                    .child(div().h(gpui::rems(0.9375 * 1.25 / 0.875)).flex().items_center().child(bare_input(&draft_state, false).text_sm_tw())),
+                    .child(
+                        div()
+                            .h(gpui::rems(0.9375 * 1.25 / 0.875))
+                            .flex()
+                            .items_center()
+                            .child(bare_input(&draft_state, false).text_sm_tw()),
+                    ),
             );
         }
         body = body.child(
@@ -484,25 +580,42 @@ impl AppState {
                 .gap(r(0.375))
                 .child(label("Tags"))
                 .child(tag_box)
-                .child(hint("Press Enter or comma to add. Search finds hosts by tag.")),
+                .child(hint(
+                    "Press Enter or comma to add. Search finds hosts by tag.",
+                )),
         );
 
         // Notes
         let notes_focused = f.notes.read(cx).focus_handle(cx).is_focused(window);
         body = body.child(
-            div().flex().flex_col().gap(r(0.375)).child(label("Notes")).child(
-                div()
-                    .w_full()
-                    .rounded_lg_tw()
-                    .border_1()
-                    .px_3p5()
-                    .py_3()
-                    .text_sm_tw()
-                    .bg(t.bg_input)
-                    .border_color(if notes_focused { t.accent } else { t.border_subtle })
-                    .text_color(t.text)
-                    .child(Textarea::new(&f.notes).appearance(false).bordered(false).p_0().text_sm_tw()),
-            ),
+            div()
+                .flex()
+                .flex_col()
+                .gap(r(0.375))
+                .child(label("Notes"))
+                .child(
+                    div()
+                        .w_full()
+                        .rounded_lg_tw()
+                        .border_1()
+                        .px_3p5()
+                        .py_3()
+                        .text_sm_tw()
+                        .bg(t.bg_input)
+                        .border_color(if notes_focused {
+                            t.accent
+                        } else {
+                            t.border_subtle
+                        })
+                        .text_color(t.text)
+                        .child(
+                            Textarea::new(&f.notes)
+                                .appearance(false)
+                                .bordered(false)
+                                .p_0()
+                                .text_sm_tw(),
+                        ),
+                ),
         );
 
         // Authentication
@@ -529,12 +642,22 @@ impl AppState {
                     .border_color(t.border_subtle)
                     .text_color(t.text_muted)
                     .bg(t.bg_card)
-                    .child(div().mb_1().medium().text_color(t.text_secondary).child("SSH key"))
+                    .child(
+                        div()
+                            .mb_1()
+                            .medium()
+                            .text_color(t.text_secondary)
+                            .child("SSH key"),
+                    )
                     .child("No SSH keys yet. Save this host and pick a key when connecting."),
             );
         } else {
-            let mut opts = vec![opt("", "None - choose when connecting").icon(IconName::WindowClose)];
-            opts.extend(keys.iter().map(|k| opt(k.id.clone(), k.name.clone()).icon(IconName::KeyRound)));
+            let mut opts =
+                vec![opt("", "None - choose when connecting").icon(IconName::WindowClose)];
+            opts.extend(
+                keys.iter()
+                    .map(|k| opt(k.id.clone(), k.name.clone()).icon(IconName::KeyRound)),
+            );
             let v = view.clone();
             body = body.child(
                 select("drawer-key", f.key_id.clone().unwrap_or_default(), opts)
@@ -572,13 +695,24 @@ impl AppState {
                             cx.notify();
                         });
                     })
-                    .child(icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(16.))
+                    .child(
+                        icon(if open {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(16.),
+                    )
                     .child("Advanced"),
             );
         }
         if f.show_advanced {
             let mut opts = vec![opt("", "Connect directly").icon(IconName::WindowClose)];
-            opts.extend(jump_candidates.iter().map(|h| opt(h.id.clone(), h.name.clone()).icon(IconName::Server)));
+            opts.extend(
+                jump_candidates
+                    .iter()
+                    .map(|h| opt(h.id.clone(), h.name.clone()).icon(IconName::Server)),
+            );
             let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
             body = body.child(
                 div()
@@ -641,7 +775,9 @@ impl AppState {
         }
 
         if groups.is_empty() {
-            body = body.child(hint("Groups keep a long host list tidy. Create one from the Hosts page."));
+            body = body.child(hint(
+                "Groups keep a long host list tidy. Create one from the Hosts page.",
+            ));
         }
         if let Some(err) = &f.error {
             body = body.child(
@@ -660,18 +796,22 @@ impl AppState {
         if let Some(host) = editing.clone() {
             let v = view.clone();
             body = body.child(
-                div().border_t_1().border_color(t.border_subtle).pt_5().child(
-                    button("drawer-delete")
-                        .danger()
-                        .w_full()
-                        .disabled(f.saving)
-                        .icon(IconName::Trash2, 16.)
-                        .label("Delete server")
-                        .on_click(move |_, _, cx| {
-                            let h = host.clone();
-                            let _ = v.update(cx, |this, cx| this.request_delete_host(h, cx));
-                        }),
-                ),
+                div()
+                    .border_t_1()
+                    .border_color(t.border_subtle)
+                    .pt_5()
+                    .child(
+                        button("drawer-delete")
+                            .danger()
+                            .w_full()
+                            .disabled(f.saving)
+                            .icon(IconName::Trash2, 16.)
+                            .label("Delete server")
+                            .on_click(move |_, _, cx| {
+                                let h = host.clone();
+                                let _ = v.update(cx, |this, cx| this.request_delete_host(h, cx));
+                            }),
+                    ),
             );
         }
 
@@ -722,7 +862,14 @@ impl AppState {
         Some(
             drawer(
                 if is_edit { "Edit server" } else { "Add server" },
-                Some(if is_edit { "Update connection details" } else { "Save for one-click access" }.into()),
+                Some(
+                    if is_edit {
+                        "Update connection details"
+                    } else {
+                        "Save for one-click access"
+                    }
+                    .into(),
+                ),
                 move |_, cx| {
                     let _ = close.update(cx, |this, cx| this.close_drawer(cx));
                 },

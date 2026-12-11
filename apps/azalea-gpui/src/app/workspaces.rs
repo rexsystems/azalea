@@ -41,7 +41,9 @@ pub fn workspace_storage_key(account_id: &str) -> String {
 }
 
 pub fn parse_workspaces(raw: Option<String>) -> Result<Vec<SavedWorkspace>, ()> {
-    let Some(raw) = raw else { return Ok(Vec::new()) };
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
     let data: serde_json::Value = serde_json::from_str(&raw).map_err(|_| ())?;
     let arr = data.as_array().ok_or(())?;
     Ok(arr
@@ -54,15 +56,18 @@ pub fn parse_workspaces(raw: Option<String>) -> Result<Vec<SavedWorkspace>, ()> 
                 && w.active_tab >= 0
                 && w.active_tab < n
                 && (0.2..=0.8).contains(&w.split_ratio)
-                && w.tabs.iter().enumerate().all(|(i, tab)| match tab.split_with {
-                    None => true,
-                    Some(s) => {
-                        s >= 0
-                            && s < n
-                            && s != i as i64
-                            && w.tabs[s as usize].split_with == Some(i as i64)
-                    }
-                })
+                && w.tabs
+                    .iter()
+                    .enumerate()
+                    .all(|(i, tab)| match tab.split_with {
+                        None => true,
+                        Some(s) => {
+                            s >= 0
+                                && s < n
+                                && s != i as i64
+                                && w.tabs[s as usize].split_with == Some(i as i64)
+                        }
+                    })
         })
         .collect())
 }
@@ -80,7 +85,8 @@ impl AppState {
                 Ok(items) => self.workspaces.items = items,
                 Err(()) => {
                     self.workspaces.items = Vec::new();
-                    self.workspaces.error = Some("Saved workspaces could not be read on this device.".into());
+                    self.workspaces.error =
+                        Some("Saved workspaces could not be read on this device.".into());
                 }
             },
             None => self.workspaces.items = Vec::new(),
@@ -104,7 +110,9 @@ impl AppState {
     }
 
     fn persist_workspaces(&mut self, items: Vec<SavedWorkspace>, cx: &mut Context<Self>) {
-        let Some(account) = self.active_account.as_ref() else { return };
+        let Some(account) = self.active_account.as_ref() else {
+            return;
+        };
         if self.workspaces.account_id.as_ref() != Some(&account.id) {
             return;
         }
@@ -115,22 +123,30 @@ impl AppState {
                 self.workspaces.error = None;
             }
             Err(_) => {
-                self.workspaces.error =
-                    Some("Workspace changes could not be saved. Check available device storage.".into());
+                self.workspaces.error = Some(
+                    "Workspace changes could not be saved. Check available device storage.".into(),
+                );
             }
         }
         cx.notify();
     }
 
     pub fn save_workspace(&mut self, cx: &mut Context<Self>) {
-        let visible: Vec<_> = self.tabs.iter().filter(|t| !t.popped_out).cloned().collect();
+        let visible: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.popped_out)
+            .cloned()
+            .collect();
         if visible.is_empty() || self.active_account.is_none() {
             return;
         }
         let tabs: Vec<WorkspaceTab> = visible
             .iter()
             .map(|tab| {
-                let mate = visible.iter().position(|c| Some(&c.id) == tab.split_with_id.as_ref());
+                let mate = visible
+                    .iter()
+                    .position(|c| Some(&c.id) == tab.split_with_id.as_ref());
                 WorkspaceTab {
                     host_id: tab.host_id.clone(),
                     local: api::is_local_session(&tab.id),
@@ -169,7 +185,16 @@ impl AppState {
                 let items = this
                     .visible_workspaces()
                     .iter()
-                    .map(|w| if w.id == id { SavedWorkspace { name: name.clone(), ..w.clone() } } else { w.clone() })
+                    .map(|w| {
+                        if w.id == id {
+                            SavedWorkspace {
+                                name: name.clone(),
+                                ..w.clone()
+                            }
+                        } else {
+                            w.clone()
+                        }
+                    })
                     .collect();
                 this.persist_workspaces(items, cx);
             })
@@ -184,19 +209,32 @@ impl AppState {
         self.confirm(
             Confirm::new(
                 "Delete workspace?",
-                format!("Delete \"{}\"? Open sessions will stay open.", workspace.name),
+                format!(
+                    "Delete \"{}\"? Open sessions will stay open.",
+                    workspace.name
+                ),
             )
             .confirm_label("Delete")
             .danger(),
             move |this, _, cx| {
-                let items = this.visible_workspaces().iter().filter(|w| w.id != id).cloned().collect();
+                let items = this
+                    .visible_workspaces()
+                    .iter()
+                    .filter(|w| w.id != id)
+                    .cloned()
+                    .collect();
                 this.persist_workspaces(items, cx);
             },
             cx,
         );
     }
 
-    pub fn open_workspace(&mut self, workspace: SavedWorkspace, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    pub fn open_workspace(
+        &mut self,
+        workspace: SavedWorkspace,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.workspaces.busy || self.active_account.is_none() {
             return;
         }

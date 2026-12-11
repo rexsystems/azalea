@@ -15,7 +15,11 @@ type Handler = std::rc::Rc<dyn Fn(Option<&'static str>, &mut Window, &mut App)>;
 fn items(diff: &Value, section: &str, kind: &str) -> Vec<String> {
     diff[section][kind]
         .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -24,9 +28,21 @@ fn diff_sections(diff: &Value, removed: bool) -> Vec<(&'static str, Vec<String>)
     let mut out = Vec::new();
     for (section, noun) in [("hosts", "Hosts"), ("keys", "Keys"), ("groups", "Groups")] {
         let rows: [(&str, &'static str); 3] = match noun {
-            "Hosts" => [("added", "Hosts added"), ("removed", "Hosts removed"), ("modified", "Hosts changed")],
-            "Keys" => [("added", "Keys added"), ("removed", "Keys removed"), ("modified", "Keys changed")],
-            _ => [("added", "Groups added"), ("removed", "Groups removed"), ("modified", "Groups changed")],
+            "Hosts" => [
+                ("added", "Hosts added"),
+                ("removed", "Hosts removed"),
+                ("modified", "Hosts changed"),
+            ],
+            "Keys" => [
+                ("added", "Keys added"),
+                ("removed", "Keys removed"),
+                ("modified", "Keys changed"),
+            ],
+            _ => [
+                ("added", "Groups added"),
+                ("removed", "Groups removed"),
+                ("modified", "Groups changed"),
+            ],
         };
         for (kind, label) in rows {
             if (kind == "removed") != removed {
@@ -41,13 +57,25 @@ fn diff_sections(diff: &Value, removed: bool) -> Vec<(&'static str, Vec<String>)
     out
 }
 
-fn diff_list(id: &str, title: &str, diff: &Value, removed: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn diff_list(
+    id: &str,
+    title: &str,
+    diff: &Value,
+    removed: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let sections = diff_sections(diff, removed);
     if sections.is_empty() {
         return None;
     }
     let t = cx.az().clone();
-    let mut inner = div().id(SharedString::from(format!("{id}-inner"))).flex().flex_col().gap_2().p_2();
+    let mut inner = div()
+        .id(SharedString::from(format!("{id}-inner")))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_2();
     for (label, list) in sections {
         let mut ul = div().flex().flex_col().gap(r(0.125));
         for item in list {
@@ -60,14 +88,24 @@ fn diff_list(id: &str, title: &str, diff: &Value, removed: bool, window: &mut Wi
                     .child(div().min_w_0().child(item)),
             );
         }
-        inner = inner.child(div().child(div().mb_1().medium().text_color(t.text).child(label)).child(ul));
+        inner = inner.child(
+            div()
+                .child(div().mb_1().medium().text_color(t.text).child(label))
+                .child(ul),
+        );
     }
     Some(
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_xs_tw().medium().text_color(t.text).child(title.to_string()))
+            .child(
+                div()
+                    .text_xs_tw()
+                    .medium()
+                    .text_color(t.text)
+                    .child(title.to_string()),
+            )
             .child(
                 div()
                     .rounded_lg_tw()
@@ -75,7 +113,10 @@ fn diff_list(id: &str, title: &str, diff: &Value, removed: bool, window: &mut Wi
                     .border_color(t.border_subtle)
                     .text_xs_tw()
                     .text_color(t.text_muted)
-                    .child(vscroll(SharedString::from(id.to_string()), inner, window, cx).max_h(r(10.))),
+                    .child(
+                        vscroll(SharedString::from(id.to_string()), inner, window, cx)
+                            .max_h(r(10.)),
+                    ),
             )
             .into_any_element(),
     )
@@ -123,7 +164,14 @@ pub fn render(
     let mut body = div().flex().flex_col().gap_3();
     match status {
         "push" => {
-            if let Some(el) = diff_list(&format!("{id}-local"), "New on this device", &preview["local"], false, window, cx) {
+            if let Some(el) = diff_list(
+                &format!("{id}-local"),
+                "New on this device",
+                &preview["local"],
+                false,
+                window,
+                cx,
+            ) {
                 body = body.child(el);
             }
             if let Some(el) = diff_list(
@@ -138,25 +186,55 @@ pub fn render(
             }
         }
         "pull" => {
-            if let Some(el) = diff_list(&format!("{id}-remote"), "In the cloud", &preview["remote"], false, window, cx) {
+            if let Some(el) = diff_list(
+                &format!("{id}-remote"),
+                "In the cloud",
+                &preview["remote"],
+                false,
+                window,
+                cx,
+            ) {
                 body = body.child(el);
             }
         }
         _ => {
-            if let Some(el) = diff_list(&format!("{id}-local"), "Only on this device", &preview["local"], false, window, cx) {
+            if let Some(el) = diff_list(
+                &format!("{id}-local"),
+                "Only on this device",
+                &preview["local"],
+                false,
+                window,
+                cx,
+            ) {
                 body = body.child(el);
             }
-            if let Some(el) = diff_list(&format!("{id}-remote"), "Only in the cloud", &preview["remote"], false, window, cx) {
+            if let Some(el) = diff_list(
+                &format!("{id}-remote"),
+                "Only in the cloud",
+                &preview["remote"],
+                false,
+                window,
+                cx,
+            ) {
                 body = body.child(el);
             }
         }
     }
 
     let a1 = apply.clone();
-    let mut primary_btn = button(SharedString::from(format!("{id}-primary"))).w_full().disabled(busy);
-    primary_btn = if busy { primary_btn.child(icon(IconName::Loader2).size(14.).spin()) } else { primary_btn.label(primary) };
+    let mut primary_btn = button(SharedString::from(format!("{id}-primary")))
+        .w_full()
+        .disabled(busy);
+    primary_btn = if busy {
+        primary_btn.child(icon(IconName::Loader2).size(14.).spin())
+    } else {
+        primary_btn.label(primary)
+    };
     let mut actions = div().mt_4().flex().gap_2().child(
-        div().flex_1().min_w_0().child(primary_btn.on_click(move |_, w, cx| a1(primary_res, w, cx))),
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(primary_btn.on_click(move |_, w, cx| a1(primary_res, w, cx))),
     );
     if let Some((label, res)) = secondary {
         let a2 = apply.clone();
@@ -183,7 +261,10 @@ pub fn render(
         .text_color(t.text_muted)
         .child("Skip for now - keep working locally");
     if !busy {
-        skip = skip.cursor_pointer().hover(|s| s.underline()).on_click(move |_, w, cx| skip_a(w, cx));
+        skip = skip
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .on_click(move |_, w, cx| skip_a(w, cx));
     }
     let panel = div()
         .id(SharedString::from(format!("{id}-panel")))
@@ -206,8 +287,20 @@ pub fn render(
                 .gap_3()
                 .child(
                     div()
-                        .child(div().text_sm_tw().semibold().text_color(t.text).child(title))
-                        .child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(description)),
+                        .child(
+                            div()
+                                .text_sm_tw()
+                                .semibold()
+                                .text_color(t.text)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .mt_1()
+                                .text_xs_tw()
+                                .text_color(t.text_muted)
+                                .child(description),
+                        ),
                 )
                 .child(
                     div()
@@ -224,7 +317,12 @@ pub fn render(
         .child(body)
         .child(actions)
         .child(skip);
-    Some(backdrop(SharedString::from(format!("{id}-backdrop")), 0.65, None, panel))
+    Some(backdrop(
+        SharedString::from(format!("{id}-backdrop")),
+        0.65,
+        None,
+        panel,
+    ))
 }
 
 /// `<RecoveryKeyDisplay>`: the key masked until revealed.
@@ -239,9 +337,15 @@ pub fn recovery_key_display(
     let shown: String = if revealed {
         value.to_string()
     } else {
-        value.chars().map(|c| if c.is_ascii_alphanumeric() { '•' } else { c }).collect()
+        value
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { '•' } else { c })
+            .collect()
     };
-    let mut text = div().font_family("JetBrains Mono").text_xs_tw().child(shown);
+    let mut text = div()
+        .font_family("JetBrains Mono")
+        .text_xs_tw()
+        .child(shown);
     if !revealed {
         // The web blurs the dots; GPUI has no blur filter, so they are dimmed.
         text = text.opacity(0.6);
@@ -260,7 +364,11 @@ pub fn recovery_key_display(
                 button(id)
                     .ghost()
                     .xs()
-                    .label(if revealed { "Hide recovery key" } else { "Show recovery key" })
+                    .label(if revealed {
+                        "Hide recovery key"
+                    } else {
+                        "Show recovery key"
+                    })
                     .on_click(move |_, w, cx| on_toggle(w, cx)),
             ),
         )

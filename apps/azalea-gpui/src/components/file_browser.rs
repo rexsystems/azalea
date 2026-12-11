@@ -4,8 +4,9 @@ use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, Context, DispatchPhase, DragMoveEvent, Entity, ExternalPaths,
-    MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, PromptLevel, SharedString, Window,
+    canvas, div, prelude::*, px, AnyElement, Context, DispatchPhase, DragMoveEvent, Entity,
+    ExternalPaths, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, PromptLevel,
+    SharedString, Window,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 
@@ -25,9 +26,44 @@ const MAX_WIDTH: f32 = 720.;
 const DEFAULT_WIDTH: f32 = 340.;
 
 const TEXT_EXTS: &[&str] = &[
-    "txt", "md", "log", "conf", "cfg", "ini", "yml", "yaml", "json", "toml", "env", "sh", "bash", "zsh", "py", "js",
-    "ts", "tsx", "jsx", "rs", "go", "c", "h", "cpp", "hpp", "java", "rb", "php", "sql", "xml", "html", "css", "scss",
-    "vue", "svelte", "dockerfile", "service", "timer",
+    "txt",
+    "md",
+    "log",
+    "conf",
+    "cfg",
+    "ini",
+    "yml",
+    "yaml",
+    "json",
+    "toml",
+    "env",
+    "sh",
+    "bash",
+    "zsh",
+    "py",
+    "js",
+    "ts",
+    "tsx",
+    "jsx",
+    "rs",
+    "go",
+    "c",
+    "h",
+    "cpp",
+    "hpp",
+    "java",
+    "rb",
+    "php",
+    "sql",
+    "xml",
+    "html",
+    "css",
+    "scss",
+    "vue",
+    "svelte",
+    "dockerfile",
+    "service",
+    "timer",
 ];
 
 struct UploadState {
@@ -80,7 +116,10 @@ fn clamp_width(width: f32, viewport_width: f32) -> f32 {
 }
 
 fn read_stored_width() -> f32 {
-    kv::get(WIDTH_KEY).and_then(|raw| raw.parse::<f32>().ok()).filter(|w| w.is_finite()).unwrap_or(DEFAULT_WIDTH)
+    kv::get(WIDTH_KEY)
+        .and_then(|raw| raw.parse::<f32>().ok())
+        .filter(|w| w.is_finite())
+        .unwrap_or(DEFAULT_WIDTH)
 }
 
 fn format_size(size: u64) -> String {
@@ -100,14 +139,22 @@ fn format_size(size: u64) -> String {
 fn format_mtime(mtime: Option<i64>) -> Option<String> {
     use chrono::TimeZone;
     let mtime = mtime.filter(|m| *m > 0)?;
-    let ms = if mtime < 1_000_000_000_000 { mtime * 1000 } else { mtime };
+    let ms = if mtime < 1_000_000_000_000 {
+        mtime * 1000
+    } else {
+        mtime
+    };
     let date = chrono::Local.timestamp_millis_opt(ms).single()?;
     Some(date.format("%b %-d, %I:%M %p").to_string())
 }
 
 fn file_icon(name: &str) -> IconName {
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
-    if ["sh", "py", "js", "ts", "rs", "go", "c", "cpp", "java", "rb", "php"].contains(&ext.as_str()) {
+    if [
+        "sh", "py", "js", "ts", "rs", "go", "c", "cpp", "java", "rb", "php",
+    ]
+    .contains(&ext.as_str())
+    {
         IconName::FileCode
     } else if TEXT_EXTS.contains(&ext.as_str()) {
         IconName::FileText
@@ -124,7 +171,11 @@ fn is_likely_text_file(name: &str) -> bool {
     if base.starts_with('.') && !base[1..].contains('.') {
         return true;
     }
-    let ext = if base.contains('.') { base.rsplit('.').next().unwrap_or("") } else { "" };
+    let ext = if base.contains('.') {
+        base.rsplit('.').next().unwrap_or("")
+    } else {
+        ""
+    };
     TEXT_EXTS.contains(&ext)
 }
 
@@ -140,7 +191,13 @@ fn parent_path(path: &str) -> String {
 }
 
 fn basename(local: &str) -> String {
-    local.replace('\\', "/").rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("upload").to_string()
+    local
+        .replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("upload")
+        .to_string()
 }
 
 /// `localeCompare(b, undefined, { sensitivity: "base", numeric: true })`
@@ -182,7 +239,11 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 fn sort_entries(mut entries: Vec<FileEntry>) -> Vec<FileEntry> {
-    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| natural_cmp(&a.name, &b.name)));
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| natural_cmp(&a.name, &b.name))
+    });
     entries
 }
 
@@ -218,33 +279,46 @@ impl AppState {
         };
         let weak = cx.entity().downgrade();
         let sid = session_id.clone();
-        self.file_browser.listener = Some(bridge::listen("sftp-transfer-progress", move |payload, cx| {
-            let get_str = |k: &str| payload.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let get_u64 = |k: &str| payload.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
-            let get_bool = |k: &str| payload.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-            if get_str("session_id") != sid || get_bool("done") || get_bool("cancelled") {
-                return;
-            }
-            let transfer_id = get_str("transfer_id");
-            let _ = weak.update(cx, |this, cx| {
-                let Some(up) = this.file_browser.upload.as_mut() else { return };
-                if up.id != transfer_id {
+        self.file_browser.listener = Some(bridge::listen(
+            "sftp-transfer-progress",
+            move |payload, cx| {
+                let get_str = |k: &str| {
+                    payload
+                        .get(k)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let get_u64 = |k: &str| payload.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+                let get_bool = |k: &str| payload.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+                if get_str("session_id") != sid || get_bool("done") || get_bool("cancelled") {
                     return;
                 }
-                let name = get_str("filename");
-                if !name.is_empty() {
-                    up.filename = name;
-                }
-                up.bytes_done = get_u64("bytes_done");
-                up.bytes_total = get_u64("bytes_total");
-                cx.notify();
-            });
-        }));
+                let transfer_id = get_str("transfer_id");
+                let _ = weak.update(cx, |this, cx| {
+                    let Some(up) = this.file_browser.upload.as_mut() else {
+                        return;
+                    };
+                    if up.id != transfer_id {
+                        return;
+                    }
+                    let name = get_str("filename");
+                    if !name.is_empty() {
+                        up.filename = name;
+                    }
+                    up.bytes_done = get_u64("bytes_done");
+                    up.bytes_total = get_u64("bytes_total");
+                    cx.notify();
+                });
+            },
+        ));
         self.fb_load(None, cx);
     }
 
     fn fb_load(&mut self, target: Option<String>, cx: &mut Context<Self>) {
-        let Some(session_id) = self.file_browser.session_id.clone() else { return };
+        let Some(session_id) = self.file_browser.session_id.clone() else {
+            return;
+        };
         let generation = self.file_browser.generation;
         self.file_browser.loading = true;
         self.file_browser.error = None;
@@ -252,7 +326,8 @@ impl AppState {
         let core = bridge::core(cx);
         let is_home = target.is_none();
         cx.spawn(async move |this, cx| {
-            let result = bridge::run(async move { api::sftp_list(&core, session_id, target).await }).await;
+            let result =
+                bridge::run(async move { api::sftp_list(&core, session_id, target).await }).await;
             let _ = this.update(cx, |this, cx| {
                 let ui = &mut this.file_browser;
                 if ui.generation != generation {
@@ -279,7 +354,11 @@ impl AppState {
     }
 
     fn fb_go_to_path(&mut self, raw: String, cx: &mut Context<Self>) {
-        let next = if raw.trim().is_empty() { "/".to_string() } else { raw.trim().to_string() };
+        let next = if raw.trim().is_empty() {
+            "/".to_string()
+        } else {
+            raw.trim().to_string()
+        };
         if Some(&next) == self.file_browser.path.as_ref() {
             self.file_browser.path_editing = false;
             self.file_browser.sync_path = true;
@@ -290,11 +369,15 @@ impl AppState {
     }
 
     fn fb_upload_paths(&mut self, local_paths: Vec<String>, cx: &mut Context<Self>) {
-        let Some(current) = self.file_browser.path.clone() else { return };
+        let Some(current) = self.file_browser.path.clone() else {
+            return;
+        };
         if self.fb_busy() || local_paths.is_empty() {
             return;
         }
-        let Some(session_id) = self.file_browser.session_id.clone() else { return };
+        let Some(session_id) = self.file_browser.session_id.clone() else {
+            return;
+        };
         self.file_browser.notice = None;
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
@@ -311,19 +394,32 @@ impl AppState {
                     });
                     cx.notify();
                 });
-                let remote = if current == "/" { format!("/{filename}") } else { format!("{current}/{filename}") };
-                let (core2, sid, local2, tid) = (core.clone(), session_id.clone(), local.clone(), transfer_id.clone());
+                let remote = if current == "/" {
+                    format!("/{filename}")
+                } else {
+                    format!("{current}/{filename}")
+                };
+                let (core2, sid, local2, tid) = (
+                    core.clone(),
+                    session_id.clone(),
+                    local.clone(),
+                    transfer_id.clone(),
+                );
                 let result =
-                    bridge::run(async move { api::sftp_upload(&core2, sid, local2, remote, tid).await }).await;
+                    bridge::run(
+                        async move { api::sftp_upload(&core2, sid, local2, remote, tid).await },
+                    )
+                    .await;
                 if let Err(message) = result {
                     let current = current.clone();
                     let _ = this.update(cx, |this, cx| {
                         this.file_browser.upload = None;
-                        this.file_browser.notice = Some(if message.to_lowercase().contains("upload cancelled") {
-                            "Upload cancelled".into()
-                        } else {
-                            message
-                        });
+                        this.file_browser.notice =
+                            Some(if message.to_lowercase().contains("upload cancelled") {
+                                "Upload cancelled".into()
+                            } else {
+                                message
+                            });
                         this.fb_load(Some(current), cx);
                     });
                     return;
@@ -344,7 +440,9 @@ impl AppState {
     }
 
     fn fb_cancel_upload(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.file_browser.upload.as_ref().map(|u| u.id.clone()) else { return };
+        let Some(id) = self.file_browser.upload.as_ref().map(|u| u.id.clone()) else {
+            return;
+        };
         cx.spawn(async move |_, _| {
             let _ = bridge::run(async move { api::sftp_cancel_transfer(id).await }).await;
         })
@@ -355,10 +453,20 @@ impl AppState {
         if self.file_browser.path.is_none() || self.fb_busy() {
             return;
         }
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_string()).collect();
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let paths: Vec<String> = paths
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect();
             let _ = this.update(cx, |this, cx| this.fb_upload_paths(paths, cx));
         })
         .detach();
@@ -368,13 +476,19 @@ impl AppState {
         if self.file_browser.path.is_none() || self.fb_busy() || entry.is_dir {
             return;
         }
-        let Some(session_id) = self.file_browser.session_id.clone() else { return };
+        let Some(session_id) = self.file_browser.session_id.clone() else {
+            return;
+        };
         let remote = self.fb_join(&entry.name);
-        let dir = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("/"));
+        let dir = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/"));
         let picked = cx.prompt_for_new_path(&dir, Some(&entry.name));
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(target))) = picked.await else { return };
+            let Ok(Ok(Some(target))) = picked.await else {
+                return;
+            };
             let name = entry.name.clone();
             let _ = this.update(cx, |this, cx| {
                 this.file_browser.transfer = Some(format!("Downloading {name}..."));
@@ -382,7 +496,11 @@ impl AppState {
                 cx.notify();
             });
             let target = target.to_string_lossy().to_string();
-            let result = bridge::run(async move { api::sftp_download(&core, session_id, remote, target).await }).await;
+            let result =
+                bridge::run(
+                    async move { api::sftp_download(&core, session_id, remote, target).await },
+                )
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.file_browser.notice = Some(match result {
                     Ok(_) => format!("Downloaded {}", entry.name),
@@ -399,7 +517,9 @@ impl AppState {
         if self.file_browser.path.is_none() || self.fb_busy() || entry.is_dir {
             return;
         }
-        let Some(session_id) = self.file_browser.session_id.clone() else { return };
+        let Some(session_id) = self.file_browser.session_id.clone() else {
+            return;
+        };
         let remote = self.fb_join(&entry.name);
         self.file_browser.transfer = Some(format!("Opening {}...", entry.name));
         self.file_browser.notice = None;
@@ -407,11 +527,14 @@ impl AppState {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let r2 = remote.clone();
-            let result = bridge::run(async move { api::sftp_read_text(&core, session_id, r2).await }).await;
+            let result =
+                bridge::run(async move { api::sftp_read_text(&core, session_id, r2).await }).await;
             let _ = this.update(cx, |this, cx| {
                 this.file_browser.transfer = None;
                 match result {
-                    Ok(contents) => this.file_browser.pending_editor = Some((remote, entry.name, contents)),
+                    Ok(contents) => {
+                        this.file_browser.pending_editor = Some((remote, entry.name, contents))
+                    }
                     Err(e) => this.file_browser.notice = Some(e),
                 }
                 cx.notify();
@@ -421,8 +544,12 @@ impl AppState {
     }
 
     fn fb_save_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(session_id) = self.file_browser.session_id.clone() else { return };
-        let Some(editor) = self.file_browser.editor.as_mut() else { return };
+        let Some(session_id) = self.file_browser.session_id.clone() else {
+            return;
+        };
+        let Some(editor) = self.file_browser.editor.as_mut() else {
+            return;
+        };
         if editor.saving {
             return;
         }
@@ -433,8 +560,10 @@ impl AppState {
         cx.notify();
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let result =
-                bridge::run(async move { api::sftp_write_text(&core, session_id, remote, contents).await }).await;
+            let result = bridge::run(async move {
+                api::sftp_write_text(&core, session_id, remote, contents).await
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(editor) = this.file_browser.editor.as_mut() {
                     editor.saving = false;
@@ -496,50 +625,87 @@ impl AppState {
     }
 
     fn fb_cd_terminal(&mut self, path: String, cx: &mut Context<Self>) {
-        let Some(id) = self.file_browser.session_id.clone() else { return };
+        let Some(id) = self.file_browser.session_id.clone() else {
+            return;
+        };
         crate::terminal::send_command(&id, &format!("cd {}", shell_quote(&path)), "typed", cx);
     }
 
-    fn fb_menu(&mut self, entry: FileEntry, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    fn fb_menu(
+        &mut self,
+        entry: FileEntry,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let remote = self.fb_join(&entry.name);
         let text = is_likely_text_file(&entry.name);
         let mut items = Vec::new();
         let e = entry.clone();
         items.push(item(
             "open",
-            if entry.is_dir { "Open folder" } else if text { "Edit" } else { "Download" },
-            if entry.is_dir { IconName::Folder } else if text { IconName::Pencil } else { IconName::Download },
+            if entry.is_dir {
+                "Open folder"
+            } else if text {
+                "Edit"
+            } else {
+                "Download"
+            },
+            if entry.is_dir {
+                IconName::Folder
+            } else if text {
+                IconName::Pencil
+            } else {
+                IconName::Download
+            },
             move |this, _, cx| this.fb_open_entry(e.clone(), cx),
         ));
         if !entry.is_dir {
             let e = entry.clone();
-            items.push(item("download", "Download", IconName::Download, move |this, _, cx| {
-                this.fb_download(e.clone(), cx)
-            }));
+            items.push(item(
+                "download",
+                "Download",
+                IconName::Download,
+                move |this, _, cx| this.fb_download(e.clone(), cx),
+            ));
             if text {
                 let e = entry.clone();
-                items.push(item("edit", "Edit in panel", IconName::Pencil, move |this, _, cx| {
-                    this.fb_open_editor(e.clone(), cx)
-                }));
+                items.push(item(
+                    "edit",
+                    "Edit in panel",
+                    IconName::Pencil,
+                    move |this, _, cx| this.fb_open_editor(e.clone(), cx),
+                ));
             }
         }
         let r = remote.clone();
-        items.push(item("copy-path", "Copy path", IconName::Copy, move |this, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(r.clone()));
-            this.file_browser.notice = Some("Path copied".into());
-            cx.notify();
-        }));
+        items.push(item(
+            "copy-path",
+            "Copy path",
+            IconName::Copy,
+            move |this, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(r.clone()));
+                this.file_browser.notice = Some("Path copied".into());
+                cx.notify();
+            },
+        ));
         if entry.is_dir {
             let r = remote.clone();
-            items.push(item("cd", "cd in terminal", IconName::TerminalSquare, move |this, _, cx| {
-                this.fb_cd_terminal(r.clone(), cx)
-            }));
+            items.push(item(
+                "cd",
+                "cd in terminal",
+                IconName::TerminalSquare,
+                move |this, _, cx| this.fb_cd_terminal(r.clone(), cx),
+            ));
         }
         self.open_menu(position, vec![MenuSection(items)], cx);
     }
 
     /// The `<FileBrowserPanel>` beside the active terminal.
-    pub fn render_file_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_file_browser(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let session = self.files_panel_session_id.clone();
         let show = self.viewing_terminal && session.is_some() && session == self.active_tab_id;
         if !show {
@@ -549,7 +715,13 @@ impl AppState {
                 let path_input = self.file_browser.path_input.take();
                 let filter = self.file_browser.filter.take();
                 let generation = self.file_browser.generation + 1;
-                self.file_browser = FileBrowserUi { width, path_input, filter, generation, ..Default::default() };
+                self.file_browser = FileBrowserUi {
+                    width,
+                    path_input,
+                    filter,
+                    generation,
+                    ..Default::default()
+                };
             }
             return None;
         }
@@ -566,19 +738,23 @@ impl AppState {
             Some(e) => e,
             None => {
                 let e = cx.new(|cx| InputState::new(window, cx));
-                cx.subscribe_in(&e, window, |this, state, ev: &InputEvent, window, cx| match ev {
-                    InputEvent::Change => this.file_browser.path_editing = true,
-                    InputEvent::PressEnter { .. } => {
-                        // onKeyDown Enter -> blur() -> onBlur goToPath.
-                        if this.file_browser.path_editing {
-                            this.file_browser.path_editing = false;
-                            let raw = value(state, cx);
-                            this.fb_go_to_path(raw, cx);
+                cx.subscribe_in(
+                    &e,
+                    window,
+                    |this, state, ev: &InputEvent, window, cx| match ev {
+                        InputEvent::Change => this.file_browser.path_editing = true,
+                        InputEvent::PressEnter { .. } => {
+                            // onKeyDown Enter -> blur() -> onBlur goToPath.
+                            if this.file_browser.path_editing {
+                                this.file_browser.path_editing = false;
+                                let raw = value(state, cx);
+                                this.fb_go_to_path(raw, cx);
+                            }
+                            window.focus(&this.focus, cx);
                         }
-                        window.focus(&this.focus, cx);
-                    }
-                    _ => {}
-                })
+                        _ => {}
+                    },
+                )
                 .detach();
                 self.file_browser.path_input = Some(e.clone());
                 e
@@ -599,7 +775,11 @@ impl AppState {
             }
         };
         if std::mem::take(&mut self.file_browser.sync_path) {
-            let p = self.file_browser.path.clone().unwrap_or_else(|| "...".into());
+            let p = self
+                .file_browser
+                .path
+                .clone()
+                .unwrap_or_else(|| "...".into());
             set_value(&path_input, p, window, cx);
         }
         if std::mem::take(&mut self.file_browser.clear_filter) {
@@ -617,7 +797,13 @@ impl AppState {
             })
             .detach();
             focus_textarea(&state, window, cx);
-            self.file_browser.editor = Some(EditorState { remote_path, name, contents: state, dirty: false, saving: false });
+            self.file_browser.editor = Some(EditorState {
+                remote_path,
+                name,
+                contents: state,
+                dirty: false,
+                saving: false,
+            });
         }
 
         let ui = &self.file_browser;
@@ -625,7 +811,11 @@ impl AppState {
         let filtered: Vec<FileEntry> = if query.is_empty() {
             ui.entries.clone()
         } else {
-            ui.entries.iter().filter(|e| e.name.to_lowercase().contains(&query)).cloned().collect()
+            ui.entries
+                .iter()
+                .filter(|e| e.name.to_lowercase().contains(&query))
+                .cloned()
+                .collect()
         };
         let dir_count = filtered.iter().filter(|e| e.is_dir).count();
         let file_count = filtered.len() - dir_count;
@@ -659,8 +849,20 @@ impl AppState {
             .child(
                 div()
                     .min_w_0()
-                    .child(div().text_sm_tw().medium().text_color(t.text_secondary).child("Files"))
-                    .child(div().truncate().text_xs_tw().text_color(t.text_muted).child("SFTP")),
+                    .child(
+                        div()
+                            .text_sm_tw()
+                            .medium()
+                            .text_color(t.text_secondary)
+                            .child("Files"),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs_tw()
+                            .text_color(t.text_muted)
+                            .child("SFTP"),
+                    ),
             )
             .child(
                 div()
@@ -671,10 +873,14 @@ impl AppState {
                         icon_btn("fb-upload", IconName::Upload, "Upload file here")
                             .on_click(cx.listener(|this, _, _, cx| this.fb_upload_file(cx))),
                     )
-                    .child(icon_btn("fb-home", IconName::Home, "Home").on_click(cx.listener(|this, _, _, cx| {
-                        let home = this.file_browser.home_path.clone();
-                        this.fb_load(home, cx);
-                    })))
+                    .child(
+                        icon_btn("fb-home", IconName::Home, "Home").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                let home = this.file_browser.home_path.clone();
+                                this.fb_load(home, cx);
+                            },
+                        )),
+                    )
                     .child(
                         div()
                             .id("fb-refresh")
@@ -687,18 +893,31 @@ impl AppState {
                                 let p = this.file_browser.path.clone();
                                 this.fb_load(p, cx);
                             }))
-                            .child({ let i = icon(IconName::RefreshCw).size(15.); if loading { i.spin() } else { i } }),
+                            .child({
+                                let i = icon(IconName::RefreshCw).size(15.);
+                                if loading {
+                                    i.spin()
+                                } else {
+                                    i
+                                }
+                            }),
                     )
                     .when_some(path.clone(), |d, p| {
                         d.child(
                             icon_btn("fb-cd", IconName::TerminalSquare, "cd terminal here")
-                                .on_click(cx.listener(move |this, _, _, cx| this.fb_cd_terminal(p.clone(), cx))),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.fb_cd_terminal(p.clone(), cx)
+                                })),
                         )
                     })
-                    .child(icon_btn("fb-close", IconName::X, "Close").on_click(cx.listener(|this, _, _, cx| {
-                        this.files_panel_session_id = None;
-                        cx.notify();
-                    }))),
+                    .child(
+                        icon_btn("fb-close", IconName::X, "Close").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.files_panel_session_id = None;
+                                cx.notify();
+                            },
+                        )),
+                    ),
             );
 
         // Path bar.
@@ -708,7 +927,10 @@ impl AppState {
         let path_focused = crate::ui::field::is_focused(&path_input, window, cx);
         if path_focused && !self.file_browser.path_had_focus {
             self.file_browser.path_editing = true;
-        } else if !path_focused && self.file_browser.path_had_focus && self.file_browser.path_editing {
+        } else if !path_focused
+            && self.file_browser.path_had_focus
+            && self.file_browser.path_editing
+        {
             let raw = value(&path_input, cx);
             self.fb_go_to_path(raw, cx);
         }
@@ -731,11 +953,12 @@ impl AppState {
                     .tooltip(crate::ui::tooltip::text("Up"))
                     .when(at_root, |d| d.opacity(0.3))
                     .when(!at_root, |d| {
-                        d.hover(move |s| s.bg(t.bg_card_hover)).on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(p) = this.file_browser.path.clone() {
-                                this.fb_load(Some(parent_path(&p)), cx);
-                            }
-                        }))
+                        d.hover(move |s| s.bg(t.bg_card_hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(p) = this.file_browser.path.clone() {
+                                    this.fb_load(Some(parent_path(&p)), cx);
+                                }
+                            }))
                     })
                     .child(icon(IconName::ArrowUp).size(15.)),
             )
@@ -765,7 +988,7 @@ impl AppState {
                     .child(
                         crate::ui::field::input_slot(bare_input(&path_input, true).text_xs_tw())
                             .h(r(1.0)),
-                    )
+                    ),
             );
 
         // Filter bar.
@@ -806,14 +1029,26 @@ impl AppState {
             .overflow_y_scroll()
             .px_1p5()
             .py_1p5();
-        let message = |text: SharedString, color| div().px_2().py_1().text_xs_tw().text_color(color).child(text);
+        let message = |text: SharedString, color| {
+            div()
+                .px_2()
+                .py_1()
+                .text_xs_tw()
+                .text_color(color)
+                .child(text)
+        };
         if let Some(e) = &error {
             list = list.child(message(e.clone().into(), t.danger));
         } else if loading && self.file_browser.entries.is_empty() {
             list = list.child(message("Loading…".into(), t.text_muted));
         } else if !loading && filtered.is_empty() {
             list = list.child(message(
-                if query.is_empty() { "Empty directory" } else { "No matches" }.into(),
+                if query.is_empty() {
+                    "Empty directory"
+                } else {
+                    "No matches"
+                }
+                .into(),
                 t.text_muted,
             ));
         }
@@ -822,7 +1057,8 @@ impl AppState {
             let text = is_likely_text_file(&entry.name);
             let mtime = format_mtime(entry.mtime);
             let group: SharedString = format!("fb-row-{}", entry.name).into();
-            let (e_click, e_menu, e_dl, e_edit) = (entry.clone(), entry.clone(), entry.clone(), entry.clone());
+            let (e_click, e_menu, e_dl, e_edit) =
+                (entry.clone(), entry.clone(), entry.clone(), entry.clone());
             let title = if entry.is_dir {
                 "Double-click to open"
             } else if text {
@@ -881,32 +1117,68 @@ impl AppState {
                             }
                         }))
                         .child(
-                            icon(if entry.is_dir { IconName::Folder } else { file_icon(&entry.name) })
-                                .size(16.)
-                                .color(if entry.is_dir { t.accent } else { t.text_muted }),
+                            icon(if entry.is_dir {
+                                IconName::Folder
+                            } else {
+                                file_icon(&entry.name)
+                            })
+                            .size(16.)
+                            .color(if entry.is_dir {
+                                t.accent
+                            } else {
+                                t.text_muted
+                            }),
                         )
                         .child(
                             div()
                                 .min_w_0()
                                 .flex_1()
-                                .child(div().truncate().text_xs_tw().text_color(t.text).child(entry.name.clone()))
-                                .children(
-                                    mtime.map(|m| div().truncate().text_xs_tw().text_color(t.text_muted).child(m)),
-                                ),
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs_tw()
+                                        .text_color(t.text)
+                                        .child(entry.name.clone()),
+                                )
+                                .children(mtime.map(|m| {
+                                    div()
+                                        .truncate()
+                                        .text_xs_tw()
+                                        .text_color(t.text_muted)
+                                        .child(m)
+                                })),
                         )
                         .when(!entry.is_dir, |d| {
-                            d.child(div().flex_none().text_xs_tw().text_color(t.text_muted).child(format_size(entry.size)))
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_xs_tw()
+                                    .text_color(t.text_muted)
+                                    .child(format_size(entry.size)),
+                            )
                         }),
                 );
             if !entry.is_dir {
                 row = row.child(
-                    hover_btn(format!("fb-dl-{}", entry.name), IconName::Download, "Download")
-                        .on_click(cx.listener(move |this, _, _, cx| this.fb_download(e_dl.clone(), cx))),
+                    hover_btn(
+                        format!("fb-dl-{}", entry.name),
+                        IconName::Download,
+                        "Download",
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.fb_download(e_dl.clone(), cx)),
+                    ),
                 );
                 if text {
                     row = row.child(
-                        hover_btn(format!("fb-edit-{}", entry.name), IconName::Pencil, "Edit remote file")
-                            .on_click(cx.listener(move |this, _, _, cx| this.fb_open_editor(e_edit.clone(), cx))),
+                        hover_btn(
+                            format!("fb-edit-{}", entry.name),
+                            IconName::Pencil,
+                            "Edit remote file",
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.fb_open_editor(e_edit.clone(), cx)
+                        })),
                     );
                 }
             }
@@ -917,7 +1189,9 @@ impl AppState {
         let footer_body: AnyElement = match &self.file_browser.upload {
             Some(up) => {
                 let pct = if up.bytes_total > 0 {
-                    ((up.bytes_done as f64 / up.bytes_total as f64) * 100.).round().min(100.) as f32
+                    ((up.bytes_done as f64 / up.bytes_total as f64) * 100.)
+                        .round()
+                        .min(100.) as f32
                 } else {
                     0.
                 };
@@ -957,7 +1231,9 @@ impl AppState {
                                             .medium()
                                             .text_color(t.danger)
                                             .hover(move |s| s.bg(t.bg_card_hover))
-                                            .on_click(cx.listener(|this, _, _, cx| this.fb_cancel_upload(cx)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.fb_cancel_upload(cx)
+                                            }))
                                             .child("Cancel"),
                                     ),
                             )
@@ -967,7 +1243,13 @@ impl AppState {
                                     .overflow_hidden()
                                     .rounded_full()
                                     .bg(t.bg_input)
-                                    .child(div().h_full().rounded_full().bg(t.accent).w(gpui::relative(pct / 100.))),
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .rounded_full()
+                                            .bg(t.accent)
+                                            .w(gpui::relative(pct / 100.)),
+                                    ),
                             ),
                     )
                     .into_any_element()
@@ -976,7 +1258,11 @@ impl AppState {
                 let right = if resizing {
                     format!("{width}px")
                 } else {
-                    self.file_browser.transfer.clone().or(self.file_browser.notice.clone()).unwrap_or_default()
+                    self.file_browser
+                        .transfer
+                        .clone()
+                        .or(self.file_browser.notice.clone())
+                        .unwrap_or_default()
                 };
                 div()
                     .flex()
@@ -1037,7 +1323,9 @@ impl AppState {
             let resizing = self.file_browser.resizing;
             let view = cx.entity();
             move |_, _, window, _| {
-                let Some((start_x, start_w)) = resizing else { return };
+                let Some((start_x, start_w)) = resizing else {
+                    return;
+                };
                 let v = view.clone();
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble {
@@ -1079,16 +1367,22 @@ impl AppState {
             .w(px(width))
             .bg(t.bg_panel)
             .border_color(t.border_subtle)
-            .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<ExternalPaths>, _, cx| {
-                let over = ev.bounds.contains(&ev.event.position);
-                if this.file_browser.drag_over != over {
-                    this.file_browser.drag_over = over;
-                    cx.notify();
-                }
-            }))
+            .on_drag_move(
+                cx.listener(|this, ev: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    let over = ev.bounds.contains(&ev.event.position);
+                    if this.file_browser.drag_over != over {
+                        this.file_browser.drag_over = over;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.file_browser.drag_over = false;
-                let list: Vec<String> = paths.paths().iter().map(|p| p.to_string_lossy().to_string()).collect();
+                let list: Vec<String> = paths
+                    .paths()
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
                 this.fb_upload_paths(list, cx);
             }))
             .child(tracker)
@@ -1131,7 +1425,13 @@ impl AppState {
                     .border_dashed()
                     .border_color(t.accent)
                     .bg(with_alpha(t.accent, 0.12))
-                    .child(div().text_sm_tw().medium().text_color(t.accent).child("Drop to upload")),
+                    .child(
+                        div()
+                            .text_sm_tw()
+                            .medium()
+                            .text_color(t.accent)
+                            .child("Drop to upload"),
+                    ),
             );
         }
         if let Some(editor) = &self.file_browser.editor {
@@ -1163,7 +1463,11 @@ impl AppState {
                                     .text_xs_tw()
                                     .medium()
                                     .text_color(t.text)
-                                    .child(format!("{}{}", editor.name, if editor.dirty { " *" } else { "" })),
+                                    .child(format!(
+                                        "{}{}",
+                                        editor.name,
+                                        if editor.dirty { " *" } else { "" }
+                                    )),
                             )
                             .child(
                                 div()
@@ -1177,14 +1481,15 @@ impl AppState {
                                     .text_color(t.accent_fg)
                                     .when(!can_save, |d| d.opacity(0.4))
                                     .when(can_save, |d| {
-                                        d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.fb_save_editor(cx)))
+                                        d.cursor_pointer().on_click(
+                                            cx.listener(|this, _, _, cx| this.fb_save_editor(cx)),
+                                        )
                                     })
                                     .child(if editor.saving { "Saving..." } else { "Save" }),
                             )
-                            .child(
-                                icon_btn("fb-editor-close", IconName::X, "Close")
-                                    .on_click(cx.listener(|this, _, window, cx| this.fb_close_editor(window, cx))),
-                            ),
+                            .child(icon_btn("fb-editor-close", IconName::X, "Close").on_click(
+                                cx.listener(|this, _, window, cx| this.fb_close_editor(window, cx)),
+                            )),
                     )
                     .child(
                         div().min_h_0().flex_1().px_3().py_2().child(

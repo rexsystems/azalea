@@ -54,17 +54,30 @@ pub struct SyncDialogs {
 }
 
 fn clean(err: &str) -> String {
-    err.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or_else(|| err.to_string())
+    err.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or_else(|| err.to_string())
 }
 
 impl AppState {
     /// openVaultDialog
-    pub fn open_vault_dialog(&mut self, label: String, email: String, vault_exists: Option<bool>, cx: &mut Context<Self>) {
+    pub fn open_vault_dialog(
+        &mut self,
+        label: String,
+        email: String,
+        vault_exists: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
         let d = &mut self.sync_dialogs;
         d.post_error = None;
         d.post_recovery = None;
         d.post_reset = true;
-        d.post_connect = Some(PostConnect { label, email, setup: vault_exists == Some(false), unlocked: false });
+        d.post_connect = Some(PostConnect {
+            label,
+            email,
+            setup: vault_exists == Some(false),
+            unlocked: false,
+        });
         cx.notify();
     }
 
@@ -96,9 +109,13 @@ impl AppState {
     /// showSyncPreviewIfNeeded
     fn show_sync_preview_if_needed(&mut self, next: Value, cx: &mut Context<Self>) {
         match next["status"].as_str() {
-            Some("in_sync") => {
-                self.set_status(format!("Already in sync (v{}).", next["version"].as_i64().unwrap_or(0)), cx)
-            }
+            Some("in_sync") => self.set_status(
+                format!(
+                    "Already in sync (v{}).",
+                    next["version"].as_i64().unwrap_or(0)
+                ),
+                cx,
+            ),
             Some("push" | "pull" | "conflict") => {
                 self.sync_dialogs.auto_preview = Some(next);
                 cx.notify();
@@ -108,7 +125,9 @@ impl AppState {
     }
 
     fn post_connect_setup(&mut self, cx: &mut Context<Self>) {
-        let Some(pass) = self.sync_dialogs.post_pass.as_ref().map(|e| value(e, cx)) else { return };
+        let Some(pass) = self.sync_dialogs.post_pass.as_ref().map(|e| value(e, cx)) else {
+            return;
+        };
         self.sync_dialogs.post_busy = true;
         self.sync_dialogs.post_error = None;
         cx.notify();
@@ -142,13 +161,16 @@ impl AppState {
     }
 
     fn post_connect_unlock(&mut self, cx: &mut Context<Self>) {
-        let Some(pass) = self.sync_dialogs.post_pass.as_ref().map(|e| value(e, cx)) else { return };
+        let Some(pass) = self.sync_dialogs.post_pass.as_ref().map(|e| value(e, cx)) else {
+            return;
+        };
         self.sync_dialogs.post_busy = true;
         self.sync_dialogs.post_error = None;
         cx.notify();
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let result = bridge::run(async move { api::sync_unlock(&core, Some(pass), None).await }).await;
+            let result =
+                bridge::run(async move { api::sync_unlock(&core, Some(pass), None).await }).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => {
@@ -173,10 +195,16 @@ impl AppState {
         cx.notify();
         let core = bridge::core(cx);
         let settings = crate::settings_export::collect_app_settings(cx);
-        let resolution = if from_vault { "keep_cloud" } else { "keep_local" };
+        let resolution = if from_vault {
+            "keep_cloud"
+        } else {
+            "keep_local"
+        };
         cx.spawn(async move |this, cx| {
-            let result =
-                bridge::run(async move { api::sync_now(&core, settings, Some(resolution.to_string())).await }).await;
+            let result = bridge::run(async move {
+                api::sync_now(&core, settings, Some(resolution.to_string())).await
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(outcome) => {
@@ -204,7 +232,10 @@ impl AppState {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let core2 = core.clone();
-            let Ok(status) = bridge::run(async move { api::sync_status(&core2).await }).await else { return };
+            let Ok(status) = bridge::run(async move { api::sync_status(&core2).await }).await
+            else {
+                return;
+            };
             let next = this.update(cx, |this, cx| {
                 this.set_sync_status(status.clone(), cx);
                 if !status.configured || !status.logged_in || status.vault_exists == Some(false) {
@@ -221,8 +252,11 @@ impl AppState {
                 None
             });
             if let Ok(Some(settings)) = next {
-                if let Ok(preview) = bridge::run(async move { api::sync_preview(&core, settings).await }).await {
-                    let _ = this.update(cx, |this, cx| this.show_sync_preview_if_needed(preview, cx));
+                if let Ok(preview) =
+                    bridge::run(async move { api::sync_preview(&core, settings).await }).await
+                {
+                    let _ =
+                        this.update(cx, |this, cx| this.show_sync_preview_if_needed(preview, cx));
                 }
             }
         })
@@ -230,7 +264,9 @@ impl AppState {
     }
 
     fn auto_sync_unlock(&mut self, cx: &mut Context<Self>) {
-        let Some(pass) = self.sync_dialogs.auto_pass.as_ref().map(|e| value(e, cx)) else { return };
+        let Some(pass) = self.sync_dialogs.auto_pass.as_ref().map(|e| value(e, cx)) else {
+            return;
+        };
         if pass.is_empty() || self.sync_dialogs.auto_busy {
             return;
         }
@@ -267,8 +303,10 @@ impl AppState {
         let core = bridge::core(cx);
         let settings = crate::settings_export::collect_app_settings(cx);
         cx.spawn(async move |this, cx| {
-            let result =
-                bridge::run(async move { api::sync_now(&core, settings, resolution.map(String::from)).await }).await;
+            let result = bridge::run(async move {
+                api::sync_now(&core, settings, resolution.map(String::from)).await
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(outcome) => {
@@ -301,7 +339,9 @@ impl AppState {
     }
 
     fn copy_post_recovery(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.sync_dialogs.post_recovery.clone() else { return };
+        let Some(key) = self.sync_dialogs.post_recovery.clone() else {
+            return;
+        };
         cx.write_to_clipboard(ClipboardItem::new_string(key));
         let d = &mut self.sync_dialogs;
         d.post_copied = true;
@@ -309,7 +349,9 @@ impl AppState {
         let seq = d.copy_seq;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.sync_dialogs.copy_seq == seq {
                     this.sync_dialogs.post_copied = false;
@@ -348,7 +390,11 @@ fn masked_input(
     match slot {
         Some(e) => (e.clone(), false),
         None => {
-            let e = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(true));
+            let e = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .masked(true)
+            });
             *slot = Some(e.clone());
             (e, true)
         }
@@ -371,7 +417,10 @@ fn panel(
             .rounded_md_tw()
             .p_1()
             .text_color(t.text_muted)
-            .when(!disabled, |d| d.cursor_pointer().on_click(move |_, window, cx| f(window, cx)))
+            .when(!disabled, |d| {
+                d.cursor_pointer()
+                    .on_click(move |_, window, cx| f(window, cx))
+            })
             .child(icon(IconName::X).size(16.))
     });
     div()
@@ -395,15 +444,34 @@ fn panel(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_sm_tw().semibold().text_color(t.text).child(title))
-                        .child(div().mt_1().text_xs_tw().line_height(r(0.75 * 1.625)).text_color(t.text_muted).child(subtitle)),
+                        .child(
+                            div()
+                                .text_sm_tw()
+                                .semibold()
+                                .text_color(t.text)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .mt_1()
+                                .text_xs_tw()
+                                .line_height(r(0.75 * 1.625))
+                                .text_color(t.text_muted)
+                                .child(subtitle),
+                        ),
                 )
                 .children(close_btn),
         )
         .children(body)
 }
 
-fn link_button(id: &'static str, label: &'static str, disabled: bool, f: impl Fn(&mut Window, &mut gpui::App) + 'static, cx: &gpui::App) -> AnyElement {
+fn link_button(
+    id: &'static str,
+    label: &'static str,
+    disabled: bool,
+    f: impl Fn(&mut Window, &mut gpui::App) + 'static,
+    cx: &gpui::App,
+) -> AnyElement {
     let t = cx.az().clone();
     div()
         .id(id)
@@ -413,7 +481,11 @@ fn link_button(id: &'static str, label: &'static str, disabled: bool, f: impl Fn
         .justify_center()
         .text_xs_tw()
         .text_color(t.text_muted)
-        .when(!disabled, |d| d.cursor_pointer().hover(|s| s.underline()).on_click(move |_, window, cx| f(window, cx)))
+        .when(!disabled, |d| {
+            d.cursor_pointer()
+                .hover(|s| s.underline())
+                .on_click(move |_, window, cx| f(window, cx))
+        })
         .child(label)
         .into_any_element()
 }
@@ -435,15 +507,30 @@ fn error_line(error: &Option<String>, mb: bool, cx: &gpui::App) -> Option<AnyEle
     })
 }
 
-fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+fn post_connect(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     let p = state.sync_dialogs.post_connect.as_ref()?;
     let (label, email, setup, unlocked) = (p.label.clone(), p.email.clone(), p.setup, p.unlocked);
-    let (pass, new_pass) = masked_input(&mut state.sync_dialogs.post_pass, "Master password", window, cx);
+    let (pass, new_pass) = masked_input(
+        &mut state.sync_dialogs.post_pass,
+        "Master password",
+        window,
+        cx,
+    );
     if new_pass {
         cx.subscribe(&pass, |this: &mut AppState, s, ev: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = ev {
-                let Some(p) = this.sync_dialogs.post_connect.as_ref() else { return };
-                if this.sync_dialogs.post_busy || p.setup || p.unlocked || s.read(cx).value().is_empty() {
+                let Some(p) = this.sync_dialogs.post_connect.as_ref() else {
+                    return;
+                };
+                if this.sync_dialogs.post_busy
+                    || p.setup
+                    || p.unlocked
+                    || s.read(cx).value().is_empty()
+                {
                     return;
                 }
                 this.post_connect_unlock(cx);
@@ -451,14 +538,23 @@ fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppS
         })
         .detach();
     }
-    let (confirm, new_confirm) =
-        masked_input(&mut state.sync_dialogs.post_confirm, "Confirm master password", window, cx);
+    let (confirm, new_confirm) = masked_input(
+        &mut state.sync_dialogs.post_confirm,
+        "Confirm master password",
+        window,
+        cx,
+    );
     if new_confirm {
         cx.subscribe(&confirm, |this: &mut AppState, s, ev: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = ev {
                 let d = &this.sync_dialogs;
-                let pass = d.post_pass.as_ref().map(|e| e.read(cx).value().to_string()).unwrap_or_default();
-                if !d.post_busy && pass.chars().count() >= 8 && pass == s.read(cx).value().as_ref() {
+                let pass = d
+                    .post_pass
+                    .as_ref()
+                    .map(|e| e.read(cx).value().to_string())
+                    .unwrap_or_default();
+                if !d.post_busy && pass.chars().count() >= 8 && pass == s.read(cx).value().as_ref()
+                {
                     this.post_connect_setup(cx);
                 }
             }
@@ -469,7 +565,15 @@ fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppS
         set_value(&pass, "", window, cx);
         set_value(&confirm, "", window, cx);
         pass.update(cx, |s, cx| {
-            s.set_placeholder(if setup { "Master password (min. 8 characters)" } else { "Master password" }, window, cx);
+            s.set_placeholder(
+                if setup {
+                    "Master password (min. 8 characters)"
+                } else {
+                    "Master password"
+                },
+                window,
+                cx,
+            );
         });
         state.sync_dialogs.post_focus = true;
     }
@@ -486,29 +590,41 @@ fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppS
     let busy = d.post_busy;
     let recovery = d.post_recovery.clone();
     let title = if setup {
-        if recovery.is_some() { "Save your recovery key".to_string() } else { "Set a master password".to_string() }
+        if recovery.is_some() {
+            "Save your recovery key".to_string()
+        } else {
+            "Set a master password".to_string()
+        }
     } else {
         format!("Sync with {label}")
     };
-    let as_email = if email.is_empty() { String::new() } else { format!(" as {email}") };
+    let as_email = if email.is_empty() {
+        String::new()
+    } else {
+        format!(" as {email}")
+    };
     let subtitle = if setup && recovery.is_some() {
-        "This is the only way to recover the vault if you forget the master password. Shown once.".to_string()
+        "This is the only way to recover the vault if you forget the master password. Shown once."
+            .to_string()
     } else if setup {
         format!("Signed in{as_email} on {label}. Hosts and keys are encrypted before they leave this device.")
     } else {
-        format!("Signed in{as_email}. This server already has a vault. Unlock it, then pull or push.")
+        format!(
+            "Signed in{as_email}. This server already has a vault. Unlock it, then pull or push."
+        )
     };
     let view = cx.entity().downgrade();
-    let close: Option<(bool, Box<dyn Fn(&mut Window, &mut gpui::App)>)> = if setup && recovery.is_none() {
-        None
-    } else {
-        Some((
-            busy,
-            Box::new(move |_, cx| {
-                let _ = view.update(cx, |this, cx| this.close_post_connect(cx));
-            }),
-        ))
-    };
+    let close: Option<(bool, Box<dyn Fn(&mut Window, &mut gpui::App)>)> =
+        if setup && recovery.is_none() {
+            None
+        } else {
+            Some((
+                busy,
+                Box::new(move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_post_connect(cx));
+                }),
+            ))
+        };
     let mut body: Vec<AnyElement> = Vec::new();
     if let (true, Some(key)) = (setup, recovery.clone()) {
         let copied = d.post_copied;
@@ -529,27 +645,44 @@ fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppS
             div()
                 .flex()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(
-                    button("post-connect-copy")
-                        .secondary()
-                        .w_full()
-                        .icon(if copied { IconName::Check } else { IconName::Copy }, 14.)
-                        .label(if copied { "Copied" } else { "Copy" })
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_post_recovery(cx))),
-                ))
-                .child(div().flex_1().min_w_0().child(
-                    button("post-connect-saved")
-                        .w_full()
-                        .label("I saved it")
-                        .on_click(cx.listener(|this, _, _, cx| this.close_post_connect(cx))),
-                ))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        button("post-connect-copy")
+                            .secondary()
+                            .w_full()
+                            .icon(
+                                if copied {
+                                    IconName::Check
+                                } else {
+                                    IconName::Copy
+                                },
+                                14.,
+                            )
+                            .label(if copied { "Copied" } else { "Copy" })
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_post_recovery(cx))),
+                    ),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        button("post-connect-saved")
+                            .w_full()
+                            .label("I saved it")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_post_connect(cx))),
+                    ),
+                )
                 .into_any_element(),
         );
     } else if setup {
         let pv = value(&pass, cx);
         let cv = value(&confirm, cx);
-        let mut btn = button("post-connect-create").w_full().disabled(busy || pv.chars().count() < 8 || pv != cv);
-        btn = if busy { btn.child(spinner()) } else { btn.icon(IconName::Lock, 16.) };
+        let mut btn = button("post-connect-create")
+            .w_full()
+            .disabled(busy || pv.chars().count() < 8 || pv != cv);
+        btn = if busy {
+            btn.child(spinner())
+        } else {
+            btn.icon(IconName::Lock, 16.)
+        };
         body.push(field(&pass, cx).mb_2().into_any_element());
         body.push(field(&confirm, cx).mb_3().into_any_element());
         body.extend(error_line(&d.post_error, true, cx));
@@ -564,7 +697,9 @@ fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppS
         }
         body.extend(error_line(&d.post_error, true, cx));
         if !unlocked {
-            let mut btn = button("post-connect-unlock").w_full().disabled(busy || value(&pass, cx).is_empty());
+            let mut btn = button("post-connect-unlock")
+                .w_full()
+                .disabled(busy || value(&pass, cx).is_empty());
             if busy {
                 btn = btn.child(spinner());
             }
@@ -583,14 +718,20 @@ fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppS
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(from.label("Sync from vault").on_click(cx.listener(|this, _, _, cx| this.post_connect_sync(true, cx))))
+                    .child(
+                        from.label("Sync from vault").on_click(
+                            cx.listener(|this, _, _, cx| this.post_connect_sync(true, cx)),
+                        ),
+                    )
                     .child(
                         button("post-connect-to")
                             .secondary()
                             .w_full()
                             .disabled(busy)
                             .label("Sync to vault")
-                            .on_click(cx.listener(|this, _, _, cx| this.post_connect_sync(false, cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.post_connect_sync(false, cx)),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -606,12 +747,26 @@ fn post_connect(state: &mut AppState, window: &mut Window, cx: &mut Context<AppS
             cx,
         ));
     }
-    Some(backdrop("post-connect-backdrop", 0.65, None, panel("post-connect", title, subtitle, close, body, cx).p_5()))
+    Some(backdrop(
+        "post-connect-backdrop",
+        0.65,
+        None,
+        panel("post-connect", title, subtitle, close, body, cx).p_5(),
+    ))
 }
 
-fn auto_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+fn auto_prompt(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     let email = state.sync_dialogs.auto_prompt.clone()?;
-    let (pass, created) = masked_input(&mut state.sync_dialogs.auto_pass, "Master passphrase", window, cx);
+    let (pass, created) = masked_input(
+        &mut state.sync_dialogs.auto_pass,
+        "Master passphrase",
+        window,
+        cx,
+    );
     if created {
         cx.subscribe(&pass, |this: &mut AppState, _, ev: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = ev {
@@ -631,7 +786,9 @@ fn auto_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSt
     }
     let d = &state.sync_dialogs;
     let busy = d.auto_busy;
-    let for_email = email.map(|e| format!(" for {}", crate::util::mask_email(&e))).unwrap_or_default();
+    let for_email = email
+        .map(|e| format!(" for {}", crate::util::mask_email(&e)))
+        .unwrap_or_default();
     let skip = || {
         |this: &mut AppState, cx: &mut Context<AppState>| {
             this.sync_dialogs.auto_prompt = None;
@@ -643,8 +800,14 @@ fn auto_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSt
     let close: Box<dyn Fn(&mut Window, &mut gpui::App)> = Box::new(move |_, cx| {
         let _ = view.update(cx, |this, cx| skip()(this, cx));
     });
-    let mut unlock = button("auto-sync-unlock").w_full().disabled(busy || value(&pass, cx).is_empty());
-    unlock = if busy { unlock.child(spinner()) } else { unlock.icon(IconName::KeyRound, 16.) };
+    let mut unlock = button("auto-sync-unlock")
+        .w_full()
+        .disabled(busy || value(&pass, cx).is_empty());
+    unlock = if busy {
+        unlock.child(spinner())
+    } else {
+        unlock.icon(IconName::KeyRound, 16.)
+    };
     let mut body = vec![field(&pass, cx).into_any_element()];
     body.extend(error_line(&d.auto_error, false, cx));
     body.push(
@@ -652,17 +815,23 @@ fn auto_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSt
             .mt_4()
             .flex()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(
-                unlock.label("Unlock vault").on_click(cx.listener(|this, _, _, cx| this.auto_sync_unlock(cx))),
-            ))
-            .child(div().flex_1().min_w_0().child(
-                button("auto-sync-skip")
-                    .secondary()
-                    .w_full()
-                    .disabled(busy)
-                    .label("Skip for now")
-                    .on_click(cx.listener(move |this, _, _, cx| skip()(this, cx))),
-            ))
+            .child(
+                div().flex_1().min_w_0().child(
+                    unlock
+                        .label("Unlock vault")
+                        .on_click(cx.listener(|this, _, _, cx| this.auto_sync_unlock(cx))),
+                ),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    button("auto-sync-skip")
+                        .secondary()
+                        .w_full()
+                        .disabled(busy)
+                        .label("Skip for now")
+                        .on_click(cx.listener(move |this, _, _, cx| skip()(this, cx))),
+                ),
+            )
             .into_any_element(),
     );
     let view = cx.entity().downgrade();
@@ -709,8 +878,15 @@ fn consent(
 ) -> AnyElement {
     let t = cx.az().clone();
     let wide = window.viewport_size().width >= gpui::px(640.);
-    let no_btn = button((id, 1usize)).secondary().when(!wide, |b| b.w_full()).label(no).on_click(cx.listener(move |this, _, _, cx| on_choice(this, false, cx)));
-    let yes_btn = button((id, 2usize)).when(!wide, |b| b.w_full()).label(yes).on_click(cx.listener(move |this, _, _, cx| on_choice(this, true, cx)));
+    let no_btn = button((id, 1usize))
+        .secondary()
+        .when(!wide, |b| b.w_full())
+        .label(no)
+        .on_click(cx.listener(move |this, _, _, cx| on_choice(this, false, cx)));
+    let yes_btn = button((id, 2usize))
+        .when(!wide, |b| b.w_full())
+        .label(yes)
+        .on_click(cx.listener(move |this, _, _, cx| on_choice(this, true, cx)));
     let panel = div()
         .id(id)
         .w_full()
@@ -723,7 +899,14 @@ fn consent(
         .border_color(t.border)
         .occlude()
         .child(div().text_lg().semibold().text_color(t.text).child(title))
-        .child(div().mt_2().text_sm_tw().line_height(r(0.875 * 1.625)).text_color(t.text_secondary).child(text))
+        .child(
+            div()
+                .mt_2()
+                .text_sm_tw()
+                .line_height(r(0.875 * 1.625))
+                .text_color(t.text_secondary)
+                .child(text),
+        )
         .child(
             div()
                 .mt_5()
@@ -734,11 +917,20 @@ fn consent(
                 .child(no_btn)
                 .child(yes_btn),
         );
-    backdrop((id, 0usize), 0.55, None, div().p_4().w_full().flex().justify_center().child(panel))
+    backdrop(
+        (id, 0usize),
+        0.55,
+        None,
+        div().p_4().w_full().flex().justify_center().child(panel),
+    )
 }
 
 /// Dialogs in App.tsx order: post-connect, auto-sync prompt, preview, consent.
-pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+pub fn render(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if state.onboarded == Some(true) {
         state.auto_sync_check(cx);

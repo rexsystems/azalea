@@ -250,7 +250,11 @@ impl VoiceAssistant {
         *self.0.worker.lock() = Some(Worker { stop, thread });
     }
 
-    fn save(&self, app: crate::host::AppHandle, preferences: Preferences) -> Result<Status, String> {
+    fn save(
+        &self,
+        app: crate::host::AppHandle,
+        preferences: Preferences,
+    ) -> Result<Status, String> {
         if !["auto", "en", "ro"].contains(&preferences.language.as_str())
             || !preferences.sensitivity.is_finite()
             || !(0.003..=0.06).contains(&preferences.sensitivity)
@@ -615,7 +619,11 @@ fn vocabulary(language: &str, names: &[String]) -> String {
     )
 }
 
-fn vocabulary_for_account(app: &crate::host::AppHandle, language: &str, account_id: &str) -> String {
+fn vocabulary_for_account(
+    app: &crate::host::AppHandle,
+    language: &str,
+    account_id: &str,
+) -> String {
     let names = (|| -> anyhow::Result<Vec<String>> {
         let registry = app.state::<crate::commands::accounts::SharedAccountRegistry>();
         let registry = registry.lock();
@@ -630,7 +638,12 @@ fn vocabulary_for_account(app: &crate::host::AppHandle, language: &str, account_
     vocabulary(language, &names)
 }
 
-fn execute(app: &crate::host::AppHandle, intent: Intent, allow_wake: bool, account_id: &str) -> String {
+fn execute(
+    app: &crate::host::AppHandle,
+    intent: Intent,
+    allow_wake: bool,
+    account_id: &str,
+) -> String {
     match intent {
         Intent::Arm => "I'm listening. Which server would you like to wake?".into(),
         Intent::Show => {
@@ -655,7 +668,11 @@ fn execute(app: &crate::host::AppHandle, intent: Intent, allow_wake: bool, accou
     }
 }
 
-fn wake_saved_host(app: &crate::host::AppHandle, name: &str, account_id: &str) -> anyhow::Result<String> {
+fn wake_saved_host(
+    app: &crate::host::AppHandle,
+    name: &str,
+    account_id: &str,
+) -> anyhow::Result<String> {
     let registry = app.state::<crate::commands::accounts::SharedAccountRegistry>();
     let registry = registry.lock();
     if registry.active_id() != account_id {

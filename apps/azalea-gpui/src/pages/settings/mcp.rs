@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use chrono::{Local, TimeZone};
-use gpui::{div, prelude::*, AnyElement, ClipboardItem, Context, Entity, IntoElement, Task, Window};
+use gpui::{
+    div, prelude::*, AnyElement, ClipboardItem, Context, Entity, IntoElement, Task, Window,
+};
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::api::{self, McpPrefs, McpStatus};
@@ -33,15 +35,23 @@ pub struct McpUi {
 }
 
 fn clean(err: String) -> String {
-    err.strip_prefix("Error:").map(|s| s.trim_start().to_string()).unwrap_or(err)
+    err.strip_prefix("Error:")
+        .map(|s| s.trim_start().to_string())
+        .unwrap_or(err)
 }
 
 fn clock(seconds: i64) -> String {
-    Local.timestamp_opt(seconds, 0).single().map(|d| d.format("%I:%M:%S %p").to_string()).unwrap_or_default()
+    Local
+        .timestamp_opt(seconds, 0)
+        .single()
+        .map(|d| d.format("%I:%M:%S %p").to_string())
+        .unwrap_or_default()
 }
 
 fn claude_code_command(url: &str, token: &str) -> String {
-    format!("claude mcp add --transport http azalea {url} --header \"Authorization: Bearer {token}\"")
+    format!(
+        "claude mcp add --transport http azalea {url} --header \"Authorization: Bearer {token}\""
+    )
 }
 
 fn json_config(url: &str, token: &str) -> String {
@@ -87,7 +97,9 @@ impl AppState {
     }
 
     fn mcp_patch(&mut self, f: impl FnOnce(&mut McpPrefs), cx: &mut Context<Self>) {
-        let Some(status) = &self.pages.settings.mcp.status else { return };
+        let Some(status) = &self.pages.settings.mcp.status else {
+            return;
+        };
         let mut prefs = status.prefs.clone();
         f(&mut prefs);
         let ui = &mut self.pages.settings.mcp;
@@ -110,7 +122,9 @@ impl AppState {
         ui.copied = Some((label, seq));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1800)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1800))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 let ui = &mut this.pages.settings.mcp;
                 if ui.copied.is_some_and(|(_, s)| s == seq) {
@@ -123,8 +137,16 @@ impl AppState {
     }
 
     fn mcp_commit_port(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.pages.settings.mcp.port_draft.take() else { return };
-        let current = self.pages.settings.mcp.status.as_ref().map(|s| s.prefs.port);
+        let Some(draft) = self.pages.settings.mcp.port_draft.take() else {
+            return;
+        };
+        let current = self
+            .pages
+            .settings
+            .mcp
+            .status
+            .as_ref()
+            .map(|s| s.prefs.port);
         match draft.parse::<u32>() {
             Ok(port) if (1024..=65535).contains(&port) => {
                 if Some(port as u16) != current {
@@ -147,7 +169,8 @@ impl AppState {
         cx.notify();
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let result = bridge::run(async move { api::mcp_connect_claude_code(&core).await }).await;
+            let result =
+                bridge::run(async move { api::mcp_connect_claude_code(&core).await }).await;
             let _ = this.update(cx, |this, cx| {
                 let ui = &mut this.pages.settings.mcp;
                 match result {
@@ -163,9 +186,12 @@ impl AppState {
 
     fn mcp_regenerate(&mut self, cx: &mut Context<Self>) {
         self.confirm(
-            Confirm::new("Create a new token?", "Every connected AI tool stops working until you give it the new token.")
-                .confirm_label("Create token")
-                .danger(),
+            Confirm::new(
+                "Create a new token?",
+                "Every connected AI tool stops working until you give it the new token.",
+            )
+            .confirm_label("Create token")
+            .danger(),
             |this, _, cx| {
                 this.pages.settings.mcp.saving = true;
                 cx.notify();
@@ -181,7 +207,11 @@ impl AppState {
     }
 }
 
-pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub(super) fn render(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     state.mcp_section_shown(cx);
     let ui = &state.pages.settings.mcp;
@@ -200,11 +230,18 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     let problem = ui.error.clone().or(status.last_error.clone());
 
     let entity = cx.entity();
-    let toggle = |id: &'static str, label: &'static str, desc: &'static str, on: bool, set: fn(&mut McpPrefs, bool)| {
+    let toggle = |id: &'static str,
+                  label: &'static str,
+                  desc: &'static str,
+                  on: bool,
+                  set: fn(&mut McpPrefs, bool)| {
         let view = entity.clone();
-        setting_toggle(id, label, on).description(desc).disabled(saving).on_change(move |v, _, cx| {
-            view.update(cx, |this, cx| this.mcp_patch(|p| set(p, v), cx));
-        })
+        setting_toggle(id, label, on)
+            .description(desc)
+            .disabled(saving)
+            .on_change(move |v, _, cx| {
+                view.update(cx, |this, cx| this.mcp_patch(|p| set(p, v), cx));
+            })
     };
 
     let mut out = div().flex().flex_col().gap_4().child(toggle(
@@ -238,21 +275,43 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                 .text_sm_tw()
                 .medium()
                 .text_color(t.text)
-                .child(div().size_2().rounded_full().bg(if status.running { t.accent } else { t.danger }))
-                .child(if status.running { "Running" } else { "Not running" }),
+                .child(div().size_2().rounded_full().bg(if status.running {
+                    t.accent
+                } else {
+                    t.danger
+                }))
+                .child(if status.running {
+                    "Running"
+                } else {
+                    "Not running"
+                }),
         );
     if let (Some(url), Some(token)) = (status.url.clone(), status.token.clone()) {
         let field = |label: &'static str, v: String| {
             div()
                 .min_w_0()
                 .child(div().text_xs_tw().text_color(t.text_muted).child(label))
-                .child(div().mt(r(0.125)).font_family("JetBrains Mono").text_xs_tw().text_color(t.text).child(v))
+                .child(
+                    div()
+                        .mt(r(0.125))
+                        .font_family("JetBrains Mono")
+                        .text_xs_tw()
+                        .text_color(t.text)
+                        .child(v),
+                )
         };
         let copied = ui.copied.map(|(l, _)| l);
         let (u1, t1, u2, t2) = (url.clone(), token.clone(), url.clone(), token.clone());
         card = card
             .child(field("Address", url.clone()))
-            .child(field("Access token", if ui.show_token { token.clone() } else { "•".repeat(24) }))
+            .child(field(
+                "Access token",
+                if ui.show_token {
+                    token.clone()
+                } else {
+                    "•".repeat(24)
+                },
+            ))
             .child(
                 div()
                     .flex()
@@ -262,14 +321,22 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                         button("mcp-connect")
                             .sm()
                             .disabled(ui.connecting)
-                            .label(if ui.connecting { "Connecting…" } else { "Connect to Claude Code" })
+                            .label(if ui.connecting {
+                                "Connecting…"
+                            } else {
+                                "Connect to Claude Code"
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.mcp_connect(cx))),
                     )
                     .child(
                         button("mcp-copy-claude")
                             .sm()
                             .secondary()
-                            .label(if copied == Some("claude") { "Copied" } else { "Copy Claude Code command" })
+                            .label(if copied == Some("claude") {
+                                "Copied"
+                            } else {
+                                "Copy Claude Code command"
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.mcp_copy("claude", claude_code_command(&u1, &t1), cx)
                             })),
@@ -278,16 +345,27 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                         button("mcp-copy-json")
                             .sm()
                             .secondary()
-                            .label(if copied == Some("json") { "Copied" } else { "Copy JSON config" })
-                            .on_click(cx.listener(move |this, _, _, cx| this.mcp_copy("json", json_config(&u2, &t2), cx))),
+                            .label(if copied == Some("json") {
+                                "Copied"
+                            } else {
+                                "Copy JSON config"
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.mcp_copy("json", json_config(&u2, &t2), cx)
+                            })),
                     )
                     .child(
                         button("mcp-show-token")
                             .sm()
                             .ghost()
-                            .label(if ui.show_token { "Hide token" } else { "Show token" })
+                            .label(if ui.show_token {
+                                "Hide token"
+                            } else {
+                                "Show token"
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.pages.settings.mcp.show_token = !this.pages.settings.mcp.show_token;
+                                this.pages.settings.mcp.show_token =
+                                    !this.pages.settings.mcp.show_token;
                                 cx.notify();
                             })),
                     )
@@ -305,7 +383,10 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     }
 
     // Port: a draft while typing, committed on blur or Enter.
-    let port_text = ui.port_draft.clone().unwrap_or_else(|| prefs.port.to_string());
+    let port_text = ui
+        .port_draft
+        .clone()
+        .unwrap_or_else(|| prefs.port.to_string());
     let port = state
         .pages
         .settings
@@ -313,16 +394,20 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
         .port
         .get_or_insert_with(|| {
             let s = cx.new(|cx| InputState::new(window, cx).default_value(prefs.port.to_string()));
-            cx.subscribe(&s, |this: &mut AppState, state, ev: &InputEvent, cx| match ev {
-                InputEvent::Change => {
-                    let raw = state.read(cx).value().to_string();
-                    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
-                    this.pages.settings.mcp.port_draft = Some(digits);
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.mcp_commit_port(cx),
-                _ => {}
-            })
+            cx.subscribe(
+                &s,
+                |this: &mut AppState, state, ev: &InputEvent, cx| match ev {
+                    InputEvent::Change => {
+                        let raw = state.read(cx).value().to_string();
+                        let digits: String =
+                            raw.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
+                        this.pages.settings.mcp.port_draft = Some(digits);
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => this.mcp_commit_port(cx),
+                    _ => {}
+                },
+            )
             .detach();
             s
         })
@@ -398,13 +483,20 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
         ));
     }
 
-    let mut activity = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().text_sm_tw().medium().text_color(t.text).child("Recent activity"));
+    let mut activity = div().flex().flex_col().gap_2().child(
+        div()
+            .text_sm_tw()
+            .medium()
+            .text_color(t.text)
+            .child("Recent activity"),
+    );
     if status.activity.is_empty() {
-        activity = activity.child(div().text_xs_tw().text_color(t.text_muted).child("Nothing yet."));
+        activity = activity.child(
+            div()
+                .text_xs_tw()
+                .text_color(t.text_muted)
+                .child("Nothing yet."),
+        );
     } else {
         let mut list = div().flex().flex_col().gap_1();
         for item in status.activity.iter().take(8) {
@@ -426,7 +518,15 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
             if let Some(target) = &item.target {
                 row = row.child(div().child(target.clone()));
             }
-            row = row.child(div().text_color(if item.outcome == "ok" { t.text_muted } else { t.danger }).child(label));
+            row = row.child(
+                div()
+                    .text_color(if item.outcome == "ok" {
+                        t.text_muted
+                    } else {
+                        t.danger
+                    })
+                    .child(label),
+            );
             list = list.child(row);
         }
         activity = activity.child(list);

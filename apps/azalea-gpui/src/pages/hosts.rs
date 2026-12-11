@@ -6,12 +6,11 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, point, AnimationExt, prelude::*, px, relative, AnyElement, BoxShadow, Context, ElementId, Entity,
-    FocusHandle, IntoElement, MouseButton, SharedString, Window,
+    canvas, div, point, prelude::*, px, relative, AnimationExt, AnyElement, BoxShadow, Context,
+    ElementId, Entity, FocusHandle, IntoElement, MouseButton, SharedString, Window,
 };
 use gpui_component::input::InputState;
 
-use azalea_core::models::{Host, HostGroup};
 use crate::app::AppState;
 use crate::components::context_menu::{item, MenuSection};
 use crate::components::host_status::{host_avatar, host_color, host_color_edge, host_tags_text};
@@ -21,10 +20,11 @@ use crate::theme::{home_action_primary, ActiveAz};
 use crate::ui::button;
 use crate::ui::field::{bare_input, input_slot, value};
 use crate::ui::icon::{icon, IconName};
-use crate::ui::{backdrop, dialog_panel, shadow_2xl};
 use crate::ui::scroll::vscroll;
 use crate::ui::style::{r, Tw};
+use crate::ui::{backdrop, dialog_panel, shadow_2xl};
 use crate::util::{format_host_endpoint, format_relative_time, group_hosts_by_group};
+use azalea_core::models::{Host, HostGroup};
 
 #[derive(Default)]
 pub struct HostsUi {
@@ -50,7 +50,8 @@ impl AppState {
         if let Some(s) = &self.pages.hosts.search {
             return s.clone();
         }
-        let s = cx.new(|cx| InputState::new(window, cx).placeholder("Find a host or ssh user@hostname…"));
+        let s = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Find a host or ssh user@hostname…"));
         self.pages.hosts.search = Some(s.clone());
         s
     }
@@ -81,11 +82,21 @@ impl AppState {
     }
 
     fn selected_hosts(&self) -> Vec<Host> {
-        self.hosts.iter().filter(|h| self.pages.hosts.selected.contains(&h.id)).cloned().collect()
+        self.hosts
+            .iter()
+            .filter(|h| self.pages.hosts.selected.contains(&h.id))
+            .cloned()
+            .collect()
     }
 
     fn hosts_quick_connect(&mut self, cx: &mut Context<Self>) {
-        let q = self.pages.hosts.search.as_ref().map(|s| value(s, cx)).unwrap_or_default();
+        let q = self
+            .pages
+            .hosts
+            .search
+            .as_ref()
+            .map(|s| value(s, cx))
+            .unwrap_or_default();
         self.quick_connect(&q, cx);
     }
 }
@@ -93,13 +104,28 @@ impl AppState {
 fn host_menu(host: &Host, selected: bool) -> Vec<MenuSection> {
     let mut first = Vec::new();
     let h = host.clone();
-    first.push(item("connect", "Connect", IconName::Play, move |this, _, cx| this.connect_host(h.clone(), cx)));
+    first.push(item(
+        "connect",
+        "Connect",
+        IconName::Play,
+        move |this, _, cx| this.connect_host(h.clone(), cx),
+    ));
     if host.mac_address.as_deref().is_some_and(|m| !m.is_empty()) {
         let h = host.clone();
-        first.push(item("wake", "Wake up", IconName::Zap, move |this, _, cx| this.wake_host(&h, cx)));
+        first.push(item(
+            "wake",
+            "Wake up",
+            IconName::Zap,
+            move |this, _, cx| this.wake_host(&h, cx),
+        ));
     }
     let h = host.clone();
-    first.push(item("edit", "Edit", IconName::Pencil, move |this, _, cx| this.open_edit_drawer(h.clone(), cx)));
+    first.push(item(
+        "edit",
+        "Edit",
+        IconName::Pencil,
+        move |this, _, cx| this.open_edit_drawer(h.clone(), cx),
+    ));
     let id = host.id.clone();
     first.push(item(
         "select",
@@ -110,7 +136,11 @@ fn host_menu(host: &Host, selected: bool) -> Vec<MenuSection> {
     let h = host.clone();
     first.push(item(
         "add-to-group",
-        if host.group_id.is_some() { "Move to group…" } else { "Add to group…" },
+        if host.group_id.is_some() {
+            "Move to group…"
+        } else {
+            "Add to group…"
+        },
         IconName::Tag,
         move |this, _, cx| {
             this.pages.hosts.group_pick_host = Some(h.clone());
@@ -120,17 +150,24 @@ fn host_menu(host: &Host, selected: bool) -> Vec<MenuSection> {
     let h = host.clone();
     vec![
         MenuSection(first),
-        MenuSection(vec![
-            item("delete", "Delete", IconName::Trash2, move |this, _, cx| this.request_delete_host(h.clone(), cx)).danger(),
-        ]),
+        MenuSection(vec![item(
+            "delete",
+            "Delete",
+            IconName::Trash2,
+            move |this, _, cx| this.request_delete_host(h.clone(), cx),
+        )
+        .danger()]),
     ]
 }
 
 fn group_menu(group: Option<HostGroup>) -> Vec<MenuSection> {
     let Some(group) = group else {
-        return vec![MenuSection(vec![item("add", "Add server", IconName::Server, |this, _, cx| {
-            this.open_add_drawer(None, None, cx)
-        })])];
+        return vec![MenuSection(vec![item(
+            "add",
+            "Add server",
+            IconName::Server,
+            |this, _, cx| this.open_add_drawer(None, None, cx),
+        )])];
     };
     let (g1, g2, g3, g4) = (group.clone(), group.clone(), group.clone(), group.clone());
     vec![
@@ -138,28 +175,53 @@ fn group_menu(group: Option<HostGroup>) -> Vec<MenuSection> {
             item("add", "Add server", IconName::Server, move |this, _, cx| {
                 this.open_add_drawer(Some(g1.id.clone()), None, cx)
             }),
-            item("run-command", "Run command on group…", IconName::SquareTerminal, move |this, _, cx| {
-                let hosts: Vec<Host> =
-                    this.hosts.iter().filter(|h| h.group_id.as_deref() == Some(g2.id.as_str())).cloned().collect();
-                this.run_command_on(hosts, cx)
+            item(
+                "run-command",
+                "Run command on group…",
+                IconName::SquareTerminal,
+                move |this, _, cx| {
+                    let hosts: Vec<Host> = this
+                        .hosts
+                        .iter()
+                        .filter(|h| h.group_id.as_deref() == Some(g2.id.as_str()))
+                        .cloned()
+                        .collect();
+                    this.run_command_on(hosts, cx)
+                },
+            ),
+            item("rename", "Rename", IconName::Pencil, move |this, _, cx| {
+                this.rename_group(g3.clone(), cx)
             }),
-            item("rename", "Rename", IconName::Pencil, move |this, _, cx| this.rename_group(g3.clone(), cx)),
         ]),
-        MenuSection(vec![
-            item("del", "Delete group", IconName::Trash2, move |this, _, cx| this.delete_group(g4.clone(), cx)).danger(),
-        ]),
+        MenuSection(vec![item(
+            "del",
+            "Delete group",
+            IconName::Trash2,
+            move |this, _, cx| this.delete_group(g4.clone(), cx),
+        )
+        .danger()]),
     ]
 }
 
 fn page_menu() -> Vec<MenuSection> {
     vec![MenuSection(vec![
-        item("add-server", "New host", IconName::Server, |this, _, cx| this.open_add_drawer(None, None, cx)),
-        item("add-group", "New group", IconName::Folder, |this, _, cx| this.add_group(cx)),
+        item("add-server", "New host", IconName::Server, |this, _, cx| {
+            this.open_add_drawer(None, None, cx)
+        }),
+        item("add-group", "New group", IconName::Folder, |this, _, cx| {
+            this.add_group(cx)
+        }),
     ])]
 }
 
 fn inset_ring(color: gpui::Hsla) -> Vec<BoxShadow> {
-    vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: true }]
+    vec![BoxShadow {
+        color,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(1.),
+        inset: true,
+    }]
 }
 
 /// `toLocaleString()` in en-US.
@@ -184,9 +246,18 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     // Drop selections for hosts that are gone.
     {
         let valid: HashSet<&str> = state.hosts.iter().map(|h| h.id.as_str()).collect();
-        state.pages.hosts.selected.retain(|id| valid.contains(id.as_str()));
+        state
+            .pages
+            .hosts
+            .selected
+            .retain(|id| valid.contains(id.as_str()));
     }
-    let focus = state.pages.hosts.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+    let focus = state
+        .pages
+        .hosts
+        .focus
+        .get_or_insert_with(|| cx.focus_handle())
+        .clone();
 
     let focused_host: Option<Host> = filtered
         .iter()
@@ -194,10 +265,17 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .cloned()
         .or_else(|| {
             let mut v = filtered.clone();
-            v.sort_by(|a, b| b.last_connected_at.unwrap_or(0).cmp(&a.last_connected_at.unwrap_or(0)));
+            v.sort_by(|a, b| {
+                b.last_connected_at
+                    .unwrap_or(0)
+                    .cmp(&a.last_connected_at.unwrap_or(0))
+            });
             v.into_iter().next()
         });
-    let flat_ids: Vec<String> = grouped.iter().flat_map(|g| g.hosts.iter().map(|h| h.id.clone())).collect();
+    let flat_ids: Vec<String> = grouped
+        .iter()
+        .flat_map(|g| g.hosts.iter().map(|h| h.id.clone()))
+        .collect();
 
     let filtered_ids: Vec<String> = filtered.iter().map(|h| h.id.clone()).collect();
     let search_for_keys = search.clone();
@@ -213,67 +291,82 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .min_h_0()
         .overflow_hidden()
         .bg(t.bg_base)
-        .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-            let typing = crate::ui::field::is_focused(&search_for_keys, window, cx);
-            let key = ev.keystroke.key.as_str();
-            let m = &ev.keystroke.modifiers;
-            if key == "escape" && !this.pages.hosts.selected.is_empty() {
-                this.pages.hosts.selected.clear();
-                cx.notify();
-                return;
-            }
-            if (m.control || m.platform) && key == "a" && !typing {
-                this.pages.hosts.selected = filtered_ids.iter().cloned().collect();
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if !columns {
-                return;
-            }
-            let row_focused = this.pages.hosts.focus.as_ref().is_some_and(|f| f.is_focused(window));
-            let mv = |this: &mut AppState, delta: i64, window: &mut Window, cx: &mut Context<AppState>| {
-                if flat_for_keys.is_empty() {
+        .on_key_down(
+            cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                let typing = crate::ui::field::is_focused(&search_for_keys, window, cx);
+                let key = ev.keystroke.key.as_str();
+                let m = &ev.keystroke.modifiers;
+                if key == "escape" && !this.pages.hosts.selected.is_empty() {
+                    this.pages.hosts.selected.clear();
+                    cx.notify();
                     return;
                 }
-                let current = focused_for_keys
+                if (m.control || m.platform) && key == "a" && !typing {
+                    this.pages.hosts.selected = filtered_ids.iter().cloned().collect();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if !columns {
+                    return;
+                }
+                let row_focused = this
+                    .pages
+                    .hosts
+                    .focus
                     .as_ref()
-                    .and_then(|h| flat_for_keys.iter().position(|id| id == &h.id))
-                    .map(|i| i as i64)
-                    .unwrap_or(-1);
-                let next = (current + delta).clamp(0, flat_for_keys.len() as i64 - 1) as usize;
-                this.pages.hosts.focused_id = Some(flat_for_keys[next].clone());
-                if let Some(f) = &this.pages.hosts.focus {
-                    window.focus(f, cx);
-                }
-            };
-            if typing {
-                if key == "down" {
-                    mv(this, if focused_for_keys.is_some() { 0 } else { 1 }, window, cx);
-                    cx.notify();
-                }
-                return;
-            }
-            if !row_focused {
-                return;
-            }
-            match key {
-                "down" => {
-                    mv(this, 1, window, cx);
-                    cx.notify();
-                }
-                "up" => {
-                    mv(this, -1, window, cx);
-                    cx.notify();
-                }
-                "enter" => {
-                    if let Some(h) = focused_for_keys.clone() {
-                        this.connect_host(h, cx);
+                    .is_some_and(|f| f.is_focused(window));
+                let mv = |this: &mut AppState,
+                          delta: i64,
+                          window: &mut Window,
+                          cx: &mut Context<AppState>| {
+                    if flat_for_keys.is_empty() {
+                        return;
                     }
+                    let current = focused_for_keys
+                        .as_ref()
+                        .and_then(|h| flat_for_keys.iter().position(|id| id == &h.id))
+                        .map(|i| i as i64)
+                        .unwrap_or(-1);
+                    let next = (current + delta).clamp(0, flat_for_keys.len() as i64 - 1) as usize;
+                    this.pages.hosts.focused_id = Some(flat_for_keys[next].clone());
+                    if let Some(f) = &this.pages.hosts.focus {
+                        window.focus(f, cx);
+                    }
+                };
+                if typing {
+                    if key == "down" {
+                        mv(
+                            this,
+                            if focused_for_keys.is_some() { 0 } else { 1 },
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                    return;
                 }
-                _ => {}
-            }
-        }))
+                if !row_focused {
+                    return;
+                }
+                match key {
+                    "down" => {
+                        mv(this, 1, window, cx);
+                        cx.notify();
+                    }
+                    "up" => {
+                        mv(this, -1, window, cx);
+                        cx.notify();
+                    }
+                    "enter" => {
+                        if let Some(h) = focused_for_keys.clone() {
+                            this.connect_host(h, cx);
+                        }
+                    }
+                    _ => {}
+                }
+            }),
+        )
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -282,9 +375,19 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         );
 
     if columns {
-        root = root.child(render_columns(state, &search, &filtered, &grouped, focused_host, window, cx));
+        root = root.child(render_columns(
+            state,
+            &search,
+            &filtered,
+            &grouped,
+            focused_host,
+            window,
+            cx,
+        ));
     } else {
-        root = root.child(render_grid(state, &search, &filtered, &grouped, list, window, cx));
+        root = root.child(render_grid(
+            state, &search, &filtered, &grouped, list, window, cx,
+        ));
     }
     root.into_any_element()
 }
@@ -292,7 +395,12 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
 fn workspaces(state: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
     let columns = prefs::layout() == prefs::LayoutId::Columns;
     if columns || !prefs::show_home() {
-        Some(div().mt_10().child(crate::pages::home::workspaces_section(state, cx)).into_any_element())
+        Some(
+            div()
+                .mt_10()
+                .child(crate::pages::home::workspaces_section(state, cx))
+                .into_any_element(),
+        )
     } else {
         None
     }
@@ -327,11 +435,13 @@ fn search_box(
         .bg(t.bg_input)
         .border_color(if focused { t.accent } else { t.border_subtle })
         .text_color(t.text)
-        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-            if ev.keystroke.key == "enter" {
-                on_enter(this, window, cx);
-            }
-        }))
+        .capture_key_down(
+            cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "enter" {
+                    on_enter(this, window, cx);
+                }
+            }),
+        )
         .child(
             div()
                 .absolute()
@@ -364,7 +474,10 @@ fn render_grid(
     } else {
         let mut s = format!("{n_hosts} host{}", if n_hosts == 1 { "" } else { "s" });
         if n_groups > 0 {
-            s.push_str(&format!(" · {n_groups} group{}", if n_groups == 1 { "" } else { "s" }));
+            s.push_str(&format!(
+                " · {n_groups} group{}",
+                if n_groups == 1 { "" } else { "s" }
+            ));
         }
         s
     };
@@ -380,8 +493,20 @@ fn render_grid(
         .child(
             div()
                 .min_w_0()
-                .child(div().text_3xl_tw().semibold().text_color(t.text).child("Hosts"))
-                .child(div().mt(r(0.375)).text_sm_tw().text_color(t.text_muted).child(subtitle)),
+                .child(
+                    div()
+                        .text_3xl_tw()
+                        .semibold()
+                        .text_color(t.text)
+                        .child("Hosts"),
+                )
+                .child(
+                    div()
+                        .mt(r(0.375))
+                        .text_sm_tw()
+                        .text_color(t.text_muted)
+                        .child(subtitle),
+                ),
         )
         .child(
             div()
@@ -467,13 +592,20 @@ fn render_grid(
                         .bg(primary_bg)
                         .text_color(primary_fg)
                         .hover(move |s| s.bg(primary_hover))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)),
+                        )
                         .child(icon(IconName::Plus).size(16.))
                         .child("New host"),
                 ),
         );
 
-    let mut column = div().flex().min_h_0().flex_1().flex_col().when(list, |d| d.mx_auto().w_full().max_w(r(56.)));
+    let mut column = div()
+        .flex()
+        .min_h_0()
+        .flex_1()
+        .flex_col()
+        .when(list, |d| d.mx_auto().w_full().max_w(r(56.)));
     column = column.child(header).child(search_row);
 
     let n_sel = state.pages.hosts.selected.len();
@@ -481,7 +613,12 @@ fn render_grid(
         let selected_hosts = state.selected_hosts();
         let sel2 = selected_hosts.clone();
         let n_filtered = filtered.len();
-        let mut count = div().flex().items_center().text_sm_tw().text_color(t.text_muted).child(format!("{n_sel} selected"));
+        let mut count = div()
+            .flex()
+            .items_center()
+            .text_sm_tw()
+            .text_color(t.text_muted)
+            .child(format!("{n_sel} selected"));
         if n_filtered > n_sel {
             let ids: Vec<String> = filtered.iter().map(|h| h.id.clone()).collect();
             count = count.child(
@@ -544,7 +681,9 @@ fn render_grid(
                                 .cursor_pointer()
                                 .text_color(t.text)
                                 .hover(move |s| s.bg(t.bg_card_hover))
-                                .on_click(cx.listener(move |this, _, _, cx| this.run_command_on(selected_hosts.clone(), cx)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_command_on(selected_hosts.clone(), cx)
+                                }))
                                 .child(icon(IconName::SquareTerminal).size(15.))
                                 .child("Run command"),
                         )
@@ -559,7 +698,9 @@ fn render_grid(
                         )
                         .child(
                             small("hosts-delete-selected", t.danger)
-                                .on_click(cx.listener(move |this, _, _, cx| this.request_delete_hosts(sel2.clone(), cx)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.request_delete_hosts(sel2.clone(), cx)
+                                }))
                                 .child(icon(IconName::Trash2).size(13.))
                                 .child("Delete"),
                         ),
@@ -594,7 +735,14 @@ fn render_grid(
     } else if state.hosts.is_empty() && state.groups.is_empty() {
         body = body.child(empty_hosts_state(cx));
     } else if grouped.is_empty() {
-        body = body.child(div().py_12().text_center().text_sm_tw().text_color(t.text_muted).child("No matches"));
+        body = body.child(
+            div()
+                .py_12()
+                .text_center()
+                .text_sm_tw()
+                .text_color(t.text_muted)
+                .child("No matches"),
+        );
     } else {
         for entry in grouped {
             body = body.child(group_section(state, entry, list, width, cx));
@@ -603,7 +751,14 @@ fn render_grid(
     if let Some(ws) = workspaces(state, cx) {
         body = body.child(ws);
     }
-    column = column.child(div().min_h_0().flex_1().flex().flex_col().child(vscroll("hosts-scroll", body, window, cx).flex_1()));
+    column = column.child(
+        div()
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(vscroll("hosts-scroll", body, window, cx).flex_1()),
+    );
 
     // settings-shell: padding 1.5rem 1.5rem 3rem, with !pb-0.
     div()
@@ -619,7 +774,9 @@ fn render_grid(
 
 fn skeleton_block(cx: &gpui::App) -> gpui::Div {
     let t = cx.az();
-    div().rounded_lg_tw().bg(crate::theme::mix(t.text_muted, t.bg_card, 0.18))
+    div()
+        .rounded_lg_tw()
+        .bg(crate::theme::mix(t.text_muted, t.bg_card, 0.18))
 }
 
 fn skeleton_card(ix: usize, pad: gpui::Rems, cx: &gpui::App) -> AnyElement {
@@ -672,7 +829,12 @@ fn grid(width: f32, gap: gpui::Rems, items: Vec<AnyElement>) -> AnyElement {
     while iter.peek().is_some() {
         let mut row = div().flex().gap(gap);
         for i in 0..cols {
-            let cell = div().flex_1().flex_basis(px(0.)).min_w_0().flex().flex_col();
+            let cell = div()
+                .flex_1()
+                .flex_basis(px(0.))
+                .min_w_0()
+                .flex()
+                .flex_col();
             row = match iter.next() {
                 Some(el) => row.child(cell.child(el)),
                 None => {
@@ -688,7 +850,11 @@ fn grid(width: f32, gap: gpui::Rems, items: Vec<AnyElement>) -> AnyElement {
 
 fn skeleton_grid(width: f32, cx: &gpui::App) -> AnyElement {
     // sm:grid-cols-2 xl:grid-cols-3 with gap-3, viewport breakpoints 640/1280.
-    grid(width.max(1.), r(0.75), (0..6).map(|i| skeleton_card(i, r(1.), cx)).collect())
+    grid(
+        width.max(1.),
+        r(0.75),
+        (0..6).map(|i| skeleton_card(i, r(1.), cx)).collect(),
+    )
 }
 
 /// EmptyHostsState
@@ -701,7 +867,13 @@ fn empty_hosts_state(cx: &mut Context<AppState>) -> AnyElement {
         .items_start()
         .gap_1()
         .py_12()
-        .child(div().text_base_tw().medium().text_color(t.text).child("No hosts yet"))
+        .child(
+            div()
+                .text_base_tw()
+                .medium()
+                .text_color(t.text)
+                .child("No hosts yet"),
+        )
         .child(
             div()
                 .text_sm_tw()
@@ -740,9 +912,18 @@ fn group_section(
         .group
         .as_ref()
         .and_then(|(id, _)| state.groups.iter().find(|g| &g.id == id).cloned());
-    let title: SharedString = entry.group.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| "Ungrouped".into()).into();
+    let title: SharedString = entry
+        .group
+        .as_ref()
+        .map(|(_, n)| n.clone())
+        .unwrap_or_else(|| "Ungrouped".into())
+        .into();
     let selection_active = !state.pages.hosts.selected.is_empty();
-    let gid = entry.group.as_ref().map(|(id, _)| id.clone()).unwrap_or_else(|| "ungrouped".into());
+    let gid = entry
+        .group
+        .as_ref()
+        .map(|(id, _)| id.clone())
+        .unwrap_or_else(|| "ungrouped".into());
     let mut section = div().mb_7().child(
         div()
             .id(ElementId::Name(format!("hosts-group-{gid}").into()))
@@ -759,8 +940,19 @@ fn group_section(
                     cx.stop_propagation();
                 }),
             )
-            .child(div().text_sm_tw().medium().text_color(t.text_secondary).child(title))
-            .child(div().text_xs_tw().text_color(t.text_muted).child(entry.hosts.len().to_string())),
+            .child(
+                div()
+                    .text_sm_tw()
+                    .medium()
+                    .text_color(t.text_secondary)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child(entry.hosts.len().to_string()),
+            ),
     );
     if entry.hosts.is_empty() {
         section = section.child(
@@ -791,7 +983,11 @@ fn group_section(
                 .children(rows.collect::<Vec<_>>()),
         );
     } else {
-        let tiles: Vec<AnyElement> = entry.hosts.iter().map(|h| host_tile(state, h, selection_active, cx)).collect();
+        let tiles: Vec<AnyElement> = entry
+            .hosts
+            .iter()
+            .map(|h| host_tile(state, h, selection_active, cx))
+            .collect();
         section = section.child(grid(width, r(0.625), tiles));
     }
     section.into_any_element()
@@ -810,11 +1006,18 @@ fn select_box(selected: bool, cx: &gpui::App) -> gpui::Div {
         .bg(if selected { t.accent } else { t.bg_input })
         .border_color(if selected { t.accent } else { t.border })
         .text_color(t.accent_fg)
-        .when(selected, |d| d.child(icon(IconName::Tick).size(12.).stroke(2.5)))
+        .when(selected, |d| {
+            d.child(icon(IconName::Tick).size(12.).stroke(2.5))
+        })
 }
 
 /// HostTile
-fn host_tile(state: &AppState, host: &Host, selection_active: bool, cx: &mut Context<AppState>) -> AnyElement {
+fn host_tile(
+    state: &AppState,
+    host: &Host,
+    selection_active: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let connecting = state.connecting_host_id.as_deref() == Some(host.id.as_str());
     let selected = state.pages.hosts.selected.contains(&host.id);
@@ -830,7 +1033,8 @@ fn host_tile(state: &AppState, host: &Host, selection_active: bool, cx: &mut Con
     }
     let probe = state.host_probe(&host.id).cloned();
     let group_name: SharedString = format!("host-tile-{}", host.id).into();
-    let (h_click, h_menu, h_edit, h_sel) = (host.clone(), host.clone(), host.clone(), host.id.clone());
+    let (h_click, h_menu, h_edit, h_sel) =
+        (host.clone(), host.clone(), host.clone(), host.id.clone());
     let mut btn = div()
         .id(ElementId::Name(format!("host-tile-btn-{}", host.id).into()))
         .flex()
@@ -848,21 +1052,24 @@ fn host_tile(state: &AppState, host: &Host, selection_active: bool, cx: &mut Con
     if connecting {
         btn = btn.opacity(0.5);
     } else {
-        btn = btn.cursor_pointer().hover(move |s| s.bg(t.bg_card_hover)).on_click(cx.listener(
-            move |this, ev: &gpui::ClickEvent, _, cx| {
+        btn = btn
+            .cursor_pointer()
+            .hover(move |s| s.bg(t.bg_card_hover))
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                 let m = ev.modifiers();
                 if m.control || m.platform || !this.pages.hosts.selected.is_empty() {
                     this.hosts_toggle_select(&h_click.id, cx);
                     return;
                 }
                 this.connect_host(h_click.clone(), cx);
-            },
-        ));
+            }));
     }
     if show_checkbox {
         btn = btn.child(
             div()
-                .id(ElementId::Name(format!("host-tile-check-{}", host.id).into()))
+                .id(ElementId::Name(
+                    format!("host-tile-check-{}", host.id).into(),
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.hosts_toggle_select(&h_sel, cx);
@@ -876,8 +1083,21 @@ fn host_tile(state: &AppState, host: &Host, selection_active: bool, cx: &mut Con
             div()
                 .min_w_0()
                 .flex_1()
-                .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(host.name.clone()))
-                .child(div().truncate().text_xs_tw().text_color(t.text_muted).child(sub)),
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child(host.name.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs_tw()
+                        .text_color(t.text_muted)
+                        .child(sub),
+                ),
         );
     if connecting {
         btn = btn.child(div().text_xs_tw().text_color(t.accent).child("Connecting…"));
@@ -900,7 +1120,9 @@ fn host_tile(state: &AppState, host: &Host, selection_active: bool, cx: &mut Con
         .child(btn)
         .child(
             div()
-                .id(ElementId::Name(format!("host-tile-edit-{}", host.id).into()))
+                .id(ElementId::Name(
+                    format!("host-tile-edit-{}", host.id).into(),
+                ))
                 .absolute()
                 .right(r(0.625))
                 .top(r(0.625))
@@ -911,7 +1133,9 @@ fn host_tile(state: &AppState, host: &Host, selection_active: bool, cx: &mut Con
                 .border_1()
                 .border_color(t.border_subtle)
                 .cursor_pointer()
-                .when(!always, |d| d.opacity(0.).group_hover(group_name, |s| s.opacity(1.)))
+                .when(!always, |d| {
+                    d.opacity(0.).group_hover(group_name, |s| s.opacity(1.))
+                })
                 .tooltip(crate::ui::tooltip::text("Edit server"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -923,7 +1147,12 @@ fn host_tile(state: &AppState, host: &Host, selection_active: bool, cx: &mut Con
 }
 
 /// HostListRow
-fn host_list_row(state: &AppState, host: &Host, selection_active: bool, cx: &mut Context<AppState>) -> AnyElement {
+fn host_list_row(
+    state: &AppState,
+    host: &Host,
+    selection_active: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let connecting = state.connecting_host_id.as_deref() == Some(host.id.as_str());
     let selected = state.pages.hosts.selected.contains(&host.id);
@@ -951,16 +1180,17 @@ fn host_list_row(state: &AppState, host: &Host, selection_active: bool, cx: &mut
     if connecting {
         btn = btn.opacity(0.5);
     } else {
-        btn = btn.cursor_pointer().hover(move |s| s.bg(t.bg_card_hover)).on_click(cx.listener(
-            move |this, ev: &gpui::ClickEvent, _, cx| {
+        btn = btn
+            .cursor_pointer()
+            .hover(move |s| s.bg(t.bg_card_hover))
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                 let m = ev.modifiers();
                 if m.control || m.platform || selection_active {
                     this.hosts_toggle_select(&h_click.id, cx);
                     return;
                 }
                 this.connect_host(h_click.clone(), cx);
-            },
-        ));
+            }));
     }
     let mut endpoint = div()
         .truncate()
@@ -975,7 +1205,11 @@ fn host_list_row(state: &AppState, host: &Host, selection_active: bool, cx: &mut
             .overflow_hidden()
             .text_xs_tw()
             .text_color(t.text_muted)
-            .child(div().flex_none().mono().child(format_host_endpoint(&host.username, &host.hostname, hide)))
+            .child(div().flex_none().mono().child(format_host_endpoint(
+                &host.username,
+                &host.hostname,
+                hide,
+            )))
             .child(div().truncate().child(format!(" · {tags}")));
     }
     btn = btn
@@ -984,7 +1218,14 @@ fn host_list_row(state: &AppState, host: &Host, selection_active: bool, cx: &mut
             div()
                 .min_w_0()
                 .flex_1()
-                .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(host.name.clone()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child(host.name.clone()),
+                )
                 .child(endpoint),
         )
         .child(
@@ -1014,7 +1255,9 @@ fn host_list_row(state: &AppState, host: &Host, selection_active: bool, cx: &mut
         .child(btn)
         .child(
             div()
-                .id(ElementId::Name(format!("host-list-edit-{}", host.id).into()))
+                .id(ElementId::Name(
+                    format!("host-list-edit-{}", host.id).into(),
+                ))
                 .absolute()
                 .right(r(0.625))
                 .top_0()
@@ -1023,7 +1266,9 @@ fn host_list_row(state: &AppState, host: &Host, selection_active: bool, cx: &mut
                 .items_center()
                 .child(
                     div()
-                        .id(ElementId::Name(format!("host-list-edit-btn-{}", host.id).into()))
+                        .id(ElementId::Name(
+                            format!("host-list-edit-btn-{}", host.id).into(),
+                        ))
                         .rounded_md_tw()
                         .p(r(0.375))
                         .cursor_pointer()
@@ -1117,7 +1362,9 @@ fn render_columns(
                         .bg(primary_bg)
                         .text_color(primary_fg)
                         .hover(move |s| s.bg(primary_hover))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)),
+                        )
                         .child(icon(IconName::Plus).size(15.))
                         .child("New host"),
                 )
@@ -1144,22 +1391,43 @@ fn render_columns(
     let mut list = div().id("hosts-col-list").flex().flex_col().px_2().pb_3();
     if state.hosts_loading {
         list = list.child(
-            div().flex().flex_col().gap(r(0.375)).px_1().pt_1().children((0..6).map(|i| skeleton_card(i, r(0.75), cx))),
+            div()
+                .flex()
+                .flex_col()
+                .gap(r(0.375))
+                .px_1()
+                .pt_1()
+                .children((0..6).map(|i| skeleton_card(i, r(0.75), cx))),
         );
     } else if grouped.is_empty() {
-        list = list.child(div().px_3().py_8().text_sm_tw().text_color(t.text_muted).child(if state.hosts.is_empty() {
-            "No hosts yet."
-        } else {
-            "No matches. Press Enter to add it as a new host."
-        }));
+        list = list.child(
+            div()
+                .px_3()
+                .py_8()
+                .text_sm_tw()
+                .text_color(t.text_muted)
+                .child(if state.hosts.is_empty() {
+                    "No hosts yet."
+                } else {
+                    "No matches. Press Enter to add it as a new host."
+                }),
+        );
     } else {
         for entry in grouped {
             let group = entry
                 .group
                 .as_ref()
                 .and_then(|(id, _)| state.groups.iter().find(|g| &g.id == id).cloned());
-            let gid = entry.group.as_ref().map(|(id, _)| id.clone()).unwrap_or_else(|| "ungrouped".into());
-            let title = entry.group.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| "Ungrouped".into());
+            let gid = entry
+                .group
+                .as_ref()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_else(|| "ungrouped".into());
+            let title = entry
+                .group
+                .as_ref()
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| "Ungrouped".into());
             let mut sec = div().mb_3().child(
                 div()
                     .id(ElementId::Name(format!("hosts-col-group-{gid}").into()))
@@ -1177,8 +1445,19 @@ fn render_columns(
                             cx.stop_propagation();
                         }),
                     )
-                    .child(div().text_xs_tw().medium().text_color(t.text_muted).child(title))
-                    .child(div().text_xs_tw().text_color(t.text_muted).child(entry.hosts.len().to_string())),
+                    .child(
+                        div()
+                            .text_xs_tw()
+                            .medium()
+                            .text_color(t.text_muted)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_xs_tw()
+                            .text_color(t.text_muted)
+                            .child(entry.hosts.len().to_string()),
+                    ),
             );
             for h in &entry.hosts {
                 let is_focused = focused_host.as_ref().is_some_and(|f| f.id == h.id);
@@ -1197,7 +1476,14 @@ fn render_columns(
         .border_color(t.border_subtle)
         .bg(t.bg_panel)
         .child(top)
-        .child(div().min_h_0().flex_1().flex().flex_col().child(vscroll("hosts-col-scroll", list, window, cx).flex_1()));
+        .child(
+            div()
+                .min_h_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(vscroll("hosts-col-scroll", list, window, cx).flex_1()),
+        );
 
     let n_sel = state.pages.hosts.selected.len();
     if n_sel > 0 {
@@ -1225,7 +1511,11 @@ fn render_columns(
                 .px_3()
                 .py_2()
                 .text_sm_tw()
-                .child(div().text_color(t.text_muted).child(format!("{n_sel} selected")))
+                .child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(format!("{n_sel} selected")),
+                )
                 .child(
                     div()
                         .flex()
@@ -1233,13 +1523,17 @@ fn render_columns(
                         .child(
                             act("hosts-col-run", t.text)
                                 .medium()
-                                .on_click(cx.listener(move |this, _, _, cx| this.run_command_on(sel.clone(), cx)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_command_on(sel.clone(), cx)
+                                }))
                                 .child("Run command"),
                         )
                         .child(
                             act("hosts-col-delete", t.danger)
                                 .medium()
-                                .on_click(cx.listener(move |this, _, _, cx| this.request_delete_hosts(sel2.clone(), cx)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.request_delete_hosts(sel2.clone(), cx)
+                                }))
                                 .child("Delete"),
                         )
                         .child(
@@ -1263,19 +1557,38 @@ fn render_columns(
     if let Some(ws) = workspaces(state, cx) {
         detail = detail.child(ws);
     }
-    let right = div().id("hosts-detail").min_w_0().flex_1().px_8().py_7().child(detail);
+    let right = div()
+        .id("hosts-detail")
+        .min_w_0()
+        .flex_1()
+        .px_8()
+        .py_7()
+        .child(detail);
 
     div()
         .flex()
         .min_h_0()
         .flex_1()
         .child(aside)
-        .child(div().min_w_0().flex_1().flex().flex_col().child(vscroll("hosts-detail-scroll", right, window, cx).flex_1()))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(vscroll("hosts-detail-scroll", right, window, cx).flex_1()),
+        )
         .into_any_element()
 }
 
 /// HostRow (Columns layout).
-fn host_row(state: &AppState, host: &Host, focused: bool, selection_active: bool, cx: &mut Context<AppState>) -> AnyElement {
+fn host_row(
+    state: &AppState,
+    host: &Host,
+    focused: bool,
+    selection_active: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let connecting = state.connecting_host_id.as_deref() == Some(host.id.as_str());
     let selected = state.pages.hosts.selected.contains(&host.id);
@@ -1326,7 +1639,14 @@ fn host_row(state: &AppState, host: &Host, focused: bool, selection_active: bool
             div()
                 .min_w_0()
                 .flex_1()
-                .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(host.name.clone()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child(host.name.clone()),
+                )
                 .child(
                     div()
                         .truncate()
@@ -1336,7 +1656,15 @@ fn host_row(state: &AppState, host: &Host, focused: bool, selection_active: bool
                         .child(format_host_endpoint(&host.username, &host.hostname, hide)),
                 ),
         )
-        .when(connecting, |d| d.child(div().flex_none().text_xs_tw().text_color(t.accent).child("Connecting…")))
+        .when(connecting, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_xs_tw()
+                    .text_color(t.accent)
+                    .child("Connecting…"),
+            )
+        })
         .into_any_element()
 }
 
@@ -1349,7 +1677,13 @@ fn fact(label: &'static str, value: impl IntoElement, cx: &gpui::App) -> gpui::D
         .border_color(t.border_subtle)
         .py_2p5()
         .text_sm_tw()
-        .child(div().w(r(8.)).flex_none().text_color(t.text_muted).child(label))
+        .child(
+            div()
+                .w(r(8.))
+                .flex_none()
+                .text_color(t.text_muted)
+                .child(label),
+        )
         .child(div().min_w_0().flex_1().text_color(t.text).child(value))
 }
 
@@ -1360,7 +1694,10 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
     let hide = prefs::hide_host_addresses();
     let connecting = state.connecting_host_id.as_deref() == Some(host.id.as_str());
     let probe = state.host_probe(&host.id).cloned();
-    let group = host.group_id.as_ref().and_then(|g| state.groups.iter().find(|x| &x.id == g));
+    let group = host
+        .group_id
+        .as_ref()
+        .and_then(|g| state.groups.iter().find(|x| &x.id == g));
     let opts = &host.options;
     let last = match host.last_connected_at {
         Some(ts) => format!("{} · {}", format_relative_time(ts), locale_date_time(ts)),
@@ -1383,7 +1720,13 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
             .text_color(t.text_secondary)
             .hover(move |s| s.bg(t.bg_card_hover))
     };
-    let (h1, h2, h3, h4, h5) = (host.clone(), host.clone(), host.clone(), host.clone(), host.clone());
+    let (h1, h2, h3, h4, h5) = (
+        host.clone(),
+        host.clone(),
+        host.clone(),
+        host.clone(),
+        host.clone(),
+    );
     let mut actions = div()
         .mt_5()
         .flex()
@@ -1404,7 +1747,11 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
                 .bg(primary_bg)
                 .text_color(primary_fg)
                 .child(icon(IconName::Play).size(15.))
-                .child(if connecting { "Connecting…" } else { "Connect" });
+                .child(if connecting {
+                    "Connecting…"
+                } else {
+                    "Connect"
+                });
             if connecting {
                 b = b.opacity(0.5);
             } else {
@@ -1417,7 +1764,9 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
         })
         .child(
             outline("detail-run")
-                .on_click(cx.listener(move |this, _, _, cx| this.run_command_on(vec![h2.clone()], cx)))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.run_command_on(vec![h2.clone()], cx)),
+                )
                 .child(icon(IconName::SquareTerminal).size(15.))
                 .child("Run command"),
         )
@@ -1458,7 +1807,15 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
         .mt_6()
         .border_t_1()
         .border_color(t.border_subtle)
-        .child(fact("Address", mono(if hide { "Hidden".into() } else { host.hostname.clone() }), cx))
+        .child(fact(
+            "Address",
+            mono(if hide {
+                "Hidden".into()
+            } else {
+                host.hostname.clone()
+            }),
+            cx,
+        ))
         .child(fact("Port", mono(host.port.to_string()), cx))
         .child(fact("User", mono(host.username.clone()), cx))
         .child(fact(
@@ -1470,20 +1827,34 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
             },
             cx,
         ))
-        .child(fact("Group", group.map(|g| g.name.clone()).unwrap_or_else(|| "None".into()), cx))
+        .child(fact(
+            "Group",
+            group
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| "None".into()),
+            cx,
+        ))
         .child(fact("Last connected", last, cx));
     if let Some(mac) = host.mac_address.as_ref().filter(|m| !m.is_empty()) {
         dl = dl.child(fact("Wake-on-LAN", mono(mac.clone()), cx));
     }
     if let Some(jump) = &opts.jump_host_id {
-        let name = state.hosts.iter().find(|h| &h.id == jump).map(|h| h.name.clone()).unwrap_or_else(|| "Missing host".into());
+        let name = state
+            .hosts
+            .iter()
+            .find(|h| &h.id == jump)
+            .map(|h| h.name.clone())
+            .unwrap_or_else(|| "Missing host".into());
         dl = dl.child(fact("Jump host", name, cx));
     }
     if opts.use_agent || opts.forward_agent {
-        let parts: Vec<&str> = [opts.use_agent.then_some("Offers agent keys"), opts.forward_agent.then_some("Forwarded")]
-            .into_iter()
-            .flatten()
-            .collect();
+        let parts: Vec<&str> = [
+            opts.use_agent.then_some("Offers agent keys"),
+            opts.forward_agent.then_some("Forwarded"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         dl = dl.child(fact("SSH agent", parts.join(" · "), cx));
     }
     if let Some(cmd) = opts.startup_command.as_ref().filter(|s| !s.is_empty()) {
@@ -1500,24 +1871,33 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
         };
         dl = dl.child(fact(
             "Label",
-            div().flex().items_center().gap_2().child(div().size(r(0.625)).rounded_full().bg(color)).child(label),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().size(r(0.625)).rounded_full().bg(color))
+                .child(label),
             cx,
         ));
     }
     if !opts.tags.is_empty() {
         dl = dl.child(fact(
             "Tags",
-            div().flex().flex_wrap().gap(r(0.375)).children(opts.tags.iter().map(|tag| {
-                div()
-                    .rounded_md_tw()
-                    .border_1()
-                    .border_color(t.border_subtle)
-                    .px_2()
-                    .py(r(0.125))
-                    .text_xs_tw()
-                    .text_color(t.text_secondary)
-                    .child(tag.clone())
-            })),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(r(0.375))
+                .children(opts.tags.iter().map(|tag| {
+                    div()
+                        .rounded_md_tw()
+                        .border_1()
+                        .border_color(t.border_subtle)
+                        .px_2()
+                        .py(r(0.125))
+                        .text_xs_tw()
+                        .text_color(t.text_secondary)
+                        .child(tag.clone())
+                })),
             cx,
         ));
     }
@@ -1531,12 +1911,26 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
                 .child(
                     div()
                         .min_w_0()
-                        .child(div().truncate().text_2xl_tw().semibold().text_color(t.text).child(host.name.clone()))
-                        .child(div().truncate().mono().text_sm_tw().text_color(t.text_muted).child(if hide {
-                            host.username.clone()
-                        } else {
-                            format!("{}@{}", host.username, host.hostname)
-                        })),
+                        .child(
+                            div()
+                                .truncate()
+                                .text_2xl_tw()
+                                .semibold()
+                                .text_color(t.text)
+                                .child(host.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .mono()
+                                .text_sm_tw()
+                                .text_color(t.text_muted)
+                                .child(if hide {
+                                    host.username.clone()
+                                } else {
+                                    format!("{}@{}", host.username, host.hostname)
+                                }),
+                        ),
                 ),
         )
         .child(actions)
@@ -1545,7 +1939,14 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
         article = article.child(
             div()
                 .mt_6()
-                .child(div().mb_2().text_sm_tw().medium().text_color(t.text_secondary).child("Notes"))
+                .child(
+                    div()
+                        .mb_2()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text_secondary)
+                        .child("Notes"),
+                )
                 .child(div().text_sm_tw().text_color(t.text).child(notes.clone())),
         );
     }
@@ -1557,7 +1958,11 @@ pub fn render_select_group(state: &mut AppState, cx: &mut Context<AppState>) -> 
     let host = state.pages.hosts.group_pick_host.clone()?;
     let t = cx.az().clone();
     let current = host.group_id.clone();
-    let title = if current.is_some() { "Move to group" } else { "Add to group" };
+    let title = if current.is_some() {
+        "Move to group"
+    } else {
+        "Add to group"
+    };
     let groups = state.groups.clone();
     let body: AnyElement = if groups.is_empty() {
         div()
@@ -1595,27 +2000,46 @@ pub fn render_select_group(state: &mut AppState, cx: &mut Context<AppState>) -> 
                         div()
                             .min_w_0()
                             .flex_1()
-                            .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(g.name.clone()))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm_tw()
+                                    .medium()
+                                    .text_color(t.text)
+                                    .child(g.name.clone()),
+                            )
                             .when(selected, |d| {
-                                d.child(div().text_px(11.).text_color(t.text_muted).child("Already in this group"))
+                                d.child(
+                                    div()
+                                        .text_px(11.)
+                                        .text_color(t.text_muted)
+                                        .child("Already in this group"),
+                                )
                             }),
                     );
                 if selected {
                     row = row.opacity(0.55);
                 } else {
-                    row = row.cursor_pointer().hover(move |s| s.bg(t.bg_card_hover)).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    row = row
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(t.bg_card_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.move_host(hid.clone(), Some(gid.clone()), cx);
                             this.pages.hosts.group_pick_host = None;
                             cx.notify();
-                        },
-                    ));
+                        }));
                 }
                 row
             }))
             .into_any_element()
     };
-    let mut footer = div().mt_5().flex().flex_wrap().items_center().justify_end().gap_2();
+    let mut footer = div()
+        .mt_5()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap_2();
     if current.is_some() {
         let hid = host.id.clone();
         footer = footer.child(
@@ -1643,8 +2067,20 @@ pub fn render_select_group(state: &mut AppState, cx: &mut Context<AppState>) -> 
         .rounded_2xl_tw()
         .border_color(t.border_subtle)
         .shadow(shadow_2xl(gpui::black().opacity(0.25)))
-        .child(div().text_base_tw().semibold().text_color(t.text).child(title))
-        .child(div().mt_1().text_sm_tw().text_color(t.text_muted).child(format!("Choose a group for {}.", host.name)))
+        .child(
+            div()
+                .text_base_tw()
+                .semibold()
+                .text_color(t.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .mt_1()
+                .text_sm_tw()
+                .text_color(t.text_muted)
+                .child(format!("Choose a group for {}.", host.name)),
+        )
         .child(body)
         .child(footer);
     let weak = cx.entity().downgrade();

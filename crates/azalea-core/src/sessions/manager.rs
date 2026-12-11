@@ -90,8 +90,8 @@ pub(crate) fn strict_ssh_preferences() -> Preferred {
         compression: Preferred::DEFAULT.compression,
     }
 }
-use russh_sftp::client::SftpSession;
 use crate::host::AppHandle;
+use russh_sftp::client::SftpSession;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -122,7 +122,6 @@ async fn bridge_agent_channel(app: AppHandle, channel: Channel<client::Msg>) {
     let stream = channel.into_stream();
     #[cfg(desktop)]
     {
-        
         let has_keys = app
             .state::<SharedDatabase>()
             .lock()
@@ -776,6 +775,12 @@ impl SshSessionManager {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+impl Default for SshSessionManager {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

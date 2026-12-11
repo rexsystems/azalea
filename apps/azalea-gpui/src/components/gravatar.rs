@@ -17,7 +17,10 @@ pub fn email_sha256(email: &str) -> String {
 /// gravatarUrl with the default `identicon` fallback.
 pub fn gravatar_url(email: &str, size: f32) -> String {
     let s = size.round().clamp(1., 2048.) as u32;
-    format!("https://www.gravatar.com/avatar/{}?s={s}&d=identicon&r=g", email_sha256(email))
+    format!(
+        "https://www.gravatar.com/avatar/{}?s={s}&d=identicon&r=g",
+        email_sha256(email)
+    )
 }
 
 enum Entry {
@@ -69,7 +72,7 @@ pub fn image(email: &str, size: f32, cx: &App) -> Option<Arc<Image>> {
         if let Some(cache) = CACHE.lock().as_mut() {
             cache.insert(url, entry);
         }
-        let _ = cx.update(|cx| cx.refresh_windows());
+        cx.update(|cx| cx.refresh_windows());
     })
     .detach();
     None
@@ -83,7 +86,10 @@ mod tests {
     fn url_matches_the_web() {
         assert_eq!(
             gravatar_url("  Someone@Example.com ", 56.),
-            format!("https://www.gravatar.com/avatar/{}?s=56&d=identicon&r=g", email_sha256("someone@example.com"))
+            format!(
+                "https://www.gravatar.com/avatar/{}?s=56&d=identicon&r=g",
+                email_sha256("someone@example.com")
+            )
         );
         assert_eq!(email_sha256("a").len(), 64);
         assert!(gravatar_url("a", 9000.).contains("s=2048"));

@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, prelude::*, px, App, Bounds, ElementId, MouseButton, MouseMoveEvent, Pixels,
-    Point, ScrollHandle, Stateful, Div, Window,
+    canvas, div, prelude::*, px, App, Bounds, Div, ElementId, MouseButton, MouseMoveEvent, Pixels,
+    Point, ScrollHandle, Stateful, Window,
 };
 
 use crate::theme::ActiveAz;
@@ -18,11 +18,21 @@ struct Drag {
 
 /// Wraps `inner` (a stateful div) so it scrolls vertically with the app's thin
 /// scrollbar. Returns the outer box; give it the flex sizing of the area.
-pub fn vscroll(id: impl Into<ElementId>, inner: Stateful<Div>, window: &mut Window, cx: &mut App) -> Div {
+pub fn vscroll(
+    id: impl Into<ElementId>,
+    inner: Stateful<Div>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let id: ElementId = id.into();
-    let handle = window.use_keyed_state(id.clone(), cx, |_, _| ScrollHandle::new()).read(cx).clone();
+    let handle = window
+        .use_keyed_state(id.clone(), cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
     let drag = window
-        .use_keyed_state(ElementId::Name(format!("{id}-drag").into()), cx, |_, _| Rc::new(Drag::default()))
+        .use_keyed_state(ElementId::Name(format!("{id}-drag").into()), cx, |_, _| {
+            Rc::new(Drag::default())
+        })
         .read(cx)
         .clone();
     let t = cx.az();
@@ -35,7 +45,13 @@ pub fn vscroll(id: impl Into<ElementId>, inner: Stateful<Div>, window: &mut Wind
         .flex_col()
         .min_h_0()
         .overflow_hidden()
-        .child(inner.overflow_y_scroll().track_scroll(&handle).flex_1().min_h_0());
+        .child(
+            inner
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .flex_1()
+                .min_h_0(),
+        );
     // The thumb is drawn from the last frame's layout. When this frame's
     // layout changes whether or how far the content overflows, draw again so
     // a stale thumb does not linger until the next input event.
@@ -47,7 +63,11 @@ pub fn vscroll(id: impl Into<ElementId>, inner: Stateful<Div>, window: &mut Wind
                 move |_: Bounds<Pixels>, window, _| {
                     let shown = max0 > px(0.5) && view0 > px(0.);
                     let now = h.max_offset().y > px(0.5) && h.bounds().size.height > px(0.);
-                    if shown != now || (now && ((h.max_offset().y - max0).abs() > px(0.5) || (h.bounds().size.height - view0).abs() > px(0.5))) {
+                    if shown != now
+                        || (now
+                            && ((h.max_offset().y - max0).abs() > px(0.5)
+                                || (h.bounds().size.height - view0).abs() > px(0.5)))
+                    {
                         window.request_animation_frame();
                     }
                 },
@@ -90,7 +110,9 @@ pub fn vscroll(id: impl Into<ElementId>, inner: Stateful<Div>, window: &mut Wind
                     let d = d3.clone();
                     let h = h3.clone();
                     window.on_mouse_event(move |ev: &MouseMoveEvent, _, window, _| {
-                        let Some((y0, off0)) = d.start.get() else { return };
+                        let Some((y0, off0)) = d.start.get() else {
+                            return;
+                        };
                         if !ev.dragging() {
                             d.start.set(None);
                             return;
@@ -114,5 +136,8 @@ pub fn vscroll(id: impl Into<ElementId>, inner: Stateful<Div>, window: &mut Wind
 
 /// The scroll handle `vscroll` keeps for `id`, to scroll it from code.
 pub fn vscroll_handle(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> ScrollHandle {
-    window.use_keyed_state(id.into(), cx, |_, _| ScrollHandle::new()).read(cx).clone()
+    window
+        .use_keyed_state(id.into(), cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone()
 }

@@ -4,8 +4,8 @@
 use std::cell::Cell;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, Bounds, Context, CursorStyle, DispatchPhase, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window,
+    canvas, div, prelude::*, px, AnyElement, Bounds, Context, CursorStyle, DispatchPhase,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window,
 };
 
 use crate::api;
@@ -82,13 +82,19 @@ impl AppState {
             let is_active = active_id.as_deref() == Some(tab.id.as_str());
             let is_split_pane = split_mate.is_some()
                 && (is_active || split_mate.as_deref() == Some(tab.id.as_str()));
-            let show_as_right_pane = is_split_pane && left_split_id.as_deref().is_some_and(|l| l != tab.id);
-            let is_left_split_pane = is_split_pane && left_split_id.as_deref() == Some(tab.id.as_str());
-            let local_connecting = api::is_local_session(&tab.id) && tab.status == TabStatus::Connecting;
+            let show_as_right_pane =
+                is_split_pane && left_split_id.as_deref().is_some_and(|l| l != tab.id);
+            let is_left_split_pane =
+                is_split_pane && left_split_id.as_deref() == Some(tab.id.as_str());
+            let local_connecting =
+                api::is_local_session(&tab.id) && tab.status == TabStatus::Connecting;
             let mid_session_reconnect = tab.had_connected
                 && matches!(
                     tab.status,
-                    TabStatus::Reconnecting | TabStatus::Disconnected | TabStatus::Connecting | TabStatus::Error
+                    TabStatus::Reconnecting
+                        | TabStatus::Disconnected
+                        | TabStatus::Connecting
+                        | TabStatus::Error
                 );
             let status_allows_view = matches!(
                 tab.status,
@@ -110,7 +116,11 @@ impl AppState {
             }
 
             let width = if is_split_pane {
-                Some(if is_left_split_pane { self.split_ratio } else { 1. - self.split_ratio })
+                Some(if is_left_split_pane {
+                    self.split_ratio
+                } else {
+                    1. - self.split_ratio
+                })
             } else {
                 None
             };
@@ -152,14 +162,21 @@ impl AppState {
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                if SPLIT_BOUNDS.with(|b| b.get()).is_some_and(|b| b.size.width > px(0.)) {
+                                if SPLIT_BOUNDS
+                                    .with(|b| b.get())
+                                    .is_some_and(|b| b.size.width > px(0.))
+                                {
                                     this.split_resizing = true;
                                     cx.notify();
                                 }
                             }),
                         )
                         .child({
-                            let w = if resizing { px(3.) } else { crate::ui::rpx(0.125) };
+                            let w = if resizing {
+                                px(3.)
+                            } else {
+                                crate::ui::rpx(0.125)
+                            };
                             let accent = t.accent;
                             div()
                                 .absolute()
@@ -172,7 +189,12 @@ impl AppState {
                         }),
                 );
             }
-            let mut inner = div().relative().min_h_0().min_w_0().flex_1().child(view.clone());
+            let mut inner = div()
+                .relative()
+                .min_h_0()
+                .min_w_0()
+                .flex_1()
+                .child(view.clone());
             if mid_session_reconnect {
                 if let Some(overlay) = self.render_reconnect_overlay(&tab.id, window, cx) {
                     inner = inner.child(overlay);
@@ -199,7 +221,9 @@ impl AppState {
                     if phase != DispatchPhase::Bubble {
                         return;
                     }
-                    let Some(rect) = SPLIT_BOUNDS.with(|b| b.get()) else { return };
+                    let Some(rect) = SPLIT_BOUNDS.with(|b| b.get()) else {
+                        return;
+                    };
                     let next = (ev.position.x - rect.left()) / rect.size.width;
                     v.update(cx, |this, cx| {
                         this.split_ratio = next.clamp(0.22, 0.78);
@@ -221,7 +245,13 @@ impl AppState {
         .absolute()
         .size_full();
 
-        let mut area = div().flex().flex_col().relative().min_h_0().flex_1().bg(t.terminal_bg);
+        let mut area = div()
+            .flex()
+            .flex_col()
+            .relative()
+            .min_h_0()
+            .flex_1()
+            .bg(t.terminal_bg);
         if !viewing {
             area = area.invisible().absolute().inset_0().overflow_hidden();
         }
@@ -277,7 +307,9 @@ impl AppState {
                         .min_h_0()
                         .min_w_0()
                         .flex_1()
-                        .when(self.split_resizing, |d| d.cursor(CursorStyle::ResizeLeftRight))
+                        .when(self.split_resizing, |d| {
+                            d.cursor(CursorStyle::ResizeLeftRight)
+                        })
                         .child(split_tracker)
                         .children(panes)
                         .children(connection_screen)
@@ -289,9 +321,19 @@ impl AppState {
     }
 }
 
-pub fn render_main(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub fn render_main(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let has_tabs = !state.tabs.is_empty();
-    let mut root = div().relative().flex().flex_col().min_h_0().flex_1().size_full();
+    let mut root = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .flex_1()
+        .size_full();
     if has_tabs {
         root = root.child(state.render_terminal_area(window, cx));
     } else {
@@ -302,7 +344,15 @@ pub fn render_main(state: &mut AppState, window: &mut Window, cx: &mut Context<A
     let show_page = !state.viewing_terminal && state.nav_page != NavPage::Settings;
     if show_page {
         let page = pages::render_nav_page(state, window, cx);
-        root = root.child(div().flex().flex_col().min_h_0().flex_1().overflow_hidden().child(page));
+        root = root.child(
+            div()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .flex_1()
+                .overflow_hidden()
+                .child(page),
+        );
     }
     if let Some(settings) = state.render_settings_pane(window, cx) {
         root = root.child(settings);
@@ -311,22 +361,40 @@ pub fn render_main(state: &mut AppState, window: &mut Window, cx: &mut Context<A
 }
 
 impl AppState {
-    pub fn render_side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_side_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.render_host_drawer(window, cx)
     }
 
     /// ReconnectOverlay over a pane that lost its connection.
-    pub fn render_reconnect_overlay(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_reconnect_overlay(
+        &mut self,
+        id: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.render_reconnect_overlay_impl(id, cx)
     }
 
     /// ConnectionScreen over the terminal area.
-    pub fn render_connection_screen(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_connection_screen(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.render_connection_screen_impl(id, window, cx)
     }
 
     /// FileBrowserPanel and AiPanel beside the panes.
-    pub fn render_terminal_side_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_terminal_side_panels(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut panels = Vec::new();
         panels.extend(self.render_file_browser(window, cx));
         panels.extend(self.render_ai_panel(window, cx));
@@ -334,7 +402,11 @@ impl AppState {
     }
 
     /// The settings page, kept mounted once opened.
-    pub fn render_settings_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_settings_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.render_settings_pane_impl(window, cx)
     }
 }

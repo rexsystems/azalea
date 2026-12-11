@@ -33,6 +33,9 @@ pub fn update_snippet(
         .map_err(|err| err.to_string())
 }
 
-pub fn delete_snippet(db: crate::host::State<'_, SharedDatabase>, id: String) -> Result<(), String> {
+pub fn delete_snippet(
+    db: crate::host::State<'_, SharedDatabase>,
+    id: String,
+) -> Result<(), String> {
     db.lock().delete_snippet(&id).map_err(|err| err.to_string())
 }

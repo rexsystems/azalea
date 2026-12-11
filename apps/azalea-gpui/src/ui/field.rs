@@ -17,14 +17,23 @@ pub fn password_state(
     placeholder: impl Into<SharedString>,
 ) -> Entity<InputState> {
     let placeholder = placeholder.into();
-    cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(true))
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .masked(true)
+    })
 }
 
 pub fn value(state: &Entity<InputState>, cx: &App) -> String {
     state.read(cx).value().to_string()
 }
 
-pub fn set_value(state: &Entity<InputState>, v: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+pub fn set_value(
+    state: &Entity<InputState>,
+    v: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let v: SharedString = v.into();
     state.update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
 }
@@ -180,7 +189,13 @@ impl RenderOnce for TextField {
         }
         let mut col = div().flex().flex_col().gap(px(6.75));
         if let Some(label) = self.label {
-            col = col.child(div().text_sm_tw().medium().text_color(t.text_secondary).child(label));
+            col = col.child(
+                div()
+                    .text_sm_tw()
+                    .medium()
+                    .text_color(t.text_secondary)
+                    .child(label),
+            );
         }
         col = col.child(frame);
         if let Some(hint) = self.hint {

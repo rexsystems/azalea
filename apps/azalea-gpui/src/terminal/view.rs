@@ -22,11 +22,12 @@ use alacritty_terminal::{
     vte::ansi::{Color as AColor, CursorShape, NamedColor},
 };
 use gpui::{
-    canvas, div, fill, outline, point, prelude::*, px, size, App, Bounds, BorderStyle, ClipboardItem,
-    Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, Font, FontFeatures,
-    FontStyle, FontWeight, Hitbox, HitboxBehavior, Hsla, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle,
-    Task, TextAlign, TextRun, UnderlineStyle, Window,
+    canvas, div, fill, outline, point, prelude::*, px, size, App, BorderStyle, Bounds,
+    ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    Focusable, Font, FontFeatures, FontStyle, FontWeight, Hitbox, HitboxBehavior, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
+    ScrollEvent, SharedString, StrikethroughStyle, Task, TextAlign, TextRun, UnderlineStyle,
+    Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -151,7 +152,12 @@ fn xterm_256(index: u8) -> Hsla {
     if (16..232).contains(&i) {
         let v = i - 16;
         let level = |n: u32| if n == 0 { 0 } else { 55 + n * 40 };
-        crate::theme::rgba8(level(v / 36) as u8, level((v / 6) % 6) as u8, level(v % 6) as u8, 1.)
+        crate::theme::rgba8(
+            level(v / 36) as u8,
+            level((v / 6) % 6) as u8,
+            level(v % 6) as u8,
+            1.,
+        )
     } else {
         let g = (8 + (i - 232) * 10) as u8;
         crate::theme::rgba8(g, g, g, 1.)
@@ -201,22 +207,26 @@ impl Colors {
             AColor::Spec(rgb) => Some(crate::theme::rgba8(rgb.r, rgb.g, rgb.b, 1.)),
             AColor::Indexed(i) => {
                 let i = if bold && is_fg && i < 8 { i + 8 } else { i };
-                Some(if i < 16 { self.ansi[i as usize] } else { xterm_256(i) })
+                Some(if i < 16 {
+                    self.ansi[i as usize]
+                } else {
+                    xterm_256(i)
+                })
             }
             AColor::Named(n) => {
                 let idx = n as usize;
                 if idx < 16 {
-                    let idx = if bold && is_fg && idx < 8 { idx + 8 } else { idx };
+                    let idx = if bold && is_fg && idx < 8 {
+                        idx + 8
+                    } else {
+                        idx
+                    };
                     return Some(self.ansi[idx]);
                 }
                 match n {
-                    NamedColor::Foreground | NamedColor::BrightForeground | NamedColor::DimForeground => {
-                        if is_fg {
-                            Some(self.fg)
-                        } else {
-                            Some(self.fg)
-                        }
-                    }
+                    NamedColor::Foreground
+                    | NamedColor::BrightForeground
+                    | NamedColor::DimForeground => Some(self.fg),
                     NamedColor::Background => {
                         if is_fg {
                             Some(self.bg)
@@ -268,8 +278,16 @@ fn terminal_font(family: SharedString, bold: bool, italic: bool) -> Font {
         // xterm.css turns ligatures off.
         features: FontFeatures(Arc::new(vec![("calt".into(), 0), ("liga".into(), 0)])),
         fallbacks: None,
-        weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
-        style: if italic { FontStyle::Italic } else { FontStyle::Normal },
+        weight: if bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        },
+        style: if italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        },
     }
 }
 
@@ -279,11 +297,19 @@ fn metrics(window: &Window) -> Metrics {
     let font = terminal_font(font_family(window), false, false);
     let ts = window.text_system();
     let id = ts.resolve_font(&font);
-    let cell_w = ts.advance(id, font_size, 'W').map(|s| s.width).unwrap_or(font_size * 0.6);
+    let cell_w = ts
+        .advance(id, font_size, 'W')
+        .map(|s| s.width)
+        .unwrap_or(font_size * 0.6);
     let char_h = (ts.ascent(id, font_size) + ts.descent(id, font_size).abs()).ceil();
     // DomRenderer: floor(ceil(char height) * lineHeight).
     let cell_h = (char_h * 1.15).floor();
-    Metrics { font, font_size, cell_w, cell_h }
+    Metrics {
+        font,
+        font_size,
+        cell_w,
+        cell_h,
+    }
 }
 
 /// isTerminalLinkSafe
@@ -293,8 +319,14 @@ pub fn is_link_safe(uri: &str) -> bool {
         return false;
     }
     let lower = t.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("http://").or_else(|| lower.strip_prefix("https://")) {
-        return rest.chars().next().is_some_and(|c| !c.is_whitespace() && c != '/');
+    if let Some(rest) = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+    {
+        return rest
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && c != '/');
     }
     if let Some(rest) = lower.strip_prefix("mailto:") {
         return rest.chars().next().is_some_and(|c| !c.is_whitespace());
@@ -306,12 +338,18 @@ pub fn is_link_safe(uri: &str) -> bool {
 fn url_regex() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r#"(https?|HTTPS?)://[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~\[\]`()<>]"#).unwrap()
+        regex::Regex::new(r#"(https?|HTTPS?)://[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~\[\]`()<>]"#)
+            .unwrap()
     })
 }
 
 impl TerminalView {
-    pub fn new(id: String, shared: Arc<TermShared>, bootstrap_local: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        id: String,
+        shared: Arc<TermShared>,
+        bootstrap_local: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             id,
             shared,
@@ -376,7 +414,9 @@ impl TerminalView {
         self.blink_epoch += 1;
         let epoch = self.blink_epoch;
         self._blink = Some(cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(600)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(600))
+                .await;
             let alive = this
                 .update(cx, |this, cx| {
                     if this.blink_epoch != epoch {
@@ -407,7 +447,12 @@ impl TerminalView {
         if let Some(command) = command {
             if super::log_typed() {
                 let broadcasting = super::broadcast_targets().iter().any(|t| t == &self.id);
-                super::log_command(&self.id, &command, if broadcasting { "broadcast" } else { "typed" }, cx);
+                super::log_command(
+                    &self.id,
+                    &command,
+                    if broadcasting { "broadcast" } else { "typed" },
+                    cx,
+                );
             }
         }
         super::send_input(&self.id, data, cx);
@@ -431,12 +476,19 @@ impl TerminalView {
     /// pasteFromClipboard: term.paste(), which honors bracketed paste.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            return;
+        };
         if text.is_empty() {
             return;
         }
         let prepared = text.replace("\r\n", "\r").replace('\n', "\r");
-        let bracketed = self.shared.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+        let bracketed = self
+            .shared
+            .term
+            .lock()
+            .mode()
+            .contains(TermMode::BRACKETED_PASTE);
         let data = if bracketed {
             // xterm strips ESC from bracketed pastes so a paste cannot end the bracket early.
             format!("\x1b[200~{}\x1b[201~", prepared.replace('\x1b', ""))
@@ -517,9 +569,16 @@ impl TerminalView {
         }
         col = col.clamp(0, size.cols as i64 - 1);
         row = row.clamp(0, size.rows as i64 - 1);
-        let side = if (x / m.cell_w) - col as f32 > 0.5 { Side::Right } else { Side::Left };
+        let side = if (x / m.cell_w) - col as f32 > 0.5 {
+            Side::Right
+        } else {
+            Side::Left
+        };
         let offset = self.shared.term.lock().grid().display_offset() as i32;
-        Some((GridPoint::new(Line(row as i32 - offset), Column(col as usize)), side))
+        Some((
+            GridPoint::new(Line(row as i32 - offset), Column(col as usize)),
+            side,
+        ))
     }
 
     fn viewport_cell(&self, pos: gpui::Point<Pixels>) -> Option<(usize, usize)> {
@@ -528,7 +587,10 @@ impl TerminalView {
         let size = self.size?;
         let col = ((pos.x - bounds.origin.x) / m.cell_w).floor().max(0.) as usize;
         let row = ((pos.y - bounds.origin.y) / m.cell_h).floor().max(0.) as usize;
-        Some((col.min(size.cols.saturating_sub(1)), row.min(size.rows.saturating_sub(1))))
+        Some((
+            col.min(size.cols.saturating_sub(1)),
+            row.min(size.rows.saturating_sub(1)),
+        ))
     }
 
     fn mouse_mode(&self, shift: bool) -> Option<TermMode> {
@@ -537,8 +599,18 @@ impl TerminalView {
         (mode.intersects(TermMode::MOUSE_MODE) && !shift).then_some(mode)
     }
 
-    fn report_mouse(&mut self, button: u8, pressed: bool, pos: gpui::Point<Pixels>, mods: &gpui::Modifiers, mode: TermMode, cx: &mut Context<Self>) {
-        let Some((col, row)) = self.viewport_cell(pos) else { return };
+    fn report_mouse(
+        &mut self,
+        button: u8,
+        pressed: bool,
+        pos: gpui::Point<Pixels>,
+        mods: &gpui::Modifiers,
+        mode: TermMode,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((col, row)) = self.viewport_cell(pos) else {
+            return;
+        };
         let mut b = button;
         if mods.shift {
             b += 4;
@@ -550,13 +622,27 @@ impl TerminalView {
             b += 16;
         }
         let bytes = if mode.contains(TermMode::SGR_MOUSE) {
-            format!("\x1b[<{};{};{}{}", b, col + 1, row + 1, if pressed { 'M' } else { 'm' }).into_bytes()
+            format!(
+                "\x1b[<{};{};{}{}",
+                b,
+                col + 1,
+                row + 1,
+                if pressed { 'M' } else { 'm' }
+            )
+            .into_bytes()
         } else {
             let b = if pressed { b } else { 3 + (b & !3) };
             if col + 1 > 223 || row + 1 > 223 {
                 return;
             }
-            vec![0x1b, b'[', b'M', 32 + b, 32 + col as u8 + 1, 32 + row as u8 + 1]
+            vec![
+                0x1b,
+                b'[',
+                b'M',
+                32 + b,
+                32 + col as u8 + 1,
+                32 + row as u8 + 1,
+            ]
         };
         super::write_raw(&self.id, &bytes, cx);
     }
@@ -568,7 +654,10 @@ impl TerminalView {
         if ev.button == MouseButton::Right {
             if settings.right_click_to_paste {
                 let now = Instant::now();
-                if self.last_paste.is_some_and(|t| now.duration_since(t) < Duration::from_millis(200)) {
+                if self
+                    .last_paste
+                    .is_some_and(|t| now.duration_since(t) < Duration::from_millis(200))
+                {
                     return;
                 }
                 self.last_paste = Some(now);
@@ -599,10 +688,14 @@ impl TerminalView {
         if ev.button != MouseButton::Left {
             return;
         }
-        let Some((p, side)) = self.cell_at(ev.position, true) else { return };
+        let Some((p, side)) = self.cell_at(ev.position, true) else {
+            return;
+        };
         let now = Instant::now();
         let count = match self.last_click {
-            Some((t, lp, n)) if now.duration_since(t) < Duration::from_millis(400) && lp == p => (n % 3) + 1,
+            Some((t, lp, n)) if now.duration_since(t) < Duration::from_millis(400) && lp == p => {
+                (n % 3) + 1
+            }
             _ => 1,
         };
         self.last_click = Some((now, p, count));
@@ -624,7 +717,11 @@ impl TerminalView {
             }
         }
         drop(term);
-        self.press = Some(Press { point: p, position: ev.position, moved: false });
+        self.press = Some(Press {
+            point: p,
+            position: ev.position,
+            moved: false,
+        });
         self.selecting = true;
         if count > 1 {
             self.copy_if_select_to_copy(cx);
@@ -657,7 +754,9 @@ impl TerminalView {
             }
         }
         if self.selecting && ev.pressed_button == Some(MouseButton::Left) {
-            let Some((moved, start, start_pos)) = self.press.as_ref().map(|p| (p.moved, p.point, p.position)) else {
+            let Some((moved, start, start_pos)) =
+                self.press.as_ref().map(|p| (p.moved, p.point, p.position))
+            else {
                 return;
             };
             if !moved {
@@ -668,7 +767,10 @@ impl TerminalView {
                 if let Some(press) = self.press.as_mut() {
                     press.moved = true;
                 }
-                let side = self.cell_at(start_pos, true).map(|c| c.1).unwrap_or(Side::Left);
+                let side = self
+                    .cell_at(start_pos, true)
+                    .map(|c| c.1)
+                    .unwrap_or(Side::Left);
                 let mut term = self.shared.term.lock();
                 if term.selection.is_none() {
                     term.selection = Some(Selection::new(SelectionType::Simple, start, side));
@@ -699,7 +801,9 @@ impl TerminalView {
             return;
         }
         if hovered {
-            let link = self.cell_at(ev.position, false).and_then(|(p, _)| self.link_at(p));
+            let link = self
+                .cell_at(ev.position, false)
+                .and_then(|(p, _)| self.link_at(p));
             if link != self.hovered_link {
                 self.hovered_link = link;
                 cx.notify();
@@ -724,7 +828,10 @@ impl TerminalView {
         if let Some(press) = press {
             if !press.moved {
                 // A click on a link opens it.
-                if let Some(link) = self.cell_at(ev.position, false).and_then(|(p, _)| self.link_at(p)) {
+                if let Some(link) = self
+                    .cell_at(ev.position, false)
+                    .and_then(|(p, _)| self.link_at(p))
+                {
                     if link.cells.contains(&press.point) && is_link_safe(&link.uri) {
                         cx.open_url(link.uri.trim());
                     }
@@ -736,7 +843,13 @@ impl TerminalView {
     }
 
     fn scroll_wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
-        let cell_h = self.layout.borrow().metrics.as_ref().map(|m| m.cell_h).unwrap_or(px(20.));
+        let cell_h = self
+            .layout
+            .borrow()
+            .metrics
+            .as_ref()
+            .map(|m| m.cell_h)
+            .unwrap_or(px(20.));
         let lines = match ev.delta {
             ScrollDelta::Lines(d) => d.y * 3.,
             ScrollDelta::Pixels(d) => d.y / cell_h,
@@ -774,7 +887,8 @@ impl TerminalView {
 
     fn link_at(&self, p: GridPoint) -> Option<Link> {
         let term = self.shared.term.lock();
-        let grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell> = term.grid();
+        let grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell> =
+            term.grid();
         let cols = term.columns();
         // OSC 8 hyperlinks first.
         if let Some(h) = grid[p.line][p.column].hyperlink() {
@@ -790,13 +904,20 @@ impl TerminalView {
             for c in start..=end {
                 cells.push(GridPoint::new(p.line, Column(c)));
             }
-            return Some(Link { cells, uri: h.uri().to_string() });
+            return Some(Link {
+                cells,
+                uri: h.uri().to_string(),
+            });
         }
         // Plain URLs on the logical (soft-wrapped) line.
         let top = Line(-(grid.history_size() as i32));
         let bottom = Line(term.screen_lines() as i32 - 1);
         let mut first = p.line;
-        while first > top && grid[Line(first.0 - 1)][Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+        while first > top
+            && grid[Line(first.0 - 1)][Column(cols - 1)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        {
             first = Line(first.0 - 1);
         }
         let mut last = p.line;
@@ -825,7 +946,10 @@ impl TerminalView {
             if cells.contains(&p) {
                 let mut cells = cells;
                 cells.dedup();
-                return Some(Link { cells, uri: m.as_str().to_string() });
+                return Some(Link {
+                    cells,
+                    uri: m.as_str().to_string(),
+                });
             }
         }
         None
@@ -877,10 +1001,15 @@ impl TerminalView {
 
     fn refresh_matches(&mut self) {
         self.matches.clear();
-        let Some(mut re) = Self::regex(&self.search_query) else { return };
+        let Some(mut re) = Self::regex(&self.search_query) else {
+            return;
+        };
         let term = self.shared.term.lock();
         let start = GridPoint::new(Line(-(term.grid().history_size() as i32)), Column(0));
-        let end = GridPoint::new(Line(term.screen_lines() as i32 - 1), Column(term.columns() - 1));
+        let end = GridPoint::new(
+            Line(term.screen_lines() as i32 - 1),
+            Column(term.columns() - 1),
+        );
         for m in RegexIter::new(start, end, Direction::Right, &term, &mut re).take(MATCH_LIMIT) {
             self.matches.push(m);
         }
@@ -895,7 +1024,9 @@ impl TerminalView {
         }
         self.search_query = query.to_string();
         self.refresh_matches();
-        let Some(mut re) = Self::regex(query) else { return };
+        let Some(mut re) = Self::regex(query) else {
+            return;
+        };
         let mut term = self.shared.term.lock();
         let offset = term.grid().display_offset() as i32;
         let origin = match (&self.active_match, direction) {
@@ -903,11 +1034,16 @@ impl TerminalView {
             (Some(m), Direction::Right) => m.end().add(&*term, Boundary::None, 1),
             (Some(m), Direction::Left) => m.start().sub(&*term, Boundary::None, 1),
             (None, Direction::Right) => GridPoint::new(Line(-offset), Column(0)),
-            (None, Direction::Left) => {
-                GridPoint::new(Line(term.screen_lines() as i32 - 1 - offset), Column(term.columns() - 1))
-            }
+            (None, Direction::Left) => GridPoint::new(
+                Line(term.screen_lines() as i32 - 1 - offset),
+                Column(term.columns() - 1),
+            ),
         };
-        let side = if direction == Direction::Right { Side::Left } else { Side::Right };
+        let side = if direction == Direction::Right {
+            Side::Left
+        } else {
+            Side::Right
+        };
         let found = term.search_next(&mut re, origin, direction, side, None);
         self.active_match = found.clone();
         if let Some(m) = found {
@@ -967,7 +1103,11 @@ impl TerminalView {
                     match ev.keystroke.key.as_str() {
                         "enter" => {
                             cx.stop_propagation();
-                            let dir = if ev.keystroke.modifiers.shift { Direction::Left } else { Direction::Right };
+                            let dir = if ev.keystroke.modifiers.shift {
+                                Direction::Left
+                            } else {
+                                Direction::Right
+                            };
                             this.search_step(dir, cx);
                         }
                         "escape" => {
@@ -984,15 +1124,20 @@ impl TerminalView {
                         .text_color(t.text)
                         .child(crate::ui::field::bare_input(&state, false)),
                 )
-                .child(btn("search-prev", IconName::ChevronUp, "Previous (Shift+Enter)").on_click(cx.listener(
-                    |this, _, _, cx| this.search_step(Direction::Left, cx),
-                )))
-                .child(btn("search-next", IconName::ChevronDown, "Next (Enter)").on_click(cx.listener(
-                    |this, _, _, cx| this.search_step(Direction::Right, cx),
-                )))
-                .child(btn("search-close", IconName::X, "Close (Esc)").on_click(cx.listener(
-                    |this, _, window, cx| this.close_search(window, cx),
-                )))
+                .child(
+                    btn("search-prev", IconName::ChevronUp, "Previous (Shift+Enter)").on_click(
+                        cx.listener(|this, _, _, cx| this.search_step(Direction::Left, cx)),
+                    ),
+                )
+                .child(
+                    btn("search-next", IconName::ChevronDown, "Next (Enter)").on_click(
+                        cx.listener(|this, _, _, cx| this.search_step(Direction::Right, cx)),
+                    ),
+                )
+                .child(
+                    btn("search-close", IconName::X, "Close (Esc)")
+                        .on_click(cx.listener(|this, _, window, cx| this.close_search(window, cx))),
+                )
                 .into_any_element(),
         )
     }
@@ -1020,7 +1165,7 @@ impl TerminalView {
             let id = self.id.clone();
             match api::start_local_terminal(&core, id.clone(), cols as u16, rows as u16) {
                 Ok(()) => {
-                    let _ = bridge::run(async move {
+                    bridge::detach(async move {
                         let _ = api::resize_terminal(&core, id, cols as u32, rows as u32).await;
                     });
                 }
@@ -1033,7 +1178,9 @@ impl TerminalView {
             self.sized = true;
             let core = bridge::core(cx);
             let id = self.id.clone();
-            let _ = bridge::run(async move { api::resize_terminal(&core, id, cols as u32, rows as u32).await });
+            bridge::detach(async move {
+                api::resize_terminal(&core, id, cols as u32, rows as u32).await
+            });
         }
     }
 }
@@ -1072,7 +1219,10 @@ fn paint_grid(
 
     let match_bg = css(MATCH_BG);
     let active_bg = css(ACTIVE_MATCH_BG);
-    let in_match = |list: &[Match], p: GridPoint| list.iter().any(|r: &RangeInclusive<GridPoint>| r.contains(&p));
+    let in_match = |list: &[Match], p: GridPoint| {
+        list.iter()
+            .any(|r: &RangeInclusive<GridPoint>| r.contains(&p))
+    };
 
     struct CellPaint {
         c: char,
@@ -1082,7 +1232,9 @@ fn paint_grid(
         flags: Flags,
         underline_color: Option<Hsla>,
     }
-    let mut grid: Vec<Vec<Option<CellPaint>>> = (0..rows).map(|_| (0..cols).map(|_| None).collect()).collect();
+    let mut grid: Vec<Vec<Option<CellPaint>>> = (0..rows)
+        .map(|_| (0..cols).map(|_| None).collect())
+        .collect();
     for indexed in content.display_iter {
         let row = indexed.point.line.0 + offset;
         if row < 0 || row as usize >= rows || indexed.point.column.0 >= cols {
@@ -1100,7 +1252,9 @@ fn paint_grid(
         if cell.flags.contains(Flags::DIM) {
             fg.a *= 0.5;
         }
-        let underline_color = cell.underline_color().and_then(|c| colors.resolve(c, false, true));
+        let underline_color = cell
+            .underline_color()
+            .and_then(|c| colors.resolve(c, false, true));
         grid[row as usize][indexed.point.column.0] = Some(CellPaint {
             c: cell.c,
             extra: cell.zerowidth().map(|z| z.to_vec()),
@@ -1125,7 +1279,10 @@ fn paint_grid(
                 c += 1;
             }
             window.paint_quad(fill(
-                Bounds::new(point(origin.x + cw * start as f32, y), size(cw * (c - start) as f32, ch)),
+                Bounds::new(
+                    point(origin.x + cw * start as f32, y),
+                    size(cw * (c - start) as f32, ch),
+                ),
                 bg,
             ));
         }
@@ -1146,7 +1303,10 @@ fn paint_grid(
                 };
                 if let Some(color) = color {
                     window.paint_quad(fill(
-                        Bounds::new(point(origin.x + cw * c as f32, origin.y + ch * r as f32), size(cw, ch)),
+                        Bounds::new(
+                            point(origin.x + cw * c as f32, origin.y + ch * r as f32),
+                            size(cw, ch),
+                        ),
                         color,
                     ));
                 }
@@ -1169,7 +1329,10 @@ fn paint_grid(
                     c += 1;
                 }
                 window.paint_quad(fill(
-                    Bounds::new(point(origin.x + cw * start as f32, origin.y + ch * r as f32), size(cw * (c - start) as f32, ch)),
+                    Bounds::new(
+                        point(origin.x + cw * start as f32, origin.y + ch * r as f32),
+                        size(cw * (c - start) as f32, ch),
+                    ),
                     colors.selection,
                 ));
             }
@@ -1178,10 +1341,14 @@ fn paint_grid(
 
     // Cursor position (on screen only when not scrolled away).
     let cursor_row = cursor.point.line.0 + offset;
-    let cursor_visible = cursor.shape != CursorShape::Hidden && cursor_row >= 0 && (cursor_row as usize) < rows;
-    let cursor_cell = cursor_visible.then(|| (cursor_row as usize, cursor.point.column.0.min(cols - 1)));
+    let cursor_visible =
+        cursor.shape != CursorShape::Hidden && cursor_row >= 0 && (cursor_row as usize) < rows;
+    let cursor_cell =
+        cursor_visible.then(|| (cursor_row as usize, cursor.point.column.0.min(cols - 1)));
     let cursor_rect = cursor_cell.map(|(r, c)| {
-        let wide = grid[r][c].as_ref().is_some_and(|cell| cell.flags.contains(Flags::WIDE_CHAR));
+        let wide = grid[r][c]
+            .as_ref()
+            .is_some_and(|cell| cell.flags.contains(Flags::WIDE_CHAR));
         Bounds::new(
             point(origin.x + cw * c as f32, origin.y + ch * r as f32),
             size(if wide { cw * 2. } else { cw }, ch),
@@ -1193,12 +1360,20 @@ fn paint_grid(
             if blink_on {
                 match cursor.shape {
                     CursorShape::Block => window.paint_quad(fill(rect, colors.cursor)),
-                    CursorShape::Beam => window.paint_quad(fill(Bounds::new(rect.origin, size(px(1.), ch)), colors.cursor)),
-                    CursorShape::Underline => window.paint_quad(fill(
-                        Bounds::new(point(rect.origin.x, rect.bottom() - px(1.)), size(rect.size.width, px(1.))),
+                    CursorShape::Beam => window.paint_quad(fill(
+                        Bounds::new(rect.origin, size(px(1.), ch)),
                         colors.cursor,
                     )),
-                    CursorShape::HollowBlock => window.paint_quad(outline(rect, colors.cursor, BorderStyle::Solid)),
+                    CursorShape::Underline => window.paint_quad(fill(
+                        Bounds::new(
+                            point(rect.origin.x, rect.bottom() - px(1.)),
+                            size(rect.size.width, px(1.)),
+                        ),
+                        colors.cursor,
+                    )),
+                    CursorShape::HollowBlock => {
+                        window.paint_quad(outline(rect, colors.cursor, BorderStyle::Solid))
+                    }
                     CursorShape::Hidden => {}
                 }
             }
@@ -1219,12 +1394,17 @@ fn paint_grid(
             let (s, mut run_fg, flags, ul_color) = match &row[c] {
                 Some(cell) => {
                     let mut s = String::new();
-                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) || cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
-                        s.push(' ');
-                    } else if cell.flags.contains(Flags::HIDDEN) {
+                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+                        || cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
+                        || cell.flags.contains(Flags::HIDDEN)
+                    {
                         s.push(' ');
                     } else {
-                        s.push(if cell.c == '\0' || cell.c == '\t' { ' ' } else { cell.c });
+                        s.push(if cell.c == '\0' || cell.c == '\t' {
+                            ' '
+                        } else {
+                            cell.c
+                        });
                         if let Some(extra) = &cell.extra {
                             s.extend(extra);
                         }
@@ -1249,8 +1429,15 @@ fn paint_grid(
             };
             let strikethrough = flags
                 .contains(Flags::STRIKEOUT)
-                .then(|| StrikethroughStyle { thickness: px(1.), color: Some(run_fg) });
-            let font = terminal_font(family.clone(), flags.contains(Flags::BOLD), flags.contains(Flags::ITALIC));
+                .then(|| StrikethroughStyle {
+                    thickness: px(1.),
+                    color: Some(run_fg),
+                });
+            let font = terminal_font(
+                family.clone(),
+                flags.contains(Flags::BOLD),
+                flags.contains(Flags::ITALIC),
+            );
             let make_run = |len: usize| TextRun {
                 len,
                 font: font.clone(),
@@ -1282,18 +1469,34 @@ fn paint_grid(
         }
         let trimmed = text.trim_end();
         if !trimmed.is_empty() || runs.iter().any(|r| r.underline.is_some()) {
-            let line = window.text_system().shape_line(text.into(), m.font_size, &runs, Some(cw));
+            let line = window
+                .text_system()
+                .shape_line(text.into(), m.font_size, &runs, Some(cw));
             let _ = line.paint(point(origin.x, y), ch, TextAlign::Left, None, window, cx);
         }
         for (c, s, run) in wide {
-            let line = window.text_system().shape_line(s.into(), m.font_size, &[run], None);
-            let _ = line.paint(point(origin.x + cw * c as f32, y), ch, TextAlign::Left, None, window, cx);
+            let line = window
+                .text_system()
+                .shape_line(s.into(), m.font_size, &[run], None);
+            let _ = line.paint(
+                point(origin.x + cw * c as f32, y),
+                ch,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         }
     }
 }
 
 /// The overlay scrollbar (bindOverlayScrollbar): track and thumb geometry.
-fn scrollbar(bounds: Bounds<Pixels>, history: usize, rows: usize, offset: usize) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+fn scrollbar(
+    bounds: Bounds<Pixels>,
+    history: usize,
+    rows: usize,
+    offset: usize,
+) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
     if history == 0 {
         return None;
     }
@@ -1302,11 +1505,20 @@ fn scrollbar(bounds: Bounds<Pixels>, history: usize, rows: usize, offset: usize)
         size(px(10.), (bounds.size.height - px(8.)).max(px(1.))),
     );
     let total = (history + rows) as f32;
-    let thumb_h = (track.size.height * (rows as f32 / total)).max(px(24.)).min(track.size.height);
+    let thumb_h = (track.size.height * (rows as f32 / total))
+        .max(px(24.))
+        .min(track.size.height);
     let max_top = (track.size.height - thumb_h).max(px(0.));
-    let frac = if history == 0 { 1. } else { (history - offset) as f32 / history as f32 };
+    let frac = if history == 0 {
+        1.
+    } else {
+        (history - offset) as f32 / history as f32
+    };
     let top = max_top * frac;
-    let thumb = Bounds::new(point(track.left() + px(1.), track.top() + top), size(px(8.), thumb_h));
+    let thumb = Bounds::new(
+        point(track.left() + px(1.), track.top() + top),
+        size(px(8.), thumb_h),
+    );
     Some((track, thumb))
 }
 
@@ -1336,7 +1548,12 @@ impl Render for TerminalView {
         let layout = self.layout.clone();
         let m = metrics(window);
         let search = self.render_search(cx);
-        let mouse_mode = self.shared.term.lock().mode().intersects(TermMode::MOUSE_MODE);
+        let mouse_mode = self
+            .shared
+            .term
+            .lock()
+            .mode()
+            .intersects(TermMode::MOUSE_MODE);
         let over_link = self.hovered_link.is_some();
 
         let grid = canvas(
@@ -1416,7 +1633,13 @@ impl Render for TerminalView {
                                             thumb.size.height / 2.
                                         };
                                         v.scroll_drag = Some(grab);
-                                        v.scroll_to_y(ev.position.y, grab, track, thumb.size.height, cx);
+                                        v.scroll_to_y(
+                                            ev.position.y,
+                                            grab,
+                                            track,
+                                            thumb.size.height,
+                                            cx,
+                                        );
                                     });
                                     cx.stop_propagation();
                                     return;
@@ -1435,10 +1658,17 @@ impl Render for TerminalView {
                             let hovered = hitbox.is_hovered(window);
                             view.update(cx, |v, cx| {
                                 if let (Some(grab), Some((track, thumb))) = (v.scroll_drag, bar) {
-                                    v.scroll_to_y(ev.position.y, grab, track, thumb.size.height, cx);
+                                    v.scroll_to_y(
+                                        ev.position.y,
+                                        grab,
+                                        track,
+                                        thumb.size.height,
+                                        cx,
+                                    );
                                     return;
                                 }
-                                let over_track = hovered && bar.is_some_and(|(track, _)| track.contains(&ev.position));
+                                let over_track = hovered
+                                    && bar.is_some_and(|(track, _)| track.contains(&ev.position));
                                 if over_track != v.scroll_hover {
                                     v.scroll_hover = over_track;
                                     cx.notify();
@@ -1491,14 +1721,29 @@ impl Render for TerminalView {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .child(div().flex().size_full().items_start().overflow_hidden().bg(t.terminal_bg).child(grid))
+                    .child(
+                        div()
+                            .flex()
+                            .size_full()
+                            .items_start()
+                            .overflow_hidden()
+                            .bg(t.terminal_bg)
+                            .child(grid),
+                    )
                     .children(search),
             )
     }
 }
 
 impl TerminalView {
-    fn scroll_to_y(&mut self, y: Pixels, grab: Pixels, track: Bounds<Pixels>, thumb_h: Pixels, cx: &mut Context<Self>) {
+    fn scroll_to_y(
+        &mut self,
+        y: Pixels,
+        grab: Pixels,
+        track: Bounds<Pixels>,
+        thumb_h: Pixels,
+        cx: &mut Context<Self>,
+    ) {
         let max_top = (track.size.height - thumb_h).max(px(0.));
         let top = (y - track.top() - grab).clamp(px(0.), max_top);
         let mut term = self.shared.term.lock();

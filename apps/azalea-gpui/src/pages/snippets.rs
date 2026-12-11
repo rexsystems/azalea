@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use gpui::{div, prelude::*, AnyElement, ClipboardItem, Context, ElementId, Entity, IntoElement, Window};
+use gpui::{
+    div, prelude::*, AnyElement, ClipboardItem, Context, ElementId, Entity, IntoElement, Window,
+};
 use gpui_component::input::InputState;
 
 use crate::api::{self, CreateSnippetInput, Snippet};
@@ -53,7 +55,10 @@ impl AppState {
         });
         ui.reset_fields = Some((
             snippet.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
-            snippet.as_ref().map(|s| s.command.clone()).unwrap_or_default(),
+            snippet
+                .as_ref()
+                .map(|s| s.command.clone())
+                .unwrap_or_default(),
         ));
         ui.focus_name = true;
         ui.error = None;
@@ -69,8 +74,13 @@ impl AppState {
 
     fn snippet_save(&mut self, cx: &mut Context<Self>) {
         let ui = &self.pages.snippets;
-        let (Some(n), Some(c)) = (&ui.name, &ui.command) else { return };
-        let input = CreateSnippetInput { name: value(n, cx).trim().to_string(), command: value(c, cx).trim().to_string() };
+        let (Some(n), Some(c)) = (&ui.name, &ui.command) else {
+            return;
+        };
+        let input = CreateSnippetInput {
+            name: value(n, cx).trim().to_string(),
+            command: value(c, cx).trim().to_string(),
+        };
         if input.name.is_empty() || input.command.is_empty() {
             self.pages.snippets.error = Some("A snippet needs a name and a command.".into());
             cx.notify();
@@ -115,7 +125,9 @@ impl AppState {
         self.pages.snippets.copied_id = Some(id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.pages.snippets.copied_id.as_deref() == Some(id.as_str()) {
                     this.pages.snippets.copied_id = None;
@@ -127,13 +139,19 @@ impl AppState {
     }
 
     fn snippet_run(&mut self, command: String, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.active_tab().map(|t| t.id.clone()) else { return };
+        let Some(tab_id) = self.active_tab().map(|t| t.id.clone()) else {
+            return;
+        };
         crate::terminal::send_command(&tab_id, &command, "snippet", cx);
         self.select_tab(&tab_id, cx);
     }
 }
 
-fn editor(name: &Entity<InputState>, command: &Entity<InputState>, cx: &mut Context<AppState>) -> AnyElement {
+fn editor(
+    name: &Entity<InputState>,
+    command: &Entity<InputState>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     div()
         .flex()
@@ -147,16 +165,18 @@ fn editor(name: &Entity<InputState>, command: &Entity<InputState>, cx: &mut Cont
         .child(text_field(name).label("Name"))
         .child(
             div()
-                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
-                    "enter" => {
-                        cx.stop_propagation();
-                        this.snippet_save(cx);
+                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                    match ev.keystroke.key.as_str() {
+                        "enter" => {
+                            cx.stop_propagation();
+                            this.snippet_save(cx);
+                        }
+                        "escape" => {
+                            cx.stop_propagation();
+                            this.snippet_cancel(cx);
+                        }
+                        _ => {}
                     }
-                    "escape" => {
-                        cx.stop_propagation();
-                        this.snippet_cancel(cx);
-                    }
-                    _ => {}
                 }))
                 .child(text_field(command).label("Command").mono()),
         )
@@ -164,7 +184,11 @@ fn editor(name: &Entity<InputState>, command: &Entity<InputState>, cx: &mut Cont
             div()
                 .flex()
                 .gap_2()
-                .child(button("snippet-save").label("Save").on_click(cx.listener(|this, _, _, cx| this.snippet_save(cx))))
+                .child(
+                    button("snippet-save")
+                        .label("Save")
+                        .on_click(cx.listener(|this, _, _, cx| this.snippet_save(cx))),
+                )
                 .child(
                     button("snippet-cancel")
                         .secondary()
@@ -218,8 +242,20 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .child(
             div()
                 .min_w_0()
-                .child(div().text_3xl_tw().semibold().text_color(t.text).child("Snippets"))
-                .child(div().mt(r(0.375)).text_sm_tw().text_color(t.text_muted).child(subtitle)),
+                .child(
+                    div()
+                        .text_3xl_tw()
+                        .semibold()
+                        .text_color(t.text)
+                        .child("Snippets"),
+                )
+                .child(
+                    div()
+                        .mt(r(0.375))
+                        .text_sm_tw()
+                        .text_color(t.text_muted)
+                        .child(subtitle),
+                ),
         );
     if editing.is_none() {
         header = header.child(
@@ -282,7 +318,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .line_height(r(0.8125 * 1.2))
                 .medium()
                 .cursor_pointer()
-                .text_color(if danger { t.text_muted } else { t.text_secondary });
+                .text_color(if danger {
+                    t.text_muted
+                } else {
+                    t.text_secondary
+                });
             if danger {
                 d.hover(|s| s.bg(css("rgba(248, 113, 113, 0.1)")).text_color(t.danger))
             } else {
@@ -303,28 +343,45 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .tooltip(crate::ui::tooltip::text(format!("Run in {title}")))
                         .child(icon(IconName::Play).size(14.))
                         .child(div().truncate().child("Run"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.snippet_run(cmd.clone(), cx))),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.snippet_run(cmd.clone(), cx)),
+                        ),
                 );
             }
             let (s1, s2, s3) = (snippet.clone(), snippet.clone(), snippet.clone());
             actions = actions
                 .child(
                     action(format!("snippet-copy-{}", snippet.id), false)
-                        .child(icon(if copied { IconName::Check } else { IconName::Copy }).size(14.))
-                        .child(div().truncate().child(if copied { "Copied" } else { "Copy" }))
+                        .child(
+                            icon(if copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            })
+                            .size(14.),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .child(if copied { "Copied" } else { "Copy" }),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| this.snippet_copy(&s1, cx))),
                 )
                 .child(
                     action(format!("snippet-edit-{}", snippet.id), false)
                         .child(icon(IconName::Pencil).size(14.))
                         .child(div().truncate().child("Edit"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.snippet_start_edit(Some(s2.clone()), cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.snippet_start_edit(Some(s2.clone()), cx)
+                        })),
                 )
                 .child(
                     action(format!("snippet-delete-{}", snippet.id), true)
                         .tooltip(crate::ui::tooltip::text("Delete snippet"))
                         .child(icon(IconName::Trash2).size(14.))
-                        .on_click(cx.listener(move |this, _, _, cx| this.snippet_remove(s3.clone(), cx))),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.snippet_remove(s3.clone(), cx)),
+                        ),
                 );
             row.child(
                 div()
@@ -340,10 +397,19 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                             .min_w_0()
                             .flex_1()
                             .flex_basis(r(14.))
-                            .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(snippet.name.clone()))
                             .child(
                                 div()
-                                    .id(ElementId::Name(format!("snippet-cmd-{}", snippet.id).into()))
+                                    .truncate()
+                                    .text_sm_tw()
+                                    .medium()
+                                    .text_color(t.text)
+                                    .child(snippet.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Name(
+                                        format!("snippet-cmd-{}", snippet.id).into(),
+                                    ))
                                     .truncate()
                                     .mono()
                                     .text_xs_tw()
@@ -366,7 +432,14 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         );
     }
 
-    let inner = div().id("snippets-shell").flex().flex_col().pt_6().px_6().pb_6().child(column);
+    let inner = div()
+        .id("snippets-shell")
+        .flex()
+        .flex_col()
+        .pt_6()
+        .px_6()
+        .pb_6()
+        .child(column);
     div()
         .flex()
         .flex_col()

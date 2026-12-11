@@ -2,8 +2,8 @@
 //! so they take the current text color like `currentColor` did.
 
 use gpui::{
-    AnimationExt,
-    prelude::*, px, svg, App, Global, Hsla, IntoElement, RenderOnce, SharedString, Window,
+    prelude::*, px, svg, AnimationExt, App, Global, Hsla, IntoElement, RenderOnce, SharedString,
+    Window,
 };
 
 use crate::kv;
@@ -196,7 +196,15 @@ pub struct Icon {
 }
 
 pub fn icon(name: IconName) -> Icon {
-    Icon { name, size: 18.0, stroke: 1.75, color: None, spin: false, pack: None, rotate: 0.0 }
+    Icon {
+        name,
+        size: 18.0,
+        stroke: 1.75,
+        color: None,
+        spin: false,
+        pack: None,
+        rotate: 0.0,
+    }
 }
 
 impl Icon {
@@ -241,7 +249,10 @@ impl Icon {
                     s if s <= 2.6 => "@2.5".into(),
                     _ => "@2.75".into(),
                 };
-                (format!("icons/huge/{}{}.svg", self.name.file_stem(), suffix).into(), resolved)
+                (
+                    format!("icons/huge/{}{}.svg", self.name.file_stem(), suffix).into(),
+                    resolved,
+                )
             }
             IconPack::Pixelart => {
                 let snapped = if self.size <= 28.0 {
@@ -251,7 +262,10 @@ impl Icon {
                 } else {
                     ((self.size / 24.0).round() * 24.0).max(24.0)
                 };
-                (format!("icons/pixel/{}.svg", self.name.file_stem()).into(), snapped)
+                (
+                    format!("icons/pixel/{}.svg", self.name.file_stem()).into(),
+                    snapped,
+                )
             }
         }
     }
@@ -262,19 +276,28 @@ impl RenderOnce for Icon {
         let (path, size) = self.path_and_size(cx);
         // `currentColor`: the inherited text color.
         let color = self.color.unwrap_or_else(|| window.text_style().color);
-        let el = svg().path(path).size(px(size)).flex_none().text_color(color);
+        let el = svg()
+            .path(path)
+            .size(px(size))
+            .flex_none()
+            .text_color(color);
         if self.spin {
             el.with_transformation(gpui::Transformation::rotate(gpui::radians(0.)))
                 .with_animation(
                     "spin",
                     gpui::Animation::new(std::time::Duration::from_secs(1)).repeat(),
                     |svg, delta| {
-                        svg.with_transformation(gpui::Transformation::rotate(gpui::percentage(delta)))
+                        svg.with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                            delta,
+                        )))
                     },
                 )
                 .into_any_element()
         } else if self.rotate != 0.0 {
-            el.with_transformation(gpui::Transformation::rotate(gpui::radians(self.rotate.to_radians()))).into_any_element()
+            el.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                self.rotate.to_radians(),
+            )))
+            .into_any_element()
         } else {
             el.into_any_element()
         }

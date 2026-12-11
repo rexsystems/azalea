@@ -1,12 +1,12 @@
 use super::connect::{connect_chain, Chain};
 use super::manager::strict_ssh_preferences;
+use crate::host::ipc::Channel as IpcChannel;
 use crate::{models::Host, store::SharedDatabase};
 use futures_util::{stream, StreamExt};
 use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh::{client, ChannelMsg};
 use serde::Serialize;
 use std::{collections::HashMap, sync::Arc};
-use crate::host::ipc::Channel as IpcChannel;
 use tokio::sync::watch;
 
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -579,18 +579,16 @@ mod tests {
         let captured = messages.clone();
         let (cancel, cancelled) = watch::channel(false);
         let events = IpcChannel::new(move |body: BatchEvent| {
+            let event: serde_json::Value = serde_json::to_value(&body).unwrap();
+            let mut messages = captured.lock();
+            messages.push(event);
+            if messages
+                .iter()
+                .filter(|event| event["kind"] == "started")
+                .count()
+                == CONCURRENCY
             {
-                let event: serde_json::Value = serde_json::to_value(&body).unwrap();
-                let mut messages = captured.lock();
-                messages.push(event);
-                if messages
-                    .iter()
-                    .filter(|event| event["kind"] == "started")
-                    .count()
-                    == CONCURRENCY
-                {
-                    let _ = cancel.send(true);
-                }
+                let _ = cancel.send(true);
             }
         });
         tokio::time::timeout(

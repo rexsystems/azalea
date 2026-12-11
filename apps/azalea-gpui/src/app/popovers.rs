@@ -4,10 +4,14 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, rems, AnyElement, Context, ElementId, Entity, IntoElement, Window};
+use gpui::{
+    div, prelude::*, px, rems, AnyElement, Context, ElementId, Entity, IntoElement, Window,
+};
 use gpui_component::input::InputState;
 
-use crate::api::{self, CreatePortForwardInput, CreateSnippetInput, PortForward, PortForwardStatus};
+use crate::api::{
+    self, CreatePortForwardInput, CreateSnippetInput, PortForward, PortForwardStatus,
+};
 use crate::app::AppState;
 use crate::bridge;
 use crate::theme::{css, ActiveAz};
@@ -38,7 +42,12 @@ pub struct PopoverUi {
     poll_generation: u64,
 }
 
-fn small_input(state: &Entity<InputState>, mono: bool, window: &Window, cx: &mut Context<AppState>) -> gpui::Div {
+fn small_input(
+    state: &Entity<InputState>,
+    mono: bool,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> gpui::Div {
     let t = cx.az().clone();
     let _ = is_focused(state, window, cx);
     div()
@@ -52,7 +61,15 @@ fn small_input(state: &Entity<InputState>, mono: bool, window: &Window, cx: &mut
         .py_1()
         .text_xs_tw()
         .text_color(t.text)
-        .child(div().flex_1().min_w_0().h(rems(1.)).flex().items_center().child(bare_input(state, mono).text_xs_tw()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(rems(1.))
+                .flex()
+                .items_center()
+                .child(bare_input(state, mono).text_xs_tw()),
+        )
 }
 
 fn header(
@@ -81,7 +98,13 @@ fn header(
         .border_color(t.border_subtle)
         .px_3()
         .py_2()
-        .child(div().text_sm_tw().medium().text_color(t.text_secondary).child(title))
+        .child(
+            div()
+                .text_sm_tw()
+                .medium()
+                .text_color(t.text_secondary)
+                .child(title),
+        )
         .child(
             div()
                 .flex()
@@ -127,7 +150,11 @@ fn panel(id: &'static str, width: f32, cx: &mut Context<AppState>) -> gpui::Stat
         }))
 }
 
-fn save_button(id: &'static str, label: &'static str, cx: &Context<AppState>) -> gpui::Stateful<gpui::Div> {
+fn save_button(
+    id: &'static str,
+    label: &'static str,
+    cx: &Context<AppState>,
+) -> gpui::Stateful<gpui::Div> {
     let t = cx.az().clone();
     div()
         .id(id)
@@ -153,8 +180,13 @@ fn save_button(id: &'static str, label: &'static str, cx: &Context<AppState>) ->
 impl AppState {
     fn snippet_popover_submit(&mut self, cx: &mut Context<Self>) {
         let p = &self.pages.popovers;
-        let (Some(n), Some(c)) = (&p.snippet_name, &p.snippet_command) else { return };
-        let (name, command) = (value(n, cx).trim().to_string(), value(c, cx).trim().to_string());
+        let (Some(n), Some(c)) = (&p.snippet_name, &p.snippet_command) else {
+            return;
+        };
+        let (name, command) = (
+            value(n, cx).trim().to_string(),
+            value(c, cx).trim().to_string(),
+        );
         if name.is_empty() || command.is_empty() {
             return;
         }
@@ -169,10 +201,13 @@ impl AppState {
 
     fn forwards_refresh(&mut self, host_id: &str, session_id: &str, cx: &mut Context<Self>) {
         let core = bridge::core(cx);
-        self.pages.popovers.forwards = api::list_port_forwards(&core, host_id.to_string()).unwrap_or_default();
+        self.pages.popovers.forwards =
+            api::list_port_forwards(&core, host_id.to_string()).unwrap_or_default();
         let sid = session_id.to_string();
         cx.spawn(async move |this, cx| {
-            let list = bridge::run(async move { api::list_active_forwards(&core, sid).await }).await.unwrap_or_default();
+            let list = bridge::run(async move { api::list_active_forwards(&core, sid).await })
+                .await
+                .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.forwards_apply_statuses(list);
                 cx.notify();
@@ -183,8 +218,11 @@ impl AppState {
     }
 
     fn forwards_apply_statuses(&mut self, list: Vec<PortForwardStatus>) {
-        self.pages.popovers.statuses =
-            list.into_iter().filter(|s| s.state != "stopped").map(|s| (s.forward_id.clone(), s)).collect();
+        self.pages.popovers.statuses = list
+            .into_iter()
+            .filter(|s| s.state != "stopped")
+            .map(|s| (s.forward_id.clone(), s))
+            .collect();
     }
 
     /// The 1.5 s poll of `listActiveForwards` while the popover is open.
@@ -192,9 +230,13 @@ impl AppState {
         self.pages.popovers.poll_generation += 1;
         let generation = self.pages.popovers.poll_generation;
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             let alive = this
-                .update(cx, |this, _| this.forwards_open && this.pages.popovers.poll_generation == generation)
+                .update(cx, |this, _| {
+                    this.forwards_open && this.pages.popovers.poll_generation == generation
+                })
                 .unwrap_or(false);
             if !alive {
                 break;
@@ -204,7 +246,9 @@ impl AppState {
                 Err(_) => break,
             };
             let sid = session_id.clone();
-            if let Ok(list) = bridge::run(async move { api::list_active_forwards(&core, sid).await }).await {
+            if let Ok(list) =
+                bridge::run(async move { api::list_active_forwards(&core, sid).await }).await
+            {
                 let _ = this.update(cx, |this, cx| {
                     if this.pages.popovers.poll_generation == generation {
                         this.forwards_apply_statuses(list);
@@ -218,8 +262,12 @@ impl AppState {
 
     fn forwards_submit(&mut self, host_id: String, session_id: String, cx: &mut Context<Self>) {
         let p = &self.pages.popovers;
-        let (Some(l), Some(lp), Some(rh), Some(rp)) = (&p.fw_label, &p.fw_local, &p.fw_remote_host, &p.fw_remote_port)
-        else {
+        let (Some(l), Some(lp), Some(rh), Some(rp)) = (
+            &p.fw_label,
+            &p.fw_local,
+            &p.fw_remote_host,
+            &p.fw_remote_port,
+        ) else {
             return;
         };
         let lp: i64 = value(lp, cx).parse().unwrap_or(0);
@@ -229,9 +277,19 @@ impl AppState {
             return;
         }
         let label = value(l, cx).trim().to_string();
-        let label = if label.is_empty() { format!("{lp} → {remote_host}:{rp}") } else { label };
+        let label = if label.is_empty() {
+            format!("{lp} → {remote_host}:{rp}")
+        } else {
+            label
+        };
         let core = bridge::core(cx);
-        let input = CreatePortForwardInput { host_id: host_id.clone(), label, local_port: lp, remote_host, remote_port: rp };
+        let input = CreatePortForwardInput {
+            host_id: host_id.clone(),
+            label,
+            local_port: lp,
+            remote_host,
+            remote_port: rp,
+        };
         if api::create_port_forward(&core, input).is_ok() {
             self.pages.popovers.fw_reset = true;
             self.pages.popovers.forwards_adding = false;
@@ -239,7 +297,13 @@ impl AppState {
         }
     }
 
-    fn forwards_toggle(&mut self, forward: PortForward, host_id: String, session_id: String, cx: &mut Context<Self>) {
+    fn forwards_toggle(
+        &mut self,
+        forward: PortForward,
+        host_id: String,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) {
         let running = self
             .pages
             .popovers
@@ -252,15 +316,22 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let (sid, fid) = (session_id.clone(), forward.id.clone());
             let result: Result<Option<PortForwardStatus>, String> = if running {
-                bridge::run(async move { api::stop_forward(&core, sid, fid).await }).await.map(|_| None)
+                bridge::run(async move { api::stop_forward(&core, sid, fid).await })
+                    .await
+                    .map(|_| None)
             } else {
-                bridge::run(async move { api::start_forward(&core, sid, fid).await }).await.map(Some)
+                bridge::run(async move { api::start_forward(&core, sid, fid).await })
+                    .await
+                    .map(Some)
             };
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(None) => this.set_status(format!("Stopped forward {}", forward.label), cx),
                     Ok(Some(started)) => {
-                        this.pages.popovers.statuses.insert(forward.id.clone(), started);
+                        this.pages
+                            .popovers
+                            .statuses
+                            .insert(forward.id.clone(), started);
                         this.set_status(
                             format!(
                                 "Listening on 127.0.0.1:{} → {}:{}",
@@ -270,7 +341,11 @@ impl AppState {
                         );
                     }
                     Err(err) => {
-                        let message = err.strip_prefix("Error:").map(|s| s.trim_start()).unwrap_or(&err).to_string();
+                        let message = err
+                            .strip_prefix("Error:")
+                            .map(|s| s.trim_start())
+                            .unwrap_or(&err)
+                            .to_string();
                         this.pages.popovers.statuses.insert(
                             forward.id.clone(),
                             PortForwardStatus {
@@ -295,20 +370,32 @@ impl AppState {
         .detach();
     }
 
-    fn forwards_delete(&mut self, forward_id: String, host_id: String, session_id: String, cx: &mut Context<Self>) {
+    fn forwards_delete(
+        &mut self,
+        forward_id: String,
+        host_id: String,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) {
         let core = bridge::core(cx);
         let (sid, fid) = (session_id.clone(), forward_id.clone());
         let core2 = core.clone();
         cx.spawn(async move |this, cx| {
             let _ = bridge::run(async move { api::stop_forward(&core2, sid, fid).await }).await;
-            let _ = this.update(cx, |this, cx| this.forwards_refresh(&host_id, &session_id, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.forwards_refresh(&host_id, &session_id, cx)
+            });
         })
         .detach();
         let _ = api::delete_port_forward(&core, forward_id);
     }
 
     /// SnippetsPopover and ForwardsPopover.
-    pub fn render_terminal_popovers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_terminal_popovers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut out = Vec::new();
         let active = self.active_tab().cloned();
         let show_snippets = self.viewing_terminal && self.snippets_open && active.is_some();
@@ -348,13 +435,22 @@ impl AppState {
                         self.pages.popovers.statuses.insert(id.clone(), s.clone());
                     }
                 }
-                out.push(self.render_forwards_popover(tab.host_id.clone(), tab.id.clone(), window, cx));
+                out.push(self.render_forwards_popover(
+                    tab.host_id.clone(),
+                    tab.id.clone(),
+                    window,
+                    cx,
+                ));
             }
         }
         out
     }
 
-    fn render_snippets_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_snippets_popover(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = cx.az().clone();
         let name = self
             .pages
@@ -366,7 +462,9 @@ impl AppState {
             .pages
             .popovers
             .snippet_command
-            .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder("Command (e.g. df -h)")))
+            .get_or_insert_with(|| {
+                cx.new(|cx| InputState::new(window, cx).placeholder("Command (e.g. df -h)"))
+            })
             .clone();
         if std::mem::take(&mut self.pages.popovers.snippet_reset) {
             set_value(&name, "", window, cx);
@@ -401,22 +499,36 @@ impl AppState {
                     .child(small_input(&name, false, window, cx))
                     .child(
                         div()
-                            .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                                if ev.keystroke.key == "enter" {
-                                    this.snippet_popover_submit(cx);
-                                }
-                            }))
+                            .capture_key_down(cx.listener(
+                                |this, ev: &gpui::KeyDownEvent, _, cx| {
+                                    if ev.keystroke.key == "enter" {
+                                        this.snippet_popover_submit(cx);
+                                    }
+                                },
+                            ))
                             .child(small_input(&command, true, window, cx)),
                     )
                     .child(
-                        save_button("snippet-popover-save", "Save snippet", cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.snippet_popover_submit(cx))),
+                        save_button("snippet-popover-save", "Save snippet", cx).on_click(
+                            cx.listener(|this, _, _, cx| this.snippet_popover_submit(cx)),
+                        ),
                     ),
             );
         }
-        let mut list = div().id("snippets-popover-list").max_h(r(16.)).overflow_y_scroll().p(r(0.375));
+        let mut list = div()
+            .id("snippets-popover-list")
+            .max_h(r(16.))
+            .overflow_y_scroll()
+            .p(r(0.375));
         if snippets.is_empty() && !adding {
-            list = list.child(div().px_2().py_2().text_xs_tw().text_color(t.text_muted).child("No snippets yet. Use + to add one."));
+            list = list.child(
+                div()
+                    .px_2()
+                    .py_2()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child("No snippets yet. Use + to add one."),
+            );
         }
         for snippet in snippets {
             let group: gpui::SharedString = format!("snip-pop-{}", snippet.id).into();
@@ -434,13 +546,18 @@ impl AppState {
                     .hover(move |s| s.bg(t.bg_card_hover))
                     .child(
                         div()
-                            .id(ElementId::Name(format!("snip-pop-run-{}", snippet.id).into()))
+                            .id(ElementId::Name(
+                                format!("snip-pop-run-{}", snippet.id).into(),
+                            ))
                             .flex()
                             .flex_col()
                             .min_w_0()
                             .flex_1()
                             .cursor_pointer()
-                            .tooltip(crate::ui::tooltip::text(format!("Run: {}", snippet.command)))
+                            .tooltip(crate::ui::tooltip::text(format!(
+                                "Run: {}",
+                                snippet.command
+                            )))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(tab) = this.active_tab().map(|t| t.id.clone()) {
                                     crate::terminal::send_command(&tab, &cmd, "snippet", cx);
@@ -448,8 +565,22 @@ impl AppState {
                                 this.snippets_open = false;
                                 cx.notify();
                             }))
-                            .child(div().truncate().text_xs_tw().medium().text_color(t.text).child(snippet.name.clone()))
-                            .child(div().truncate().mono().text_xs_tw().text_color(t.text_muted).child(snippet.command.clone())),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs_tw()
+                                    .medium()
+                                    .text_color(t.text)
+                                    .child(snippet.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .mono()
+                                    .text_xs_tw()
+                                    .text_color(t.text_muted)
+                                    .child(snippet.command.clone()),
+                            ),
                     )
                     .child(
                         div()
@@ -461,7 +592,9 @@ impl AppState {
                     )
                     .child(
                         div()
-                            .id(ElementId::Name(format!("snip-pop-del-{}", snippet.id).into()))
+                            .id(ElementId::Name(
+                                format!("snip-pop-del-{}", snippet.id).into(),
+                            ))
                             .flex_none()
                             .rounded(r(0.25))
                             .p_1()
@@ -490,12 +623,26 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.az().clone();
-        let mk = |slot: &mut Option<Entity<InputState>>, ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            slot.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder(ph))).clone()
+        let mk = |slot: &mut Option<Entity<InputState>>,
+                  ph: &'static str,
+                  window: &mut Window,
+                  cx: &mut Context<Self>| {
+            slot.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder(ph)))
+                .clone()
         };
-        let label = mk(&mut self.pages.popovers.fw_label, "Label (optional)", window, cx);
+        let label = mk(
+            &mut self.pages.popovers.fw_label,
+            "Label (optional)",
+            window,
+            cx,
+        );
         let local = mk(&mut self.pages.popovers.fw_local, "Local port", window, cx);
-        let remote_host = mk(&mut self.pages.popovers.fw_remote_host, "Remote host", window, cx);
+        let remote_host = mk(
+            &mut self.pages.popovers.fw_remote_host,
+            "Remote host",
+            window,
+            cx,
+        );
         let remote_port = mk(&mut self.pages.popovers.fw_remote_port, "Port", window, cx);
         if std::mem::take(&mut self.pages.popovers.fw_reset) {
             set_value(&label, "", window, cx);
@@ -550,34 +697,59 @@ impl AppState {
                             .gap(r(0.375))
                             .child(small_input(&local, false, window, cx).w(r(5.)))
                             .child(div().text_xs_tw().text_color(t.text_muted).child("→"))
-                            .child(small_input(&remote_host, false, window, cx).min_w_0().flex_1())
+                            .child(
+                                small_input(&remote_host, false, window, cx)
+                                    .min_w_0()
+                                    .flex_1(),
+                            )
                             .child(small_input(&remote_port, false, window, cx).w(r(4.))),
                     )
                     .child(
-                        save_button("forward-save", "Save forward", cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.forwards_submit(h.clone(), s.clone(), cx))),
+                        save_button("forward-save", "Save forward", cx).on_click(cx.listener(
+                            move |this, _, _, cx| this.forwards_submit(h.clone(), s.clone(), cx),
+                        )),
                     ),
             );
         }
 
-        let mut list = div().id("forwards-popover-list").max_h(r(16.)).overflow_y_scroll().p(r(0.375));
+        let mut list = div()
+            .id("forwards-popover-list")
+            .max_h(r(16.))
+            .overflow_y_scroll()
+            .p(r(0.375));
         if forwards.is_empty() && !adding {
             list = list.child(
-                div().px_2().py_2().text_xs_tw().text_color(t.text_muted).child("No forwards for this host. Use + to add one."),
+                div()
+                    .px_2()
+                    .py_2()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child("No forwards for this host. Use + to add one."),
             );
         }
         for forward in forwards {
             let status = statuses.get(&forward.id).cloned();
-            let state = status.as_ref().map(|s| s.state.as_str()).unwrap_or("stopped");
+            let state = status
+                .as_ref()
+                .map(|s| s.state.as_str())
+                .unwrap_or("stopped");
             let running = state == "listening" || state == "connected";
             let failed = state == "failed";
             let busy = busy_id.as_deref() == Some(forward.id.as_str());
-            let toggle_on = running || (failed && status.as_ref().is_some_and(|s| s.error.is_some()) && busy);
+            let toggle_on =
+                running || (failed && status.as_ref().is_some_and(|s| s.error.is_some()) && busy);
             let (badge, badge_color) = match state {
                 "failed" => ("Failed".to_string(), t.danger),
                 "connected" => {
                     let n = status.as_ref().map(|s| s.connections).unwrap_or(0);
-                    (if n == 1 { "Connected · 1".into() } else { format!("Connected · {n}") }, css("#86efac"))
+                    (
+                        if n == 1 {
+                            "Connected · 1".into()
+                        } else {
+                            format!("Connected · {n}")
+                        },
+                        css("#86efac"),
+                    )
                 }
                 "listening" => ("Listening".to_string(), t.accent),
                 _ => ("Off".to_string(), t.text_muted),
@@ -596,13 +768,34 @@ impl AppState {
                         .min_w_0()
                         .items_center()
                         .gap(r(0.375))
-                        .child(div().truncate().text_xs_tw().medium().text_color(t.text).child(forward.label.clone()))
-                        .child(div().flex_none().text_xs_tw().medium().text_color(badge_color).child(badge)),
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs_tw()
+                                .medium()
+                                .text_color(t.text)
+                                .child(forward.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs_tw()
+                                .medium()
+                                .text_color(badge_color)
+                                .child(badge),
+                        ),
                 )
-                .child(div().truncate().mono().text_xs_tw().text_color(t.text_muted).child(format!(
-                    "127.0.0.1:{} → {}:{}",
-                    forward.local_port, forward.remote_host, forward.remote_port
-                )));
+                .child(
+                    div()
+                        .truncate()
+                        .mono()
+                        .text_xs_tw()
+                        .text_color(t.text_muted)
+                        .child(format!(
+                            "127.0.0.1:{} → {}:{}",
+                            forward.local_port, forward.remote_host, forward.remote_port
+                        )),
+                );
             if let Some(err) = status.as_ref().and_then(|s| s.error.clone()) {
                 text = text.child(
                     div()
@@ -642,11 +835,16 @@ impl AppState {
                             .bg(track)
                             .when(busy, |d| d.opacity(0.5))
                             .when(!busy, |d| {
-                                d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                    this.forwards_toggle(f1.clone(), h1.clone(), s1.clone(), cx)
-                                }))
+                                d.cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.forwards_toggle(f1.clone(), h1.clone(), s1.clone(), cx)
+                                    }))
                             })
-                            .tooltip(crate::ui::tooltip::text(if running { "Stop" } else { "Start" }))
+                            .tooltip(crate::ui::tooltip::text(if running {
+                                "Stop"
+                            } else {
+                                "Start"
+                            }))
                             .child(
                                 div()
                                     .absolute()

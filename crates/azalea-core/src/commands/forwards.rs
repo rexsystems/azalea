@@ -32,7 +32,10 @@ pub fn create_port_forward(
     Ok(forward)
 }
 
-pub fn delete_port_forward(db: crate::host::State<'_, SharedDatabase>, id: String) -> Result<(), String> {
+pub fn delete_port_forward(
+    db: crate::host::State<'_, SharedDatabase>,
+    id: String,
+) -> Result<(), String> {
     db.lock()
         .delete_port_forward(&id)
         .map_err(|err| err.to_string())

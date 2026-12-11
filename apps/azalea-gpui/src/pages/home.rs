@@ -23,7 +23,11 @@ pub fn matches_query(host: &Host, q: &str) -> bool {
     host.name.to_lowercase().contains(q)
         || host.hostname.to_lowercase().contains(q)
         || host.username.to_lowercase().contains(q)
-        || host.options.tags.iter().any(|t| t.to_lowercase().contains(q))
+        || host
+            .options
+            .tags
+            .iter()
+            .any(|t| t.to_lowercase().contains(q))
 }
 
 pub fn by_recency(hosts: &[Host]) -> Vec<Host> {
@@ -53,47 +57,88 @@ fn greeting() -> &'static str {
 pub fn host_menu(host: &Host, connecting: bool) -> Vec<MenuSection> {
     let mut first = Vec::new();
     let h = host.clone();
-    first.push(item("connect", "Connect", IconName::Play, move |this, _, cx| this.connect_host(h.clone(), cx)).disabled(connecting));
+    first.push(
+        item("connect", "Connect", IconName::Play, move |this, _, cx| {
+            this.connect_host(h.clone(), cx)
+        })
+        .disabled(connecting),
+    );
     if host.mac_address.as_deref().is_some_and(|m| !m.is_empty()) {
         let h = host.clone();
-        first.push(item("wake", "Wake up", IconName::Zap, move |this, _, cx| this.wake_host(&h, cx)));
+        first.push(item(
+            "wake",
+            "Wake up",
+            IconName::Zap,
+            move |this, _, cx| this.wake_host(&h, cx),
+        ));
     }
     let h = host.clone();
-    first.push(item("run-command", "Run command…", IconName::SquareTerminal, move |this, _, cx| {
-        this.run_command_on(vec![h.clone()], cx)
-    }));
+    first.push(item(
+        "run-command",
+        "Run command…",
+        IconName::SquareTerminal,
+        move |this, _, cx| this.run_command_on(vec![h.clone()], cx),
+    ));
     let h1 = host.clone();
     let h2 = host.clone();
     let h3 = host.clone();
     vec![
         MenuSection(first),
         MenuSection(vec![
-            item("edit", "Edit", IconName::Pencil, move |this, _, cx| this.open_edit_drawer(h1.clone(), cx)),
-            item("copy-ssh", "Copy SSH command", IconName::Copy, move |_, _, cx| AppState::copy_ssh_command(&h2, cx)),
+            item("edit", "Edit", IconName::Pencil, move |this, _, cx| {
+                this.open_edit_drawer(h1.clone(), cx)
+            }),
+            item(
+                "copy-ssh",
+                "Copy SSH command",
+                IconName::Copy,
+                move |_, _, cx| AppState::copy_ssh_command(&h2, cx),
+            ),
         ]),
-        MenuSection(vec![
-            item("delete", "Delete", IconName::Trash2, move |this, _, cx| this.request_delete_host(h3.clone(), cx)).danger(),
-        ]),
+        MenuSection(vec![item(
+            "delete",
+            "Delete",
+            IconName::Trash2,
+            move |this, _, cx| this.request_delete_host(h3.clone(), cx),
+        )
+        .danger()]),
     ]
 }
 
 fn page_menu() -> Vec<MenuSection> {
     vec![
         MenuSection(vec![
-            item("add-server", "New host", IconName::Plus, |this, _, cx| this.open_add_drawer(None, None, cx)),
-            item("add-group", "New group", IconName::Folder, |this, _, cx| this.add_group(cx)),
-            item("local-terminal", "Local terminal", IconName::SquareTerminal, |this, _, cx| {
-                this.open_local_terminal(cx);
+            item("add-server", "New host", IconName::Plus, |this, _, cx| {
+                this.open_add_drawer(None, None, cx)
             }),
+            item("add-group", "New group", IconName::Folder, |this, _, cx| {
+                this.add_group(cx)
+            }),
+            item(
+                "local-terminal",
+                "Local terminal",
+                IconName::SquareTerminal,
+                |this, _, cx| {
+                    this.open_local_terminal(cx);
+                },
+            ),
         ]),
-        MenuSection(vec![item("all-hosts", "All hosts", IconName::Server, |this, window, cx| {
-            this.navigate(NavPage::Hosts, window, cx)
-        })]),
+        MenuSection(vec![item(
+            "all-hosts",
+            "All hosts",
+            IconName::Server,
+            |this, window, cx| this.navigate(NavPage::Hosts, window, cx),
+        )]),
     ]
 }
 
 /// One row of a host list (`<li><button>` in HomePage).
-pub fn host_row(state: &AppState, host: &Host, index: usize, cx: &mut Context<AppState>) -> AnyElement {
+pub fn host_row(
+    state: &AppState,
+    host: &Host,
+    index: usize,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let connecting = state.connecting_host_id.as_deref() == Some(host.id.as_str());
     let hide = prefs::hide_host_addresses();
@@ -137,9 +182,11 @@ pub fn host_row(state: &AppState, host: &Host, index: usize, cx: &mut Context<Ap
                 .py_3()
                 .when(connecting, |d| d.opacity(0.5))
                 .when(!connecting, |d| {
-                    d.hover(move |s| s.bg(t.bg_card_hover)).on_click(cx.listener(move |this, _, _, cx| {
-                        this.connect_host(click_host.clone(), cx)
-                    }))
+                    d.hover(move |s| s.bg(t.bg_card_hover)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.connect_host(click_host.clone(), cx)
+                        }),
+                    )
                 })
                 .children(host_color_edge(host, cx))
                 .child(host_avatar(host, probe.as_ref(), 36., 9., cx))
@@ -147,8 +194,21 @@ pub fn host_row(state: &AppState, host: &Host, index: usize, cx: &mut Context<Ap
                     div()
                         .min_w_0()
                         .flex_1()
-                        .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(host.name.clone()))
-                        .child(div().truncate().text_xs_tw().text_color(t.text_muted).child(endpoint)),
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm_tw()
+                                .medium()
+                                .text_color(t.text)
+                                .child(host.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs_tw()
+                                .text_color(t.text_muted)
+                                .child(endpoint),
+                        ),
                 )
                 .child(
                     div()
@@ -175,7 +235,13 @@ pub fn workspaces_section(state: &AppState, cx: &mut Context<AppState>) -> AnyEl
             .justify_between()
             .gap_3()
             .px_1()
-            .child(div().text_sm_tw().medium().text_color(t.text_secondary).child("Workspaces"))
+            .child(
+                div()
+                    .text_sm_tw()
+                    .medium()
+                    .text_color(t.text_secondary)
+                    .child("Workspaces"),
+            )
             .child(
                 button("ws-save")
                     .ghost()
@@ -186,10 +252,24 @@ pub fn workspaces_section(state: &AppState, cx: &mut Context<AppState>) -> AnyEl
             ),
     );
     if let Some(err) = &state.workspaces.error {
-        section = section.child(div().mb_2().px_1().text_sm_tw().text_color(t.danger).child(err.clone()));
+        section = section.child(
+            div()
+                .mb_2()
+                .px_1()
+                .text_sm_tw()
+                .text_color(t.danger)
+                .child(err.clone()),
+        );
     }
     if busy {
-        section = section.child(div().mb_2().px_1().text_sm_tw().text_color(t.text_muted).child("Opening workspace…"));
+        section = section.child(
+            div()
+                .mb_2()
+                .px_1()
+                .text_sm_tw()
+                .text_color(t.text_muted)
+                .child("Opening workspace…"),
+        );
     }
     if items.is_empty() {
         return section
@@ -202,94 +282,129 @@ pub fn workspaces_section(state: &AppState, cx: &mut Context<AppState>) -> AnyEl
             )
             .into_any_element();
     }
-    let mut list = div().overflow_hidden().rounded_xl_tw().border_1().border_color(t.border_subtle).bg(t.bg_panel);
+    let mut list = div()
+        .overflow_hidden()
+        .rounded_xl_tw()
+        .border_1()
+        .border_color(t.border_subtle)
+        .bg(t.bg_panel);
     for (index, ws) in items.into_iter().enumerate() {
         let (w1, w2, w3, w4) = (ws.clone(), ws.clone(), ws.clone(), ws.clone());
         let n = ws.tabs.len();
-        list = list.child(
-            div()
-                .id(ElementId::Name(format!("ws-{}", ws.id).into()))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .px_3p5()
-                .py_2p5()
-                .when(index > 0, |d| d.border_t_1().border_color(t.border_subtle))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                        let (a, b, c) = (w4.clone(), w4.clone(), w4.clone());
-                        let busy = this.workspaces.busy;
-                        this.open_menu(
-                            ev.position,
-                            vec![
-                                MenuSection(vec![
-                                    item("open", "Open", IconName::Play, move |this, w, cx| this.open_workspace(a.clone(), w, cx)).disabled(busy),
-                                    item("rename", "Rename", IconName::Pencil, move |this, _, cx| this.rename_workspace(b.clone(), cx)).disabled(busy),
-                                ]),
-                                MenuSection(vec![item("delete", "Delete", IconName::Trash2, move |this, _, cx| {
-                                    this.delete_workspace(c.clone(), cx)
-                                })
-                                .danger()
-                                .disabled(busy)]),
-                            ],
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex_basis(px(160.))
-                        .child(div().text_sm_tw().medium().text_color(t.text).child(ws.name.clone()))
-                        .child(
-                            div()
-                                .text_xs_tw()
-                                .text_color(t.text_muted)
-                                .child(format!("{n} {}", if n == 1 { "tab" } else { "tabs" })),
-                        ),
-                )
-                .child(
-                    button(ElementId::Name(format!("ws-open-{}", ws.id).into()))
-                        .secondary()
-                        .sm()
-                        .disabled(busy)
-                        .label("Open")
-                        .on_click(cx.listener(move |this, _, w, cx| this.open_workspace(w1.clone(), w, cx))),
-                )
-                .child(
-                    button(ElementId::Name(format!("ws-rename-{}", ws.id).into()))
-                        .ghost()
-                        .sm()
-                        .disabled(busy)
-                        .label("Rename")
-                        .on_click(cx.listener(move |this, _, _, cx| this.rename_workspace(w2.clone(), cx))),
-                )
-                .child(
-                    button(ElementId::Name(format!("ws-delete-{}", ws.id).into()))
-                        .ghost()
-                        .sm()
-                        .disabled(busy)
-                        .label("Delete")
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete_workspace(w3.clone(), cx))),
-                ),
-        );
+        list =
+            list.child(
+                div()
+                    .id(ElementId::Name(format!("ws-{}", ws.id).into()))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_3p5()
+                    .py_2p5()
+                    .when(index > 0, |d| d.border_t_1().border_color(t.border_subtle))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            let (a, b, c) = (w4.clone(), w4.clone(), w4.clone());
+                            let busy = this.workspaces.busy;
+                            this.open_menu(
+                                ev.position,
+                                vec![
+                                    MenuSection(vec![
+                                        item("open", "Open", IconName::Play, move |this, w, cx| {
+                                            this.open_workspace(a.clone(), w, cx)
+                                        })
+                                        .disabled(busy),
+                                        item(
+                                            "rename",
+                                            "Rename",
+                                            IconName::Pencil,
+                                            move |this, _, cx| this.rename_workspace(b.clone(), cx),
+                                        )
+                                        .disabled(busy),
+                                    ]),
+                                    MenuSection(vec![item(
+                                        "delete",
+                                        "Delete",
+                                        IconName::Trash2,
+                                        move |this, _, cx| this.delete_workspace(c.clone(), cx),
+                                    )
+                                    .danger()
+                                    .disabled(busy)]),
+                                ],
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex_basis(px(160.))
+                            .child(
+                                div()
+                                    .text_sm_tw()
+                                    .medium()
+                                    .text_color(t.text)
+                                    .child(ws.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs_tw()
+                                    .text_color(t.text_muted)
+                                    .child(format!("{n} {}", if n == 1 { "tab" } else { "tabs" })),
+                            ),
+                    )
+                    .child(
+                        button(ElementId::Name(format!("ws-open-{}", ws.id).into()))
+                            .secondary()
+                            .sm()
+                            .disabled(busy)
+                            .label("Open")
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.open_workspace(w1.clone(), w, cx)
+                            })),
+                    )
+                    .child(
+                        button(ElementId::Name(format!("ws-rename-{}", ws.id).into()))
+                            .ghost()
+                            .sm()
+                            .disabled(busy)
+                            .label("Rename")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.rename_workspace(w2.clone(), cx)
+                            })),
+                    )
+                    .child(
+                        button(ElementId::Name(format!("ws-delete-{}", ws.id).into()))
+                            .ghost()
+                            .sm()
+                            .disabled(busy)
+                            .label("Delete")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_workspace(w3.clone(), cx)
+                            })),
+                    ),
+            );
     }
     section.child(list).into_any_element()
 }
 
 pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
     let t = cx.az().clone();
-    let search = keyed_input("home-search", window, cx, |s| s.placeholder("Find a host or type ssh user@hostname…"));
+    let search = keyed_input("home-search", window, cx, |s| {
+        s.placeholder("Find a host or type ssh user@hostname…")
+    });
     let query = value(&search, cx);
     let trimmed = query.trim().to_lowercase();
     let searching = !trimmed.is_empty();
     let sorted = by_recency(&state.hosts);
     let shown: Vec<Host> = if searching {
-        sorted.into_iter().filter(|h| matches_query(h, &trimmed)).collect()
+        sorted
+            .into_iter()
+            .filter(|h| matches_query(h, &trimmed))
+            .collect()
     } else {
         sorted.into_iter().take(RECENT_LIMIT).collect()
     };
@@ -298,9 +413,19 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     let subtitle = if host_count == 0 {
         "Add an SSH host to get started.".to_string()
     } else if open_sessions > 0 {
-        format!("{open_sessions} open {}", if open_sessions == 1 { "session" } else { "sessions" })
+        format!(
+            "{open_sessions} open {}",
+            if open_sessions == 1 {
+                "session"
+            } else {
+                "sessions"
+            }
+        )
     } else {
-        format!("{host_count} saved {}", if host_count == 1 { "host" } else { "hosts" })
+        format!(
+            "{host_count} saved {}",
+            if host_count == 1 { "host" } else { "hosts" }
+        )
     };
     let (primary_bg, primary_hover, primary_fg) = home_action_primary(cx);
 
@@ -315,8 +440,20 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .child(
             div()
                 .min_w_0()
-                .child(div().text_3xl_tw().semibold().text_color(t.text).child(greeting()))
-                .child(div().mt(crate::ui::r(0.375)).text_sm_tw().text_color(t.text_muted).child(subtitle)),
+                .child(
+                    div()
+                        .text_3xl_tw()
+                        .semibold()
+                        .text_color(t.text)
+                        .child(greeting()),
+                )
+                .child(
+                    div()
+                        .mt(crate::ui::r(0.375))
+                        .text_sm_tw()
+                        .text_color(t.text_muted)
+                        .child(subtitle),
+                ),
         )
         .child(
             div()
@@ -358,7 +495,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .bg(primary_bg)
                         .text_color(primary_fg)
                         .hover(move |s| s.bg(primary_hover))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)),
+                        )
                         .child(icon(IconName::Plus).size(16.))
                         .child("New host"),
                 ),
@@ -372,29 +511,35 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .mb_6()
         .flex_none()
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-            match ev.keystroke.key.as_str() {
-                "enter" => {
-                    let q = value(&search_state, cx);
-                    let trimmed = q.trim().to_lowercase();
-                    if trimmed.is_empty() {
-                        return;
+        .capture_key_down(
+            cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                match ev.keystroke.key.as_str() {
+                    "enter" => {
+                        let q = value(&search_state, cx);
+                        let trimmed = q.trim().to_lowercase();
+                        if trimmed.is_empty() {
+                            return;
+                        }
+                        let matches: Vec<Host> = this
+                            .hosts
+                            .iter()
+                            .filter(|h| matches_query(h, &trimmed))
+                            .cloned()
+                            .collect();
+                        if matches.len() == 1 {
+                            this.connect_host(matches[0].clone(), cx);
+                        } else if matches.is_empty() {
+                            this.quick_connect(&q, cx);
+                        }
+                        cx.stop_propagation();
                     }
-                    let matches: Vec<Host> =
-                        this.hosts.iter().filter(|h| matches_query(h, &trimmed)).cloned().collect();
-                    if matches.len() == 1 {
-                        this.connect_host(matches[0].clone(), cx);
-                    } else if matches.is_empty() {
-                        this.quick_connect(&q, cx);
+                    "escape" => {
+                        crate::ui::field::set_value(&search_state, "", window, cx);
                     }
-                    cx.stop_propagation();
+                    _ => {}
                 }
-                "escape" => {
-                    crate::ui::field::set_value(&search_state, "", window, cx);
-                }
-                _ => {}
-            }
-        }))
+            }),
+        )
         .child(
             div()
                 .flex()
@@ -420,7 +565,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .text_color(t.text_muted)
                         .child(icon(IconName::Search).size(17.)),
                 )
-                .child(crate::ui::field::input_slot(bare_input(&search, false).text_sm_tw())),
+                .child(crate::ui::field::input_slot(
+                    bare_input(&search, false).text_sm_tw(),
+                )),
         );
     let _ = placeholder_color(cx);
 
@@ -436,7 +583,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .text_sm_tw()
                 .medium()
                 .text_color(t.text_secondary)
-                .child(if searching { "Matching hosts" } else { "Recent" }),
+                .child(if searching {
+                    "Matching hosts"
+                } else {
+                    "Recent"
+                }),
         );
     if !searching && host_count > RECENT_LIMIT {
         list_header = list_header.child(
@@ -445,7 +596,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .text_sm_tw()
                 .medium()
                 .text_color(t.text_secondary)
-                .on_click(cx.listener(|this, _, window, cx| this.navigate(NavPage::Hosts, window, cx)))
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.navigate(NavPage::Hosts, window, cx)),
+                )
                 .child(format!("All {host_count} hosts")),
         );
     }
@@ -467,7 +620,12 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             })
             .into_any_element()
     } else {
-        let mut ul = div().overflow_hidden().rounded_xl_tw().border_1().border_color(t.border_subtle).bg(t.bg_panel);
+        let mut ul = div()
+            .overflow_hidden()
+            .rounded_xl_tw()
+            .border_1()
+            .border_color(t.border_subtle)
+            .bg(t.bg_panel);
         for (i, host) in shown.iter().enumerate() {
             ul = ul.child(host_row(state, host, i, cx));
         }
@@ -484,7 +642,14 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .child(workspaces)
         .child(div().child(list_header).child(list));
 
-    let inner = div().id("home-scroll").flex().flex_col().px_6().pt_6().pb_6().child(content);
+    let inner = div()
+        .id("home-scroll")
+        .flex()
+        .flex_col()
+        .px_6()
+        .pt_6()
+        .pb_6()
+        .child(content);
     div()
         .id("home-page")
         .flex()
@@ -495,8 +660,14 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .bg(t.bg_base)
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.open_menu(ev.position, page_menu(), cx)),
+            cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                this.open_menu(ev.position, page_menu(), cx)
+            }),
         )
-        .child(crate::ui::scroll::vscroll("home-scroll-area", inner, window, cx).flex_1().size_full())
+        .child(
+            crate::ui::scroll::vscroll("home-scroll-area", inner, window, cx)
+                .flex_1()
+                .size_full(),
+        )
         .into_any_element()
 }

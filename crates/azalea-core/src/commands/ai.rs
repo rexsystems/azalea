@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::commands::accounts::SharedAccountRegistry;
+use crate::host::ipc::Channel;
+use crate::host::{AppHandle, State};
 use crate::store::accounts::AccountKind;
 use crate::sync::SharedSyncState;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use crate::host::ipc::Channel;
-use crate::host::{AppHandle, State};
 
 use crate::keys::{
     ai_api_key_present as key_present, delete_ai_api_key as key_delete, get_ai_api_key,

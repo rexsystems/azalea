@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use chrono::{Datelike, Local, TimeZone};
-use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, Entity, IntoElement, MouseButton, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, Entity, IntoElement,
+    MouseButton, Window,
+};
 use gpui_component::input::InputState;
 
 use crate::api::{self, ActivityEntry, ActivityQuery, Host};
@@ -32,7 +35,11 @@ enum Filter {
 
 const FILTERS: &[(Filter, &str, &[&str])] = &[
     (Filter::All, "All", &[]),
-    (Filter::Connections, "Connections", &["connect", "connect_failed", "disconnect"]),
+    (
+        Filter::Connections,
+        "Connections",
+        &["connect", "connect_failed", "disconnect"],
+    ),
     (Filter::Commands, "Commands", &["command"]),
     (Filter::Files, "Files", &["file"]),
 ];
@@ -71,7 +78,9 @@ fn format_duration(seconds: i64) -> String {
 }
 
 fn day_label(at: i64) -> String {
-    let Some(date) = Local.timestamp_opt(at, 0).single() else { return String::new() };
+    let Some(date) = Local.timestamp_opt(at, 0).single() else {
+        return String::new();
+    };
     let today = Local::now().date_naive();
     let d = date.date_naive();
     if d == today {
@@ -88,11 +97,19 @@ fn day_label(at: i64) -> String {
 }
 
 fn time_label(at: i64) -> String {
-    Local.timestamp_opt(at, 0).single().map(|d| d.format("%I:%M %p").to_string()).unwrap_or_default()
+    Local
+        .timestamp_opt(at, 0)
+        .single()
+        .map(|d| d.format("%I:%M %p").to_string())
+        .unwrap_or_default()
 }
 
 fn full_time(at: i64) -> String {
-    Local.timestamp_opt(at, 0).single().map(|d| d.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string()).unwrap_or_default()
+    Local
+        .timestamp_opt(at, 0)
+        .single()
+        .map(|d| d.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string())
+        .unwrap_or_default()
 }
 
 fn summary(entry: &ActivityEntry) -> String {
@@ -108,7 +125,10 @@ fn summary(entry: &ActivityEntry) -> String {
 
 fn is_failure(entry: &ActivityEntry) -> bool {
     entry.kind == "connect_failed"
-        || entry.status.as_deref().is_some_and(|s| s.starts_with("failed") || s == "error")
+        || entry
+            .status
+            .as_deref()
+            .is_some_and(|s| s.starts_with("failed") || s == "error")
 }
 
 fn kind_icon(entry: &ActivityEntry, cx: &Context<AppState>) -> AnyElement {
@@ -120,7 +140,11 @@ fn kind_icon(entry: &ActivityEntry, cx: &Context<AppState>) -> AnyElement {
     };
     div()
         .flex_none()
-        .text_color(if is_failure(entry) { t.danger } else { t.text_muted })
+        .text_color(if is_failure(entry) {
+            t.danger
+        } else {
+            t.text_muted
+        })
         .child(icon(name).size(15.))
         .into_any_element()
 }
@@ -130,8 +154,14 @@ fn last_connection_text(entry: &ActivityEntry) -> String {
         "connect_failed" => format!("Failed {}", format_relative_time(entry.at)),
         "connect" => format!("Connected {}", format_relative_time(entry.at)),
         _ => {
-            let length = entry.duration_secs.map(|d| format!(" for {}", format_duration(d))).unwrap_or_default();
-            format!("Connected{length}, ended {}", format_relative_time(entry.at))
+            let length = entry
+                .duration_secs
+                .map(|d| format!(" for {}", format_duration(d)))
+                .unwrap_or_default();
+            format!(
+                "Connected{length}, ended {}",
+                format_relative_time(entry.at)
+            )
         }
     }
 }
@@ -170,7 +200,11 @@ impl AppState {
         let ui = &mut self.pages.logs;
         ui.loading = true;
         ui.error = None;
-        let kinds = FILTERS.iter().find(|f| f.0 == ui.filter).map(|f| f.2).unwrap_or(&[]);
+        let kinds = FILTERS
+            .iter()
+            .find(|f| f.0 == ui.filter)
+            .map(|f| f.2)
+            .unwrap_or(&[]);
         let query = ActivityQuery {
             kinds: kinds.iter().map(|k| k.to_string()).collect(),
             host_id: (!ui.host_id.is_empty()).then(|| ui.host_id.clone()),
@@ -197,7 +231,11 @@ impl AppState {
     fn logs_load_recent(&mut self, cx: &mut Context<Self>) {
         let core = bridge::core(cx);
         let query = ActivityQuery {
-            kinds: vec!["connect".into(), "connect_failed".into(), "disconnect".into()],
+            kinds: vec![
+                "connect".into(),
+                "connect_failed".into(),
+                "disconnect".into(),
+            ],
             limit: Some(300),
             ..Default::default()
         };
@@ -216,7 +254,9 @@ impl AppState {
             return;
         }
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(200)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.pages.logs.generation == generation {
                     this.logs_load(None, cx);
@@ -251,19 +291,31 @@ fn entry_menu(entry: &ActivityEntry, host: Option<Host>) -> Vec<MenuSection> {
     let detail = entry.detail.clone();
     let mut items = vec![item(
         "copy",
-        if entry.kind == "command" { "Copy command" } else { "Copy text" },
+        if entry.kind == "command" {
+            "Copy command"
+        } else {
+            "Copy text"
+        },
         IconName::Copy,
         move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(detail.clone())),
     )];
     if let Some(host) = host {
         let (h1, id) = (host.clone(), host.id.clone());
-        items.push(item("connect", format!("Connect to {}", host.name), IconName::Play, move |this, _, cx| {
-            this.connect_host(h1.clone(), cx)
-        }));
-        items.push(item("filter-host", "Only this host", IconName::Server, move |this, _, cx| {
-            this.pages.logs.host_id = id.clone();
-            this.logs_schedule_load(false, cx);
-        }));
+        items.push(item(
+            "connect",
+            format!("Connect to {}", host.name),
+            IconName::Play,
+            move |this, _, cx| this.connect_host(h1.clone(), cx),
+        ));
+        items.push(item(
+            "filter-host",
+            "Only this host",
+            IconName::Server,
+            move |this, _, cx| {
+                this.pages.logs.host_id = id.clone();
+                this.logs_schedule_load(false, cx);
+            },
+        ));
     }
     vec![MenuSection(items)]
 }
@@ -274,7 +326,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         .pages
         .logs
         .search
-        .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder("Search commands, files, errors")))
+        .get_or_insert_with(|| {
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search commands, files, errors"))
+        })
         .clone();
     if !state.pages.logs.loaded_once {
         state.pages.logs.loaded_once = true;
@@ -397,7 +451,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .border_color(t.border_subtle)
                 .when(!no_bottom, |d| d.border_b_1())
                 .when(sm && i % 2 == 0, |d| d.border_r_1())
-                .when(host.is_some(), |d| d.cursor_pointer().hover(move |s| s.bg(t.bg_card_hover)))
+                .when(host.is_some(), |d| {
+                    d.cursor_pointer().hover(move |s| s.bg(t.bg_card_hover))
+                })
                 .tooltip(crate::ui::tooltip::text(match &host {
                     Some(h) => format!("Connect to {}", h.name),
                     None => "This host was deleted".to_string(),
@@ -410,7 +466,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                        let host = this.hosts.iter().find(|h| Some(&h.id) == entry_c.host_id.as_ref()).cloned();
+                        let host = this
+                            .hosts
+                            .iter()
+                            .find(|h| Some(&h.id) == entry_c.host_id.as_ref())
+                            .cloned();
                         this.open_menu(ev.position, entry_menu(&entry_c, host), cx);
                     }),
                 )
@@ -419,12 +479,23 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     div()
                         .min_w_0()
                         .flex_1()
-                        .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(name))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm_tw()
+                                .medium()
+                                .text_color(t.text)
+                                .child(name),
+                        )
                         .child(
                             div()
                                 .truncate()
                                 .text_xs_tw()
-                                .text_color(if entry.kind == "connect_failed" { t.danger } else { t.text_muted })
+                                .text_color(if entry.kind == "connect_failed" {
+                                    t.danger
+                                } else {
+                                    t.text_muted
+                                })
                                 .child(last_connection_text(entry)),
                         ),
                 )
@@ -440,7 +511,13 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     div()
                         .flex()
                         .child(div().flex_1().min_w_0().flex().child(a))
-                        .child(div().flex_1().min_w_0().flex().when_some(b, |d, b| d.child(b))),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .when_some(b, |d, b| d.child(b)),
+                        ),
                 );
             }
             div().flex().flex_col().children(rows).into_any_element()
@@ -450,7 +527,15 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         column = column.child(
             div()
                 .mb_8()
-                .child(div().mb_2().px_1().text_sm_tw().medium().text_color(t.text_secondary).child("Last connections"))
+                .child(
+                    div()
+                        .mb_2()
+                        .px_1()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text_secondary)
+                        .child("Last connections"),
+                )
                 .child(
                     div()
                         .overflow_hidden()
@@ -526,7 +611,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .medium()
                 .cursor_pointer()
                 .when(selected, |d| d.bg(t.nav_active).text_color(t.text))
-                .when(!selected, |d| d.text_color(t.text_muted).hover(move |s| s.bg(t.bg_card_hover)))
+                .when(!selected, |d| {
+                    d.text_color(t.text_muted)
+                        .hover(move |s| s.bg(t.bg_card_hover))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.pages.logs.filter != f {
                         this.pages.logs.filter = f;
@@ -537,18 +625,26 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         }));
 
     let mut host_opts = vec![opt("", "All hosts").icon(IconName::Server)];
-    host_opts.extend(state.hosts.iter().map(|h| opt(h.id.clone(), h.name.clone()).icon(IconName::Server)));
-    let host_select = div().when(md, |d| d.w(r(13.))).when(!md, |d| d.w_full()).child(
-        select("logs-host", ui.host_id.clone(), host_opts).on_change({
-            let view = cx.entity();
-            move |v, _, cx| {
-                view.update(cx, |this, cx| {
-                    this.pages.logs.host_id = v.to_string();
-                    this.logs_schedule_load(false, cx);
-                })
-            }
-        }),
+    host_opts.extend(
+        state
+            .hosts
+            .iter()
+            .map(|h| opt(h.id.clone(), h.name.clone()).icon(IconName::Server)),
     );
+    let host_select = div()
+        .when(md, |d| d.w(r(13.)))
+        .when(!md, |d| d.w_full())
+        .child(
+            select("logs-host", ui.host_id.clone(), host_opts).on_change({
+                let view = cx.entity();
+                move |v, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.pages.logs.host_id = v.to_string();
+                        this.logs_schedule_load(false, cx);
+                    })
+                }
+            }),
+        );
 
     column = column.child(
         div()
@@ -588,7 +684,14 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     }
 
     if let Some(err) = ui.error.clone() {
-        column = column.child(div().mb_4().px_1().text_sm_tw().text_color(t.danger).child(err));
+        column = column.child(
+            div()
+                .mb_4()
+                .px_1()
+                .text_sm_tw()
+                .text_color(t.danger)
+                .child(err),
+        );
     }
 
     if !ui.loading && ui.entries.is_empty() {
@@ -613,7 +716,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     } else {
         for (label, items) in days {
             let rows = items.iter().enumerate().map(|(index, entry)| {
-                let host_name = entry.host_name.clone().unwrap_or_else(|| "Unknown host".into());
+                let host_name = entry
+                    .host_name
+                    .clone()
+                    .unwrap_or_else(|| "Unknown host".into());
                 let mut meta = Vec::new();
                 if let Some(src) = &entry.source {
                     meta.push(source_label(src));
@@ -624,17 +730,33 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 let entry_c = entry.clone();
                 let mut text_col = div().min_w_0().flex_1();
                 if !sm {
-                    text_col = text_col.child(div().truncate().text_xs_tw().text_color(t.text_secondary).child(host_name.clone()));
+                    text_col = text_col.child(
+                        div()
+                            .truncate()
+                            .text_xs_tw()
+                            .text_color(t.text_secondary)
+                            .child(host_name.clone()),
+                    );
                 }
                 text_col = text_col.child(
                     div()
                         .text_sm_tw()
                         .when(entry.kind == "command", |d| d.mono())
-                        .text_color(if entry.kind == "connect_failed" { t.danger } else { t.text })
+                        .text_color(if entry.kind == "connect_failed" {
+                            t.danger
+                        } else {
+                            t.text
+                        })
                         .child(summary(entry)),
                 );
                 if !meta.is_empty() {
-                    text_col = text_col.child(div().mt(r(0.125)).text_xs_tw().text_color(t.text_muted).child(meta.join(" · ")));
+                    text_col = text_col.child(
+                        div()
+                            .mt(r(0.125))
+                            .text_xs_tw()
+                            .text_color(t.text_muted)
+                            .child(meta.join(" · ")),
+                    );
                 }
                 div()
                     .id(ElementId::Name(format!("logs-row-{}", entry.id).into()))
@@ -647,7 +769,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            let host = this.hosts.iter().find(|h| Some(&h.id) == entry_c.host_id.as_ref()).cloned();
+                            let host = this
+                                .hosts
+                                .iter()
+                                .find(|h| Some(&h.id) == entry_c.host_id.as_ref())
+                                .cloned();
                             this.open_menu(ev.position, entry_menu(&entry_c, host), cx);
                         }),
                     )
@@ -663,7 +789,13 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                             .tooltip(crate::ui::tooltip::text(full_time(entry.at)))
                             .child(time_label(entry.at)),
                     )
-                    .child(div().flex_none().w(r(1.25)).pt(r(0.125)).child(kind_icon(entry, cx)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(r(1.25))
+                            .pt(r(0.125))
+                            .child(kind_icon(entry, cx)),
+                    )
                     .when(sm, |d| {
                         d.child(
                             div()
@@ -673,7 +805,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                                 .truncate()
                                 .text_sm_tw()
                                 .text_color(t.text_secondary)
-                                .when_some(entry.host_name.clone(), |d, n| d.tooltip(crate::ui::tooltip::text(n)))
+                                .when_some(entry.host_name.clone(), |d, n| {
+                                    d.tooltip(crate::ui::tooltip::text(n))
+                                })
                                 .child(host_name.clone()),
                         )
                     })
@@ -682,7 +816,15 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             column = column.child(
                 div()
                     .mb_6()
-                    .child(div().mb_2().px_1().text_sm_tw().medium().text_color(t.text_secondary).child(label))
+                    .child(
+                        div()
+                            .mb_2()
+                            .px_1()
+                            .text_sm_tw()
+                            .medium()
+                            .text_color(t.text_secondary)
+                            .child(label),
+                    )
                     .child(
                         div()
                             .overflow_hidden()
@@ -715,14 +857,23 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     .when(!loading, |d| {
                         d.cursor_pointer()
                             .hover(move |s| s.bg(t.bg_card_hover))
-                            .on_click(cx.listener(move |this, _, _, cx| this.logs_load(last_id, cx)))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.logs_load(last_id, cx)),
+                            )
                     })
                     .child(if loading { "Loading…" } else { "Show older" }),
             ),
         );
     }
 
-    let inner = div().id("logs-shell").flex().flex_col().pt_6().px_6().pb_6().child(column);
+    let inner = div()
+        .id("logs-shell")
+        .flex()
+        .flex_col()
+        .pt_6()
+        .px_6()
+        .pb_6()
+        .child(column);
     div()
         .flex()
         .flex_col()
