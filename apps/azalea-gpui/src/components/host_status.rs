@@ -117,18 +117,6 @@ fn os_colors(key: &str) -> (Hsla, Hsla) {
         .unwrap_or((css("#1a1a1e"), css("#8e8e93")))
 }
 
-/// `hostConnectAccent`: OS brand color, or the muted text color.
-pub fn host_connect_accent(os_id: Option<&str>, cx: &App) -> Hsla {
-    match resolve_os(os_id) {
-        Some(key) => OS_KEYS
-            .iter()
-            .find(|(k, _, _)| *k == key)
-            .map(|(_, _, a)| css(a))
-            .unwrap_or(cx.az().text_muted),
-        None => cx.az().text_muted,
-    }
-}
-
 /// `HostOsIcon`: the brand-tinted tile with the OS logo, or a help icon.
 pub fn host_os_icon(os_id: Option<&str>, size: f32, rounded: f32, cx: &App) -> AnyElement {
     let t = cx.az();

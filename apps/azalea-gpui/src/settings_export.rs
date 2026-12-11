@@ -2,9 +2,9 @@
 //! settings that go into backups and the synced vault.
 
 use gpui::App;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-use crate::{custom_css, kv, prefs, theme};
+use crate::{custom_css, prefs, theme};
 
 
 /// collectAppSettings

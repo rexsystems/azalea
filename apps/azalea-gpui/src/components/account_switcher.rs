@@ -7,10 +7,6 @@ use crate::theme::{css, ActiveAz};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::Tw;
 
-pub fn is_personal_cloud(kind: &AccountKind) -> bool {
-    kind.is_personal_cloud()
-}
-
 pub fn email_initials(email: &str) -> String {
     let local = email.trim().split('@').next().unwrap_or("");
     let cleaned: String = local.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
@@ -113,10 +109,6 @@ impl SwitcherView<'_> {
 
 pub fn warning_color() -> gpui::Hsla {
     css("#d97706")
-}
-
-pub fn label(text: impl Into<SharedString>) -> SharedString {
-    text.into()
 }
 
 fn kind_label(kind: &AccountKind) -> &'static str {

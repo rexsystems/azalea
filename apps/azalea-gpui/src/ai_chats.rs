@@ -458,12 +458,6 @@ pub enum PendingAction {
 }
 
 impl PendingAction {
-    pub fn key(&self) -> String {
-        match self {
-            PendingAction::Shell { command } => format!("shell:{command}"),
-            PendingAction::Write { path, content } => format!("write:{path}\n{content}"),
-        }
-    }
 }
 
 fn is_shell_fence(header: &str) -> bool {

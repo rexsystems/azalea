@@ -69,10 +69,6 @@ impl PendingPrompt {
         self.confirm_label = Some(l.into());
         self
     }
-    pub fn password(mut self) -> Self {
-        self.password = true;
-        self
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,7 +217,6 @@ pub struct AppState {
     pub command_palette_open: bool,
     pub batch_hosts: Option<Vec<Host>>,
     pub backup_busy: bool,
-    pub search_query: String,
     pub context_menu: Option<OpenMenu>,
     pub probe_state: ProbeState,
     pub workspaces: crate::app::workspaces::WorkspacesState,
@@ -293,7 +288,6 @@ impl AppState {
             command_palette_open: false,
             batch_hosts: None,
             backup_busy: false,
-            search_query: String::new(),
             context_menu: None,
             probe_state: ProbeState::default(),
             workspaces: Default::default(),

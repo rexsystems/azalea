@@ -917,7 +917,6 @@ impl AppState {
 
         let ui = &self.ai_panel;
         let view = ui.view;
-        let busy = ui.busy;
 
         let header_btn = |id: &'static str, name: IconName, title: &'static str, active: bool| {
             div()
@@ -1800,7 +1799,7 @@ impl AppState {
         input_text: &str,
         prefs: &ai::AiPrefs,
         model_options: &[(String, String)],
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.az().clone();

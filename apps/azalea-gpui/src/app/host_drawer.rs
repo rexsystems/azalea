@@ -6,7 +6,7 @@ use gpui_component::input::{InputState, Textarea, TextareaState};
 
 use super::state::AppState;
 use crate::theme::{mix, ActiveAz};
-use crate::ui::field::{bare_input, input_slot, is_focused, set_value, text_field, value};
+use crate::ui::field::{bare_input, is_focused, set_value, text_field, value};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::{r, Tw};
 use crate::ui::{button, checkbox, drawer, opt, select};

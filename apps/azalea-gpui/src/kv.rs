@@ -50,10 +50,6 @@ pub fn remove(key: &str) {
     }
 }
 
-pub fn keys() -> Vec<String> {
-    store().map.lock().keys().cloned().collect()
-}
-
 pub fn get_json<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     get(key).and_then(|raw| serde_json::from_str(&raw).ok())
 }

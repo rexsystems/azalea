@@ -233,15 +233,3 @@ pub fn anchored_at(position: Point<Pixels>, content: impl IntoElement) -> AnyEle
         .with_priority(3)
         .into_any_element()
 }
-
-/// The panel style of menus (`rounded-lg border shadow-xl bg-panel`).
-pub fn menu_panel(cx: &App) -> gpui::Div {
-    let t = cx.az();
-    div()
-        .rounded_lg_tw()
-        .border_1()
-        .border_color(t.border)
-        .bg(t.bg_panel)
-        .shadow(shadow_xl(cx))
-        .py_1()
-}

@@ -53,9 +53,6 @@ pub trait Tw: Styled + Sized {
     fn semibold(self) -> Self {
         self.font_weight(FontWeight::SEMIBOLD)
     }
-    fn bold_tw(self) -> Self {
-        self.font_weight(FontWeight::BOLD)
-    }
     fn mono(self) -> Self {
         self.font_family("JetBrains Mono")
     }

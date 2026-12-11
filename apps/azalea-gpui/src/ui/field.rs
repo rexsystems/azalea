@@ -11,18 +11,6 @@ use crate::theme::{with_alpha, ActiveAz};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::Tw;
 
-/// A single-line text state with the placeholder and value set.
-pub fn input_state(
-    window: &mut Window,
-    cx: &mut App,
-    placeholder: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-) -> Entity<InputState> {
-    let placeholder = placeholder.into();
-    let value = value.into();
-    cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value))
-}
-
 pub fn password_state(
     window: &mut Window,
     cx: &mut App,
@@ -50,6 +38,8 @@ pub fn is_focused(state: &Entity<InputState>, window: &Window, cx: &App) -> bool
     state.read(cx).focus_handle(cx).is_focused(window)
 }
 
+/// Input.tsx's full prop set is kept even where no screen uses it yet.
+#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq)]
 pub enum FieldSize {
     /// `px-3.5 py-3 text-sm` (Input.tsx).
@@ -83,6 +73,7 @@ pub fn text_field(state: &Entity<InputState>) -> TextField {
     }
 }
 
+#[allow(dead_code)]
 impl TextField {
     pub fn label(mut self, l: impl Into<SharedString>) -> Self {
         self.label = Some(l.into());

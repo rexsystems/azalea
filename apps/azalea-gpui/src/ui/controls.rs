@@ -110,11 +110,6 @@ impl Button {
         self.flex_1 = true;
         self
     }
-    /// `!p-1.5` style overrides: uniform padding in rem.
-    pub fn pad(mut self, rem: f32) -> Self {
-        self.pad_override = Some(rem);
-        self
-    }
     /// Gap between children in rem (`!gap-2.5`).
     pub fn gap_rem(mut self, rem: f32) -> Self {
         self.gap_override = Some(rem);

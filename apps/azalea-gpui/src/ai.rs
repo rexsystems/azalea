@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::App;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::{bridge, kv};
@@ -287,17 +287,6 @@ pub fn resolve_provider_base_url(provider_id: &str, region: &str, custom_base_ur
 const ASKED_KEY: &str = "azalea-ai-asked";
 const ENABLED_KEY: &str = "azalea-ai-enabled";
 const PREFS_KEY: &str = "azalea-ai-prefs";
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderSetting {
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub custom_base_url: Option<String>,
-    #[serde(default)]
-    pub region: Option<String>,
-}
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

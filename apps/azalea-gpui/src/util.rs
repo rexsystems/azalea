@@ -138,21 +138,6 @@ pub fn parse_quick_connect(input: &str) -> HostFormInitial {
     }
 }
 
-pub fn format_host_address(username: &str, hostname: &str, port: i64) -> String {
-    let suffix = if port == 22 { String::new() } else { format!(":{port}") };
-    format!("{username}@{hostname}{suffix}")
-}
-
-pub fn host_initials(name: &str) -> String {
-    let parts: Vec<&str> = name.split_whitespace().collect();
-    if parts.len() >= 2 {
-        let a = parts[0].chars().next().unwrap_or_default();
-        let b = parts[1].chars().next().unwrap_or_default();
-        return format!("{a}{b}").to_uppercase();
-    }
-    name.chars().take(2).collect::<String>().to_uppercase()
-}
-
 pub fn filename_to_key_name(path: &str) -> String {
     path.rsplit(['/', '\\'])
         .next()

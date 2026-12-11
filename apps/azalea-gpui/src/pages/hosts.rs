@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     canvas, div, point, AnimationExt, prelude::*, px, relative, AnyElement, BoxShadow, Context, ElementId, Entity,
-    FocusHandle, IntoElement, MouseButton, Pixels, SharedString, Window,
+    FocusHandle, IntoElement, MouseButton, SharedString, Window,
 };
 use gpui_component::input::InputState;
 

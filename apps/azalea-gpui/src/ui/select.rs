@@ -30,10 +30,6 @@ impl SelectOption {
         self.icon = Some(i);
         self
     }
-    pub fn swatch(mut self, c: Hsla) -> Self {
-        self.swatch = Some(c);
-        self
-    }
 }
 
 type OnChange = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;

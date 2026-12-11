@@ -43,10 +43,6 @@ pub fn slider(id: impl Into<ElementId>, value: f32, min: f32, max: f32) -> Slide
 }
 
 impl Slider {
-    pub fn step(mut self, step: f32) -> Self {
-        self.step = step;
-        self
-    }
     pub fn format(mut self, f: impl Fn(f32) -> String + 'static) -> Self {
         self.format = Box::new(f);
         self

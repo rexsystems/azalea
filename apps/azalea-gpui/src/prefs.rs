@@ -171,10 +171,6 @@ pub fn set_auto_sync(enabled: bool) {
 pub fn gravatar_enabled() -> bool {
     kv::get_flag("azalea-gravatar-enabled")
 }
-pub fn set_gravatar_enabled(enabled: bool, cx: &mut App) {
-    kv::set_flag("azalea-gravatar-enabled", enabled);
-    cx.refresh_windows();
-}
 
 /// When on, host cards show username only (no hostname/IP).
 pub fn hide_host_addresses() -> bool {

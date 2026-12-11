@@ -7,7 +7,7 @@ pub mod logs;
 pub mod settings;
 pub mod snippets;
 
-use gpui::{div, prelude::*, AnyElement, Context, IntoElement, Window};
+use gpui::{div, AnyElement, Context, IntoElement, Window};
 
 use crate::app::AppState;
 
@@ -70,8 +70,4 @@ pub fn render_nav_page(state: &mut AppState, window: &mut Window, cx: &mut Conte
         NavPage::Logs => logs::render(state, window, cx),
         NavPage::Settings => div().into_any_element(),
     }
-}
-
-fn placeholder(name: &str, _cx: &mut Context<AppState>) -> AnyElement {
-    div().p_6().child(name.to_string()).into_any_element()
 }

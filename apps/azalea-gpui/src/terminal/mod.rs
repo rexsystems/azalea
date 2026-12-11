@@ -25,7 +25,7 @@ use alacritty_terminal::{
     vte::ansi::{Processor, Rgb, StdSyncHandler},
 };
 use futures::{channel::mpsc, StreamExt};
-use gpui::{App, AppContext, ClipboardItem, Context, Entity};
+use gpui::{App, AppContext, ClipboardItem, Context};
 use parking_lot::Mutex;
 
 pub use view::TerminalView;
@@ -387,7 +387,4 @@ impl AppState {
         }
     }
 
-    pub fn terminal_view(&self, id: &str) -> Option<Entity<TerminalView>> {
-        self.terminal_views.get(id).cloned()
-    }
 }

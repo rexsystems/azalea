@@ -3,7 +3,7 @@
 //! Every component reads colors from [`Tokens`] through `cx.az()`, the same way
 //! the web front end reads CSS variables such as `var(--bg-panel)`.
 
-use gpui::{App, Global, Hsla, Rgba, Window};
+use gpui::{App, Global, Hsla, Rgba};
 
 use crate::kv;
 
@@ -75,9 +75,6 @@ impl ThemeId {
         matches!(self, ThemeId::White | ThemeId::Snow | ThemeId::Pearl)
     }
 
-    pub fn name(self) -> &'static str {
-        THEMES.iter().find(|t| t.id == self).map(|t| t.name).unwrap_or("Noir")
-    }
 }
 
 const THEME_KEY: &str = "azalea-theme";
@@ -106,7 +103,9 @@ pub struct Tokens {
     pub accent_fg: Hsla,
     pub nav_active: Hsla,
     pub terminal_bg: Hsla,
-    /// `--shadow`: only the light themes set one.
+    /// `--shadow`: only the light themes set one. Kept with the theme
+    /// tables, though no element uses it (nor did the web).
+    #[allow(dead_code)]
     pub shadow: Option<(f32, f32, Hsla)>,
     pub host_red: Hsla,
     pub host_orange: Hsla,
@@ -507,12 +506,6 @@ pub fn white() -> Hsla {
 
 pub fn black() -> Hsla {
     rgba8(0, 0, 0, 1.)
-}
-
-/// Re-applies the theme when the window appears; gpui-component's theme can
-/// follow the system appearance on its own, which Azalea never does.
-pub fn on_window(_window: &mut Window, cx: &mut App) {
-    sync_component_theme(cx);
 }
 
 /// `.home-action-primary`: background, hover background and text color.

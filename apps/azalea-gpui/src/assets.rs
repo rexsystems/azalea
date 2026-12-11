@@ -33,10 +33,6 @@ impl AssetSource for Assets {
     }
 }
 
-pub fn exists(path: &str) -> bool {
-    ASSETS.get_file(path).is_some()
-}
-
 pub fn bytes(path: &str) -> Option<&'static [u8]> {
     ASSETS.get_file(path).map(|f| f.contents())
 }

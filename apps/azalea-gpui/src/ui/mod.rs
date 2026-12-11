@@ -13,8 +13,7 @@ pub mod style;
 pub mod tooltip;
 
 pub use controls::*;
-pub use field::*;
 pub use icon::{icon, IconName};
 pub use overlay::*;
-pub use select::{opt, select, SelectOption};
+pub use select::{opt, select};
 pub use style::{r, rpx, Tw};
