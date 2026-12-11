@@ -33,6 +33,17 @@ pub struct SnippetsUi {
     reset_fields: Option<(String, String)>,
 }
 
+impl SnippetsUi {
+    /// SnippetsPage's editor lives in component state, so leaving the page closes it.
+    pub fn reset(&mut self) {
+        if self.editing.is_some() || self.error.is_some() {
+            self.editing = None;
+            self.error = None;
+            self.reset_fields = Some((String::new(), String::new()));
+        }
+    }
+}
+
 impl AppState {
     fn snippet_start_edit(&mut self, snippet: Option<Snippet>, cx: &mut Context<Self>) {
         let ui = &mut self.pages.snippets;

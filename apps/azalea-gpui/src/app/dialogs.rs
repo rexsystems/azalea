@@ -17,6 +17,12 @@ pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Contex
     }
     let hosts_shown = state.nav_page == crate::pages::NavPage::Hosts
         || (state.nav_page == crate::pages::NavPage::Home && crate::prefs::layout() == crate::prefs::LayoutId::Columns);
+    if state.nav_page != crate::pages::NavPage::Logs && state.pages.logs.is_loaded() {
+        state.pages.logs.reset();
+    }
+    if state.nav_page != crate::pages::NavPage::Snippets {
+        state.pages.snippets.reset();
+    }
     if !hosts_shown {
         state.pages.hosts.close_transient();
     } else if let Some(el) = crate::pages::hosts::render_select_group(state, cx) {

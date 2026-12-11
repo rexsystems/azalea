@@ -64,6 +64,12 @@ pub fn list_keys(app: &AppHandle) -> R<Vec<SshKeyRecord>> {
 pub fn private_key_present(id: String) -> R<bool> {
     c::keys::private_key_present(id)
 }
+pub fn list_activity(app: &AppHandle, query: ActivityQuery) -> R<Vec<ActivityEntry>> {
+    azalea_core::activity::list_activity(db(app), query)
+}
+pub fn clear_activity(app: &AppHandle) -> R<()> {
+    azalea_core::activity::clear_activity(db(app))
+}
 pub fn list_snippets(app: &AppHandle) -> R<Vec<Snippet>> {
     c::snippets::list_snippets(db(app))
 }
