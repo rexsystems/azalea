@@ -179,6 +179,12 @@ impl AppState {
                         cx.stop_propagation();
                         f(this, window, cx)
                     }))
+                    // `data-azalea-popover-trigger`: the popovers ignore a press here.
+                    .when(title == "Port forwarding" || title == "Snippets" || title == "AI", |d| {
+                        d.on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                            this.pages.popovers.trigger_hovered = *hovered;
+                        }))
+                    })
                     .child(icon(name).size(15.))
                     .into_any_element()
             })

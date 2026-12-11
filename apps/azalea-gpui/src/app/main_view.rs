@@ -315,11 +315,6 @@ impl AppState {
         self.render_connection_screen_impl(id, window, cx)
     }
 
-    /// SnippetsPopover and ForwardsPopover.
-    pub fn render_terminal_popovers(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
-        Vec::new()
-    }
-
     /// FileBrowserPanel and AiPanel beside the panes.
     pub fn render_terminal_side_panels(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()

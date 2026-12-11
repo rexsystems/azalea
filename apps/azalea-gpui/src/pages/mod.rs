@@ -32,6 +32,7 @@ pub struct Pages {
     pub hosts: hosts::HostsUi,
     pub snippets: snippets::SnippetsUi,
     pub logs: logs::LogsUi,
+    pub popovers: crate::app::popovers::PopoverUi,
     pub keys_clear_name: bool,
     pub keys_clear_passphrase: bool,
     pub keys_focus_passphrase: bool,

@@ -70,6 +70,24 @@ pub fn list_activity(app: &AppHandle, query: ActivityQuery) -> R<Vec<ActivityEnt
 pub fn clear_activity(app: &AppHandle) -> R<()> {
     azalea_core::activity::clear_activity(db(app))
 }
+pub fn list_port_forwards(app: &AppHandle, host_id: String) -> R<Vec<PortForward>> {
+    c::forwards::list_port_forwards(db(app), Some(host_id))
+}
+pub fn create_port_forward(app: &AppHandle, input: CreatePortForwardInput) -> R<PortForward> {
+    c::forwards::create_port_forward(db(app), input)
+}
+pub fn delete_port_forward(app: &AppHandle, id: String) -> R<()> {
+    c::forwards::delete_port_forward(db(app), id)
+}
+pub async fn start_forward(app: &AppHandle, session_id: String, forward_id: String) -> R<PortForwardStatus> {
+    c::forwards::start_forward(app.clone(), db(app), sessions(app), session_id, forward_id).await
+}
+pub async fn stop_forward(app: &AppHandle, session_id: String, forward_id: String) -> R<()> {
+    c::forwards::stop_forward(app.clone(), sessions(app), session_id, forward_id).await
+}
+pub async fn list_active_forwards(app: &AppHandle, session_id: String) -> R<Vec<PortForwardStatus>> {
+    c::forwards::list_active_forwards(sessions(app), session_id).await
+}
 pub fn list_snippets(app: &AppHandle) -> R<Vec<Snippet>> {
     c::snippets::list_snippets(db(app))
 }
