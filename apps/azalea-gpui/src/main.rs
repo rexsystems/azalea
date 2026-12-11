@@ -69,7 +69,7 @@ fn main() {
 
 fn on_shell_message(msg: ShellMsg, cx: &mut App) {
     match msg {
-        ShellMsg::Emit(..) => {}
+        ShellMsg::Emit(..) | ShellMsg::TermDirty(..) | ShellMsg::TermEvent(..) => {}
         ShellMsg::ShowMain => app::show_main_window(cx),
         ShellMsg::Exit(code) => {
             app::before_quit(cx);

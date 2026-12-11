@@ -163,3 +163,7 @@ pub fn respond_host_key(session_id: String, accept: bool) -> R<()> {
 pub fn respond_auth_prompt(session_id: String, answers: Option<Vec<String>>) -> R<()> {
     c::known_hosts::respond_auth_prompt(session_id, answers)
 }
+
+pub async fn log_session_command(app: &AppHandle, session_id: String, command: String, source: String) -> R<()> {
+    azalea_core::activity::log_session_command(db(app), sessions(app), session_id, command, source).await
+}

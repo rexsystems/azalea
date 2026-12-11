@@ -22,14 +22,37 @@ pub enum ShellMsg {
     ShowMain,
     Exit(i32),
     SetTray(bool, String),
+    /// New output was fed into a terminal; repaint it.
+    TermDirty(String),
+    /// Something a terminal asked for (a reply to the host, a clipboard copy).
+    TermEvent(String, alacritty_terminal::event::Event),
 }
 
 struct GpuiBackend {
     tx: mpsc::UnboundedSender<ShellMsg>,
 }
 
+static SHELL_TX: std::sync::OnceLock<mpsc::UnboundedSender<ShellMsg>> = std::sync::OnceLock::new();
+
+/// Sends a message to the UI thread from any thread.
+pub fn send_shell(msg: ShellMsg) {
+    if let Some(tx) = SHELL_TX.get() {
+        let _ = tx.unbounded_send(msg);
+    }
+}
+
 impl HostBackend for GpuiBackend {
     fn emit(&self, event: &str, payload: Value) {
+        // Output goes straight into the terminal on this thread; the UI only
+        // hears that it has something new to paint.
+        if event == "terminal-output" {
+            if let (Some(id), Some(data)) = (payload["session_id"].as_str(), payload["data"].as_str()) {
+                if crate::terminal::feed(id, &crate::util::b64_decode(data)) {
+                    let _ = self.tx.unbounded_send(ShellMsg::TermDirty(id.to_string()));
+                }
+            }
+            return;
+        }
         let _ = self.tx.unbounded_send(ShellMsg::Emit(event.to_string(), payload));
     }
     fn show_main_window(&self) {
@@ -110,12 +133,15 @@ pub type ShellHandler = Box<dyn Fn(ShellMsg, &mut App)>;
 /// Installs the GPUI backend and starts pumping its messages.
 pub fn install(app: &AppHandle, cx: &mut App, on_shell: ShellHandler) {
     let (tx, mut rx) = mpsc::unbounded();
+    let _ = SHELL_TX.set(tx.clone());
     app.set_backend(Arc::new(GpuiBackend { tx }));
     cx.set_global(Core { app: app.clone() });
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(msg) = rx.next().await {
             let _ = cx.update(|cx| match msg {
                 ShellMsg::Emit(event, payload) => dispatch(&event, &payload, cx),
+                ShellMsg::TermDirty(id) => crate::terminal::on_dirty(&id, cx),
+                ShellMsg::TermEvent(id, ev) => crate::terminal::on_event(&id, ev, cx),
                 other => on_shell(other, cx),
             });
         }

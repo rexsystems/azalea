@@ -525,3 +525,8 @@ pub fn home_action_primary(cx: &App) -> (Hsla, Hsla, Hsla) {
         _ => (mix(t.accent, black(), 0.78), mix(t.accent, black(), 0.90), t.accent_fg),
     }
 }
+
+/// `document.documentElement.dataset.theme`.
+pub fn current_theme_id(cx: &App) -> ThemeId {
+    cx.global::<AzTheme>().id
+}

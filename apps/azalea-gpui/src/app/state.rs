@@ -222,6 +222,7 @@ pub struct AppState {
     pub account_panel_open: bool,
     pub pages: pages::Pages,
     pub listeners: Vec<Listen>,
+    pub terminal_views: HashMap<String, gpui::Entity<crate::terminal::TerminalView>>,
 }
 
 impl AppState {
@@ -286,6 +287,7 @@ impl AppState {
             account_panel_open: false,
             pages,
             listeners: Vec::new(),
+            terminal_views: HashMap::new(),
         };
         state.sync_nav();
         state.refresh_all(cx);

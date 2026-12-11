@@ -1,12 +1,220 @@
-//! The terminal view (Terminal.tsx) on alacritty_terminal.
+//! The terminal (Terminal.tsx and lib/terminalInput.ts) on alacritty_terminal.
+//!
+//! Output from the backend is parsed on the backend thread, straight into the
+//! session's [`Term`]; the UI thread only hears that a terminal has something
+//! new to paint. Each tab owns a [`TerminalView`] that draws the grid and turns
+//! keys and mouse input into bytes for the session.
 
-use gpui::Context;
+mod keys;
+mod palette;
+mod view;
+
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
+};
+
+use alacritty_terminal::{
+    event::{Event, EventListener},
+    grid::Dimensions,
+    index::{Column, Line},
+    term::{cell::Flags, Config, Term, TermMode},
+    vte::ansi::{Processor, Rgb, StdSyncHandler},
+};
+use futures::{channel::mpsc, StreamExt};
+use gpui::{App, AppContext, ClipboardItem, Context, Entity};
 use parking_lot::Mutex;
 
-use crate::app::AppState;
+pub use view::TerminalView;
+
+use crate::{api, app::AppState, bridge, kv};
+
+/// xterm's `scrollback: 8000`.
+const SCROLLBACK: usize = 8000;
+
+// ---------- sizes ----------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct GridSize {
+    pub cols: usize,
+    pub rows: usize,
+}
+
+impl Dimensions for GridSize {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
+// ---------- the shared terminal ----------
+
+/// Forwards what the terminal asks for (replies to the host, clipboard copies)
+/// to the UI thread.
+#[derive(Clone)]
+pub struct Listener {
+    id: String,
+}
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        match event {
+            Event::PtyWrite(_) | Event::ClipboardStore(..) | Event::ColorRequest(..) => {
+                bridge::send_shell(bridge::ShellMsg::TermEvent(self.id.clone(), event));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub struct TermShared {
+    pub term: Mutex<Term<Listener>>,
+    parser: Mutex<Processor<StdSyncHandler>>,
+    dirty: AtomicBool,
+    /// The xterm palette is read once, when the terminal is created.
+    pub theme: String,
+}
+
+static TERMS: OnceLock<Mutex<HashMap<String, Arc<TermShared>>>> = OnceLock::new();
+
+fn terms() -> &'static Mutex<HashMap<String, Arc<TermShared>>> {
+    TERMS.get_or_init(Default::default)
+}
+
+pub fn shared(id: &str) -> Option<Arc<TermShared>> {
+    terms().lock().get(id).cloned()
+}
+
+fn create(id: &str, theme: &str) -> Arc<TermShared> {
+    let config = Config { scrolling_history: SCROLLBACK, ..Default::default() };
+    let term = Term::new(config, &GridSize { cols: 80, rows: 24 }, Listener { id: id.to_string() });
+    let shared = Arc::new(TermShared {
+        term: Mutex::new(term),
+        parser: Mutex::new(Processor::new()),
+        dirty: AtomicBool::new(false),
+        theme: theme.to_string(),
+    });
+    terms().lock().insert(id.to_string(), shared.clone());
+    shared
+}
+
+fn remove(id: &str) {
+    terms().lock().remove(id);
+}
+
+// ---------- AI context ----------
+
+/// terminalContextRef in App.tsx: the last 8000 characters each session printed.
+static CONTEXT: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn context_map() -> &'static Mutex<HashMap<String, String>> {
+    CONTEXT.get_or_init(Default::default)
+}
+
+pub fn terminal_context(id: &str) -> String {
+    context_map().lock().get(id).cloned().unwrap_or_default()
+}
+
+fn push_context(id: &str, bytes: &[u8]) {
+    let chunk = String::from_utf8_lossy(bytes);
+    let mut map = context_map().lock();
+    let entry = map.entry(id.to_string()).or_default();
+    entry.push_str(&chunk);
+    let count = entry.chars().count();
+    if count > 8000 {
+        let cut = entry.char_indices().nth(count - 8000).map(|(i, _)| i).unwrap_or(0);
+        entry.drain(..cut);
+    }
+}
+
+// ---------- output ----------
+
+/// Feeds backend output into the session's terminal. Runs on the backend
+/// thread. Returns true when the UI should be told to repaint.
+pub fn feed(id: &str, bytes: &[u8]) -> bool {
+    push_context(id, bytes);
+    let Some(shared) = shared(id) else { return false };
+    {
+        let mut parser = shared.parser.lock();
+        let mut term = shared.term.lock();
+        parser.advance(&mut *term, bytes);
+    }
+    !shared.dirty.swap(true, Ordering::AcqRel)
+}
+
+thread_local! {
+    static VIEWS: std::cell::RefCell<HashMap<String, gpui::WeakEntity<TerminalView>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+pub fn on_dirty(id: &str, cx: &mut App) {
+    if let Some(shared) = shared(id) {
+        shared.dirty.store(false, Ordering::Release);
+    }
+    let view = VIEWS.with(|v| v.borrow().get(id).cloned());
+    if let Some(view) = view.and_then(|v| v.upgrade()) {
+        view.update(cx, |view, cx| view.on_output(cx));
+    }
+}
+
+pub fn on_event(id: &str, event: Event, cx: &mut App) {
+    match event {
+        Event::PtyWrite(text) => write_raw(id, text.as_bytes(), cx),
+        Event::ClipboardStore(_, text) => {
+            // parseOsc52: an empty copy is ignored.
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        }
+        Event::ColorRequest(index, format) => {
+            let Some(shared) = shared(id) else { return };
+            let rgb = rgb_of(view::palette_color(&shared.theme, index, cx));
+            let reply = format(rgb);
+            write_raw(id, reply.as_bytes(), cx);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn rgb_of(c: gpui::Hsla) -> Rgb {
+    let r = c.to_rgb();
+    Rgb { r: (r.r * 255.).round() as u8, g: (r.g * 255.).round() as u8, b: (r.b * 255.).round() as u8 }
+}
+
+// ---------- input ----------
+
+/// Writes go out one after another, in the order they were typed.
+static WRITER: OnceLock<mpsc::UnboundedSender<(String, String)>> = OnceLock::new();
+
+fn writer(cx: &App) -> &'static mpsc::UnboundedSender<(String, String)> {
+    WRITER.get_or_init(|| {
+        let (tx, mut rx) = mpsc::unbounded::<(String, String)>();
+        let core = bridge::core(cx);
+        azalea_core::host::async_runtime::spawn(async move {
+            while let Some((id, data)) = rx.next().await {
+                let _ = api::write_terminal(&core, id, data).await;
+            }
+        });
+        tx
+    })
+}
+
+/// `api.writeTerminal` for one session.
+pub fn write_raw(id: &str, bytes: &[u8], cx: &App) {
+    let _ = writer(cx).unbounded_send((id.to_string(), crate::util::b64(bytes)));
+}
 
 static BROADCAST: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// setBroadcastTargets
 pub fn set_broadcast_targets(ids: Vec<String>) {
     *BROADCAST.lock() = ids;
 }
@@ -15,8 +223,170 @@ pub fn broadcast_targets() -> Vec<String> {
     BROADCAST.lock().clone()
 }
 
+/// sendTerminalInput: writes typed input to the session, and to the others
+/// when broadcasting.
+pub fn send_input(id: &str, data: &[u8], cx: &App) {
+    write_raw(id, data, cx);
+    let targets = broadcast_targets();
+    if !targets.iter().any(|t| t == id) {
+        return;
+    }
+    for target in targets.iter().filter(|t| t.as_str() != id) {
+        write_raw(target, data, cx);
+    }
+}
+
+/// getStoredLogTyped
+pub fn log_typed() -> bool {
+    kv::get("azalea-log-typed-commands").as_deref() != Some("0")
+}
+
+/// sendCommandToTerminal in App.tsx: runs a command and logs it.
+pub fn send_command(id: &str, command: &str, source: &str, cx: &App) {
+    write_raw(id, format!("{command}\n").as_bytes(), cx);
+    if log_typed() {
+        log_command(id, command, source, cx);
+    }
+}
+
+/// insertTextToTerminal in App.tsx.
+pub fn insert_text(id: &str, text: &str, cx: &App) {
+    write_raw(id, text.as_bytes(), cx);
+}
+
+pub fn log_command(id: &str, command: &str, source: &str, cx: &App) {
+    let core = bridge::core(cx);
+    let (id, command, source) = (id.to_string(), command.to_string(), source.to_string());
+    azalea_core::host::async_runtime::spawn(async move {
+        let _ = api::log_session_command(&core, id, command, source).await;
+    });
+}
+
+// ---------- typed command log ----------
+
+pub(crate) fn row_text(term: &Term<Listener>, line: Line, trim: bool) -> String {
+    let grid = term.grid();
+    let row = &grid[line];
+    let mut s = String::new();
+    for col in 0..term.columns() {
+        let cell = &row[Column(col)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        s.push(cell.c);
+        if let Some(extra) = cell.zerowidth() {
+            s.extend(extra);
+        }
+    }
+    if trim {
+        s.truncate(s.trim_end().len());
+    }
+    s
+}
+
+/// The logical line under the cursor, joining soft-wrapped rows.
+fn cursor_line(term: &Term<Listener>) -> String {
+    let mut line = term.grid().cursor.point.line;
+    let top = Line(-(term.grid().history_size() as i32));
+    let mut parts = vec![row_text(term, line, true)];
+    while line > top {
+        let prev = Line(line.0 - 1);
+        let grid = term.grid();
+        let last = &grid[prev][Column(term.columns() - 1)];
+        if !last.flags.contains(Flags::WRAPLINE) {
+            break;
+        }
+        parts.insert(0, row_text(term, prev, true));
+        line = prev;
+    }
+    parts.concat()
+}
+
+/// createCommandRecorder: the prompt is captured at the first keystroke; at
+/// Enter, whatever the shell echoed after it is the command.
+#[derive(Default)]
+pub struct CommandRecorder {
+    prompt: Option<String>,
+}
+
+impl CommandRecorder {
+    pub fn record(&mut self, term: &Term<Listener>, data: &str) -> Option<String> {
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            self.prompt = None;
+            return None;
+        }
+        if data == "\x03" || data == "\x04" {
+            self.prompt = None;
+            return None;
+        }
+        let enter = data.contains('\r');
+        let Some(captured) = self.prompt.take() else {
+            if enter {
+                return None;
+            }
+            let cursor = term.grid().cursor.point;
+            let line = row_text(term, cursor.line, false);
+            let prompt: String = line.chars().take(cursor.column.0).collect();
+            self.prompt = Some(prompt);
+            return None;
+        };
+        if !enter {
+            self.prompt = Some(captured);
+            return None;
+        }
+        let line = cursor_line(term);
+        let rest = line.strip_prefix(captured.as_str())?;
+        let command = rest.trim();
+        (!command.is_empty()).then(|| command.to_string())
+    }
+}
+
+// ---------- AppState hooks ----------
+
 impl AppState {
-    pub fn ensure_terminal(&mut self, _id: &str, _local: bool, _cx: &mut Context<Self>) {}
-    pub fn drop_terminal(&mut self, _id: &str, _cx: &mut Context<Self>) {}
-    pub fn focus_active_terminal(&mut self, _cx: &mut Context<Self>) {}
+    /// Mounts a terminal for a tab (TerminalView's mount effect).
+    pub fn ensure_terminal(&mut self, id: &str, local: bool, cx: &mut Context<Self>) {
+        if self.terminal_views.contains_key(id) {
+            return;
+        }
+        let theme = crate::theme::current_theme_id(cx).as_str().to_string();
+        let shared = shared(id).unwrap_or_else(|| create(id, &theme));
+        let id_owned = id.to_string();
+        let view = cx.new(|cx| TerminalView::new(id_owned, shared, local, cx));
+        VIEWS.with(|v| v.borrow_mut().insert(id.to_string(), view.downgrade()));
+        let id_owned = id.to_string();
+        cx.subscribe(&view, move |this, _, event: &view::TerminalEvent, cx| match event {
+            view::TerminalEvent::Status(status, error) => {
+                this.on_terminal_view_status(&id_owned, status, error.clone(), cx)
+            }
+            view::TerminalEvent::Activate => {
+                if this.active_tab_id.as_deref() != Some(id_owned.as_str()) {
+                    this.active_tab_id = Some(id_owned.clone());
+                    this.after_view_change(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        self.terminal_views.insert(id.to_string(), view);
+    }
+
+    /// The terminal's unmount: dispose of it.
+    pub fn drop_terminal(&mut self, id: &str, _cx: &mut Context<Self>) {
+        self.terminal_views.remove(id);
+        VIEWS.with(|v| v.borrow_mut().remove(id));
+        remove(id);
+    }
+
+    /// `term.focus()` on the active terminal, on its next frame.
+    pub fn focus_active_terminal(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.active_tab_id.clone() else { return };
+        if let Some(view) = self.terminal_views.get(&id) {
+            view.update(cx, |view, cx| view.request_focus(cx));
+        }
+    }
+
+    pub fn terminal_view(&self, id: &str) -> Option<Entity<TerminalView>> {
+        self.terminal_views.get(id).cloned()
+    }
 }

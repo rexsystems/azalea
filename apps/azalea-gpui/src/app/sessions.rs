@@ -443,7 +443,17 @@ impl AppState {
                 let _ = weak.update(cx, |this, cx| f(this, &payload, cx));
             })
         };
-        self.listeners.push(on("terminal-status", |this, p, cx| this.on_terminal_status(p, cx)));
+        self.listeners.push(on("terminal-status", |this, p, cx| {
+            this.on_terminal_status(p, cx);
+            // The terminal's own listener (handleTerminalStatusChange) runs after App's.
+            if let Some(id) = p["session_id"].as_str() {
+                if this.terminal_views.contains_key(id) {
+                    let status = p["status"].as_str().unwrap_or("").to_string();
+                    let error = p["error"].as_str().map(str::to_string);
+                    this.on_terminal_view_status(id, &status, error, cx);
+                }
+            }
+        }));
         self.listeners.push(on("connection-log", |this, p, cx| {
             let (Some(id), Some(msg)) = (p["session_id"].as_str(), p["message"].as_str()) else { return };
             if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) {
