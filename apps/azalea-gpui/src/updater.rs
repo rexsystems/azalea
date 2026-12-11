@@ -8,7 +8,9 @@
 //! patches `__TAURI_BUNDLE_TYPE` in each package so the app knows whether it
 //! was installed from a deb, rpm, AppImage, NSIS or MSI package.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_os = "windows"))]
+use std::path::PathBuf;
 
 const ENDPOINTS: &[&str] = &[
     "https://updates.azalea.rexsystems.me/latest.json",
