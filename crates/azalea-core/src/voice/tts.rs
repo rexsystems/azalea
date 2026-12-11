@@ -374,7 +374,7 @@ fn extract_archive(archive: &Path, dest: &Path) -> anyhow::Result<()> {
         if !status.success() {
             anyhow::bail!("Could not unpack the Piper download.");
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -421,6 +421,8 @@ fn play_wav(path: &Path, stop: &AtomicBool) -> anyhow::Result<()> {
     Ok(())
 }
 
+// Each platform block returns early; the final None is for other systems.
+#[allow(unreachable_code)]
 fn play_command(path: &Path) -> Option<Command> {
     #[cfg(target_os = "windows")]
     {

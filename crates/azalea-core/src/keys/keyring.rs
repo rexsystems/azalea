@@ -72,6 +72,7 @@ fn legacy_host_password_path(host_id: &str) -> anyhow::Result<PathBuf> {
     Ok(passwords_dir()?.join(safe_id(host_id)?))
 }
 
+#[cfg_attr(not(unix), allow(unused_variables))]
 fn restrict_private_file(path: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {

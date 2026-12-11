@@ -561,6 +561,8 @@ fn valid_model(path: &PathBuf) -> bool {
     hex::encode(hash.finalize()) == MODEL_HASH
 }
 
+// Each platform block returns early; the final None is for other systems.
+#[allow(unreachable_code)]
 fn speech_command() -> Option<Command> {
     #[cfg(target_os = "windows")]
     {

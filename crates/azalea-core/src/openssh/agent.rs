@@ -232,6 +232,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn openssh(args: &[&str], sock: &Path, dir: &Path) -> std::process::Output {
         std::process::Command::new(args[0])
             .args(&args[1..])
@@ -242,6 +243,7 @@ mod tests {
     }
 
     /// Drives the agent with the system OpenSSH client; skipped where it is absent.
+    #[cfg(unix)]
     #[tokio::test]
     async fn openssh_client_can_list_and_sign() {
         if std::process::Command::new("ssh-keygen")
