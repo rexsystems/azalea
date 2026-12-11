@@ -6,17 +6,11 @@ use serde_json::{json, Map, Value};
 
 use crate::{custom_css, kv, prefs, theme};
 
-const AI_ENABLED_KEY: &str = "azalea-ai-enabled";
-const AI_PREFS_KEY: &str = "azalea-ai-prefs";
 
 /// collectAppSettings
 pub fn collect_app_settings(cx: &App) -> Value {
     let terminal = prefs::terminal_settings();
     let css = custom_css::stored();
-    let ai_prefs = kv::get(AI_PREFS_KEY)
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
     json!({
         "theme": theme::stored_theme().as_str(),
         "iconPack": crate::ui::icon::icon_pack(cx).as_str(),
@@ -24,7 +18,7 @@ pub fn collect_app_settings(cx: &App) -> Value {
         "terminalSettings": terminal,
         "autoSync": prefs::auto_sync(),
         "customCss": { "enabled": css.enabled, "css": css.css },
-        "ai": { "enabled": kv::get(AI_ENABLED_KEY).as_deref() == Some("1"), "prefs": ai_prefs },
+        "ai": crate::ai::collect_settings(),
     })
 }
 
@@ -60,20 +54,8 @@ pub fn apply_imported_settings(settings: Option<&Value>, cx: &mut App) {
         let css = custom.get("css").and_then(Value::as_str).unwrap_or("").to_string();
         custom_css::set_stored(custom_css::CustomCssSettings { enabled, css }, cx);
     }
-    if let Some(ai) = settings.get("ai").and_then(Value::as_object) {
-        if let Some(enabled) = ai.get("enabled").and_then(Value::as_bool) {
-            kv::set(AI_ENABLED_KEY, if enabled { "1" } else { "0" });
-            kv::set("azalea-ai-asked", "1");
-        }
-        if let Some(patch) = ai.get("prefs").and_then(Value::as_object) {
-            let mut next: Map<String, Value> = kv::get(AI_PREFS_KEY)
-                .and_then(|raw| serde_json::from_str(&raw).ok())
-                .unwrap_or_default();
-            for (k, v) in patch {
-                next.insert(k.clone(), v.clone());
-            }
-            kv::set(AI_PREFS_KEY, Value::Object(next).to_string());
-        }
+    if let Some(ai) = settings.get("ai").filter(|v| v.is_object()) {
+        crate::ai::apply_settings(Some(ai), cx);
     }
     cx.refresh_windows();
 }

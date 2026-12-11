@@ -2,7 +2,9 @@
 //! live in this file. Larger sections (sync, import, AI, voice, updates)
 //! have their own modules.
 
+mod ai;
 mod import;
+mod mcp;
 mod index;
 mod update;
 mod voice;
@@ -67,6 +69,8 @@ pub struct SettingsUi {
     pub update: update::UpdateUi,
     import: import::ImportUi,
     voice: voice::VoiceUi,
+    ai: ai::AiSettingsUi,
+    mcp: mcp::McpUi,
     /// A search result waiting for its row to be laid out: label and frames waited.
     reveal: Option<(String, u32)>,
     /// The row tinted after a search, with a counter that restarts the tint.
@@ -488,6 +492,7 @@ impl AppState {
             // The web page stays mounted but hidden; only stop the Discord poll.
             self.pages.settings.discord_poll = None;
             self.import_stop_export_poll();
+            self.mcp_stop_poll();
             return None;
         }
         Some(render(self, window, cx))
@@ -559,6 +564,9 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
     }
     if tab != Tab::Import {
         state.import_stop_export_poll();
+    }
+    if tab != Tab::Ai {
+        state.mcp_stop_poll();
     }
 
     // A search result waits for its tab to lay out, then scrolls to its row.
@@ -1413,8 +1421,20 @@ fn import(state: &mut AppState, _ctx: &RowCtx, window: &mut Window, cx: &mut Con
         .into_any_element()
 }
 
-fn ai(_state: &mut AppState, _ctx: &RowCtx, _window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    div().child(panel_header("AI", "Your API keys, your provider. Off by default.", cx)).into_any_element()
+fn ai(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+    let terminal_ai = ai::render(state, ctx, window, cx);
+    let tools = mcp::render(state, window, cx);
+    div()
+        .child(panel_header("AI", "Your API keys, your provider. Off by default.", cx))
+        .child(setting_row("Terminal AI", Some("Ask and Agent in the active terminal session."), terminal_ai, ctx, cx))
+        .child(setting_row(
+            "AI tools (MCP)",
+            Some("Let an AI tool on this computer connect to your hosts and keys."),
+            tools,
+            ctx.last(),
+            cx,
+        ))
+        .into_any_element()
 }
 
 fn voice(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {

@@ -19,7 +19,7 @@ pub struct DisplayTab {
 }
 
 pub fn ai_enabled() -> bool {
-    crate::kv::get("azalea-ai-enabled").as_deref() == Some("1")
+    crate::ai::is_enabled()
 }
 
 impl AppState {

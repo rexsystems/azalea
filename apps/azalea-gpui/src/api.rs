@@ -413,3 +413,82 @@ pub async fn voice_restart(app: &AppHandle) -> R<VoiceStatus> {
 pub async fn voice_test_reply(app: &AppHandle) -> R<()> {
     azalea_core::voice::voice_test_reply(voice_state(app)).await
 }
+
+// ---------- AI ----------
+
+pub use c::ai::{AiModelInfo, AiWebSource};
+
+fn ai_cancels(app: &AppHandle) -> azalea_core::host::State<'static, c::ai::AiCancelMap> {
+    app.state::<c::ai::AiCancelMap>()
+}
+fn accounts(app: &AppHandle) -> azalea_core::host::State<'static, SharedAccountRegistry> {
+    app.state::<SharedAccountRegistry>()
+}
+
+pub fn ai_set_api_key(provider_id: String, api_key: String) -> R<()> {
+    c::ai::ai_set_api_key(provider_id, api_key)
+}
+pub fn ai_clear_api_key(provider_id: String) -> R<()> {
+    c::ai::ai_clear_api_key(provider_id)
+}
+pub fn ai_api_key_present(provider_id: String) -> R<bool> {
+    c::ai::ai_api_key_present(provider_id)
+}
+pub fn ai_chat_cancel(app: &AppHandle, request_id: String) -> R<()> {
+    c::ai::ai_chat_cancel(request_id, ai_cancels(app))
+}
+pub async fn ai_list_models(app: &AppHandle, provider_id: String, base_url: String) -> R<Vec<AiModelInfo>> {
+    c::ai::ai_list_models(provider_id, base_url, sync(app), accounts(app)).await
+}
+pub async fn ai_server_config(app: &AppHandle) -> R<serde_json::Value> {
+    c::ai::ai_server_config(sync(app), accounts(app)).await
+}
+pub async fn ai_web_search(
+    app: &AppHandle,
+    request_id: String,
+    provider: String,
+    query: String,
+    base_url: String,
+) -> R<Vec<AiWebSource>> {
+    c::ai::ai_web_search(request_id, provider, query, base_url, ai_cancels(app)).await
+}
+/// `aiChat`: one non-streamed reply. `messages` are (role, content).
+pub async fn ai_chat(
+    app: &AppHandle,
+    provider_id: String,
+    dialect: String,
+    base_url: String,
+    model: String,
+    messages: Vec<(String, String)>,
+) -> R<String> {
+    let input: c::ai::AiChatInput = serde_json::from_value(serde_json::json!({
+        "providerId": provider_id,
+        "dialect": dialect,
+        "baseUrl": base_url,
+        "model": model,
+        "messages": messages.into_iter().map(|(role, content)| serde_json::json!({"role": role, "content": content})).collect::<Vec<_>>(),
+    }))
+    .map_err(|e| e.to_string())?;
+    let result = c::ai::ai_chat(input, sync(app), accounts(app)).await?;
+    Ok(result.content)
+}
+
+// ---------- MCP (AI tools) ----------
+
+pub use azalea_core::mcp::{McpPrefs, McpStatus};
+
+fn mcp_server(app: &AppHandle) -> azalea_core::host::State<'static, azalea_core::mcp::McpServer> {
+    app.state::<azalea_core::mcp::McpServer>()
+}
+pub fn mcp_status(app: &AppHandle) -> McpStatus {
+    azalea_core::mcp::mcp_status(mcp_server(app))
+}
+pub fn mcp_set_prefs(app: &AppHandle, prefs: McpPrefs) -> R<McpStatus> {
+    azalea_core::mcp::mcp_set_prefs(app.clone(), mcp_server(app), prefs)
+}
+pub fn mcp_regenerate_token(app: &AppHandle) -> R<McpStatus> {
+    azalea_core::mcp::mcp_regenerate_token(mcp_server(app))
+}
+pub async fn mcp_connect_claude_code(app: &AppHandle) -> R<String> {
+    azalea_core::mcp::mcp_connect_claude_code(mcp_server(app)).await
+}
