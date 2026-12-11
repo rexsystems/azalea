@@ -45,7 +45,6 @@ pub struct SyncUi {
     recovery_revealed: bool,
     copy_seq: u64,
     preview: Option<Value>,
-    auto_sync: Option<bool>,
     clear_inputs: bool,
 }
 
@@ -470,7 +469,7 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
     if state.sync_status.is_none() && state.pages.settings.sync.busy.is_none() && state.pages.settings.sync.error.is_none() {
         state.sync_ui_refresh_status(cx);
     }
-    let auto_sync = *state.pages.settings.sync.auto_sync.get_or_insert_with(crate::prefs::auto_sync);
+    let auto_sync = crate::prefs::auto_sync();
 
     // Inputs live as long as the page.
     let ui = &mut state.pages.settings.sync;
@@ -802,10 +801,7 @@ pub(super) fn render(state: &mut AppState, window: &mut Window, cx: &mut Context
                     let view = cx.entity();
                     move |on, _, cx| {
                         crate::prefs::set_auto_sync(on);
-                        view.update(cx, |this, cx| {
-                            this.pages.settings.sync.auto_sync = Some(on);
-                            cx.notify();
-                        });
+                        view.update(cx, |_, cx| cx.notify());
                     }
                 }),
         );

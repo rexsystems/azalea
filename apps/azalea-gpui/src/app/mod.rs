@@ -5,6 +5,7 @@ pub mod connect_screen;
 pub mod dialogs;
 pub mod host_drawer;
 pub mod popovers;
+pub mod sync_dialogs;
 pub mod sync_flow;
 pub mod keys;
 pub mod main_view;
@@ -81,8 +82,11 @@ pub fn open_main_window(cx: &mut App) {
                 }
                 let _ = handle.update(cx, |_, window, cx| {
                     if let Some(view) = main_view(cx) {
-                        let focus = view.read(cx).focus.clone();
-                        window.focus(&focus, cx);
+                        // Leave an autofocused dialog field alone.
+                        if window.focused(cx).is_none() {
+                            let focus = view.read(cx).focus.clone();
+                            window.focus(&focus, cx);
+                        }
                     }
                 });
             });

@@ -55,13 +55,9 @@ impl AppState {
         let offline = self.active_account.as_ref().is_some_and(|a| a.kind == AccountKind::Offline);
         let no_vault = self.sync_status.as_ref().is_some_and(|s| s.vault_exists == Some(false));
         if !offline && no_vault {
-            self.request_vault_dialog(false, cx);
+            let label = self.active_account.as_ref().map(|a| a.label.clone()).unwrap_or_default();
+            let email = self.sync_status.as_ref().and_then(|s| s.email.clone()).unwrap_or_default();
+            self.open_vault_dialog(label, email, Some(false), cx);
         }
-    }
-
-    /// openVaultDialog; the dialog itself is part of the account menu.
-    pub fn request_vault_dialog(&mut self, vault_exists: bool, cx: &mut Context<Self>) {
-        self.pages.vault_dialog = Some(vault_exists);
-        cx.notify();
     }
 }

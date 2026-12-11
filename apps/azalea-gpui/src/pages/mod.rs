@@ -38,7 +38,6 @@ pub struct Pages {
     pub batch: crate::components::batch_command::BatchUi,
     pub settings: settings::SettingsUi,
     /// openVaultDialog: Some(vault_exists) while the vault dialog is requested.
-    pub vault_dialog: Option<bool>,
     pub keys_clear_name: bool,
     pub keys_clear_passphrase: bool,
     pub keys_focus_passphrase: bool,

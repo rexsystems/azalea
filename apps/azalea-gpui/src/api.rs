@@ -516,3 +516,56 @@ pub async fn sync_now(app: &AppHandle, settings: serde_json::Value, resolution: 
     let outcome = c::sync::sync_now(sync(app), db(app), Some(settings), resolution).await?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
+
+// ---------- account profiles ----------
+
+fn input<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> R<T> {
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+
+pub use azalea_core::sync::{ConnectSelfhostResult, SelfHostProbe};
+pub use c::accounts::ConnectPersonalCloudResult;
+
+pub async fn probe_selfhost(base_url: String, web_url: Option<String>) -> R<SelfHostProbe> {
+    c::sync::probe_selfhost(input(serde_json::json!({ "base_url": base_url, "web_url": web_url }))?).await
+}
+pub async fn connect_selfhost(
+    app: &AppHandle,
+    label: String,
+    base_url: String,
+    web_url: Option<String>,
+    email: String,
+    password: String,
+) -> R<ConnectSelfhostResult> {
+    let i = input(serde_json::json!({
+        "label": label, "base_url": base_url, "web_url": web_url, "email": email, "password": password
+    }))?;
+    c::accounts::connect_selfhost(app.clone(), reg(app), db(app), sync(app), i).await
+}
+pub async fn connect_personal_cloud(app: &AppHandle, provider: &str) -> R<ConnectPersonalCloudResult> {
+    let i = input(serde_json::json!({ "provider": provider }))?;
+    c::accounts::connect_personal_cloud(app.clone(), reg(app), db(app), sync(app), i).await
+}
+pub async fn add_account(
+    app: &AppHandle,
+    kind: &str,
+    label: String,
+    base_url: Option<String>,
+    web_url: Option<String>,
+) -> R<AccountRecord> {
+    let i = input(serde_json::json!({ "kind": kind, "label": label, "base_url": base_url, "web_url": web_url }))?;
+    c::accounts::add_account(app.clone(), reg(app), db(app), sync(app), i).await
+}
+pub fn rename_account(app: &AppHandle, id: String, label: String) -> R<AccountRecord> {
+    c::accounts::rename_account(reg(app), id, label)
+}
+pub async fn switch_account(app: &AppHandle, id: String) -> R<AccountRecord> {
+    c::accounts::switch_account(app.clone(), reg(app), db(app), sync(app), id).await
+}
+pub async fn remove_account(app: &AppHandle, id: String) -> R<AccountRecord> {
+    c::accounts::remove_account(app.clone(), reg(app), db(app), sync(app), id).await
+}
+pub fn copy_account_data(app: &AppHandle, from_id: String, replace: bool) -> R<ImportBackupResult> {
+    let i = input(serde_json::json!({ "from_id": from_id, "replace": replace }))?;
+    c::accounts::copy_account_data(app.clone(), reg(app), db(app), i)
+}

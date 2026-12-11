@@ -76,6 +76,8 @@ pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Contex
             cx,
         ));
     }
+    // PostConnectSyncDialog (z-70), AutoSyncPrompt, SyncResolutionDialog and the consent dialogs (z-120).
+    out.extend(crate::app::sync_dialogs::render(state, window, cx));
     out
 }
 
