@@ -226,6 +226,7 @@ pub struct AppState {
     pub probe_state: ProbeState,
     pub workspaces: crate::app::workspaces::WorkspacesState,
     pub account_panel_open: bool,
+    pub account_panel: crate::components::account_switcher::AccountPanelUi,
     pub sync_dialogs: crate::app::sync_dialogs::SyncDialogs,
     pub pages: pages::Pages,
     pub listeners: Vec<Listen>,
@@ -295,6 +296,7 @@ impl AppState {
             probe_state: ProbeState::default(),
             workspaces: Default::default(),
             account_panel_open: false,
+            account_panel: Default::default(),
             sync_dialogs: Default::default(),
             pages,
             listeners: Vec::new(),
@@ -518,6 +520,11 @@ impl Render for AppState {
             .on_action(cx.listener(Self::on_close_active_tab))
             .on_action(cx.listener(Self::on_duplicate_active_tab))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && this.account_panel_open {
+                    this.acct_close(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && this.context_menu.is_some() {
                     this.close_menu(cx);
                     cx.stop_propagation();

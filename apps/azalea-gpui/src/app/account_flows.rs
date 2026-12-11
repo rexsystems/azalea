@@ -207,49 +207,71 @@ impl AppState {
     }
 
     /// handleRemoveAccount
-    pub fn remove_account(&mut self, id: String, cx: &mut Context<Self>) {
+    pub fn remove_account(&mut self, id: String, cx: &mut Context<Self>) -> Task<Result<(), String>> {
         let target = self.accounts.iter().find(|a| a.id == id);
         if target.is_some_and(|a| a.kind == AccountKind::Offline) {
             let offline = self.accounts.iter().filter(|a| a.kind == AccountKind::Offline).count();
             if offline <= 1 {
                 self.set_status("Must keep at least one local profile.", cx);
-                return;
+                return Task::ready(Ok(()));
             }
         }
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             close_all(&this, cx).await;
-            let result = bridge::run(async move { api::remove_account(&core, id).await }).await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(next) => {
-                    this.active_account = Some(next.clone());
-                    this.refresh_profile_data(cx);
-                    this.set_status(format!("Removed account. Now on {}.", next.label), cx);
-                }
-                Err(e) => this.set_status(clean(&e), cx),
+            let next = bridge::run(async move { api::remove_account(&core, id).await }).await?;
+            let _ = this.update(cx, |this, cx| {
+                this.active_account = Some(next.clone());
+                this.refresh_profile_data(cx);
+                this.set_status(format!("Removed account. Now on {}.", next.label), cx);
             });
+            Ok(())
         })
-        .detach();
+    }
+
+    /// handlePasswordLogin
+    pub fn password_login(&mut self, email: String, password: String, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let core = bridge::core(cx);
+        cx.spawn(async move |this, cx| {
+            let core2 = core.clone();
+            let status = bridge::run(async move {
+                api::sync_password_login(&core2, email.clone(), password).await?;
+                let status = api::sync_status(&core2).await?;
+                Ok::<_, String>((status, email))
+            })
+            .await;
+            let (status, email) = status?;
+            let account = api::active_account(&core).ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                this.set_sync_status(status.clone(), cx);
+                this.refresh_accounts(cx);
+                this.active_account = account.clone();
+                if let Some(a) = account.clone() {
+                    this.refresh_selfhost_label(a, cx);
+                }
+                this.set_status("Signed in.", cx);
+                let offline = account.as_ref().is_some_and(|a| a.kind == AccountKind::Offline);
+                if !offline && status.vault_exists == Some(false) {
+                    let label = account.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| "this profile".into());
+                    this.open_vault_dialog(label, status.email.clone().unwrap_or(email), Some(false), cx);
+                }
+            });
+            Ok(())
+        })
     }
 
     /// handleCopyAccountData
-    pub fn copy_account_data(&mut self, from_id: String, replace: bool, cx: &mut Context<Self>) {
+    pub fn copy_account_data(&mut self, from_id: String, replace: bool, cx: &mut Context<Self>) -> Result<(), String> {
         let core = bridge::core(cx);
-        match api::copy_account_data(&core, from_id, replace) {
-            Ok(result) => {
-                self.refresh_hosts(cx);
-                self.refresh_groups(cx);
-                self.refresh_keys(cx);
-                self.set_status(
-                    format!(
-                        "Copied {} hosts, {} keys from other profile.",
-                        result.hosts_imported, result.keys_imported
-                    ),
-                    cx,
-                );
-            }
-            Err(e) => self.set_status(clean(&e), cx),
-        }
+        let result = api::copy_account_data(&core, from_id, replace)?;
+        self.refresh_hosts(cx);
+        self.refresh_groups(cx);
+        self.refresh_keys(cx);
+        self.set_status(
+            format!("Copied {} hosts, {} keys from other profile.", result.hosts_imported, result.keys_imported),
+            cx,
+        );
+        Ok(())
     }
 
     /// The pendingCopyFromId effect: offer to copy once the vault dialog is gone.
@@ -265,7 +287,11 @@ impl AppState {
         };
         self.confirm(
             Confirm::new("Copy hosts into this profile?", message).confirm_label("Copy data"),
-            move |this, _, cx| this.copy_account_data(from_id.clone(), false, cx),
+            move |this, _, cx| {
+                if let Err(e) = this.copy_account_data(from_id.clone(), false, cx) {
+                    this.set_status(clean(&e), cx);
+                }
+            },
             cx,
         );
     }

@@ -133,8 +133,30 @@ pub fn accounts_onboarded(app: &AppHandle) -> R<bool> {
 pub fn set_accounts_onboarded(app: &AppHandle, onboarded: bool) -> R<()> {
     c::accounts::set_accounts_onboarded(reg(app), onboarded)
 }
+static BROWSER_LOGIN_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BROWSER_LOGIN_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `isBrowserLoginPending()`: true while a browser sign-in waits for its callback.
+pub fn is_browser_login_pending() -> bool {
+    BROWSER_LOGIN_PENDING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub async fn sync_browser_login(app: &AppHandle) -> R<()> {
-    c::sync::sync_browser_login(app.clone(), sync(app), reg(app), app.state::<c::sync::BrowserLoginState>()).await
+    use std::sync::atomic::Ordering;
+    let generation = BROWSER_LOGIN_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    BROWSER_LOGIN_PENDING.store(true, Ordering::SeqCst);
+    let result =
+        c::sync::sync_browser_login(app.clone(), sync(app), reg(app), app.state::<c::sync::BrowserLoginState>()).await;
+    if BROWSER_LOGIN_GENERATION.load(Ordering::SeqCst) == generation {
+        BROWSER_LOGIN_PENDING.store(false, Ordering::SeqCst);
+    }
+    result
+}
+pub fn sync_cancel_browser_login(app: &AppHandle) {
+    c::sync::sync_cancel_browser_login(app.state::<c::sync::BrowserLoginState>())
+}
+pub fn sync_submit_browser_login_code(app: &AppHandle, code: String) -> R<()> {
+    c::sync::sync_submit_browser_login_code(app.state::<c::sync::BrowserLoginState>(), code)
 }
 pub async fn reauth_personal_cloud(app: &AppHandle) -> R<()> {
     c::accounts::reauth_personal_cloud(app.clone(), reg(app), sync(app)).await
