@@ -135,6 +135,9 @@ pub struct AuthPromptEvent {
     pub name: String,
     pub instructions: String,
     pub prompts: Vec<AuthPromptField>,
+    /// Which prompt this is, so its answer fields start empty.
+    #[serde(default)]
+    pub seq: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

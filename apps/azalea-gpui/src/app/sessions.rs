@@ -474,7 +474,9 @@ impl AppState {
             }
         }));
         self.listeners.push(on("auth-prompt", |this, p, cx| {
-            if let Ok(ev) = serde_json::from_value::<AuthPromptEvent>(p.clone()) {
+            if let Ok(mut ev) = serde_json::from_value::<AuthPromptEvent>(p.clone()) {
+                static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                ev.seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 this.auth_prompts.retain(|x| x.session_id != ev.session_id);
                 this.auth_prompts.push(ev);
                 this.pages.auth_prompt_changed = true;
