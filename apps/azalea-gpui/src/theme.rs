@@ -514,3 +514,14 @@ pub fn black() -> Hsla {
 pub fn on_window(_window: &mut Window, cx: &mut App) {
     sync_component_theme(cx);
 }
+
+/// `.home-action-primary`: background, hover background and text color.
+pub fn home_action_primary(cx: &App) -> (Hsla, Hsla, Hsla) {
+    let t = cx.az();
+    match cx.az_theme() {
+        ThemeId::Noir => (css("#f4f4f5"), css("#e4e4e7"), css("#000000")),
+        ThemeId::White => (css("#000000"), css("#333333"), css("#ffffff")),
+        ThemeId::Pearl => (css("#0f766e"), css("#0d9488"), css("#ffffff")),
+        _ => (mix(t.accent, black(), 0.78), mix(t.accent, black(), 0.90), t.accent_fg),
+    }
+}

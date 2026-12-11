@@ -1,27 +1,168 @@
 //! App.tsx: the data every page shares, navigation, sessions and dialogs.
 
-use azalea_core::models::{Host, HostGroup, Snippet, SshKeyRecord};
+use std::collections::{HashMap, HashSet};
+
+use azalea_core::models::{
+    Host, HostGroup, HostKeyMismatchEvent, HostKeyUnknownEvent, PortForwardStatus, Snippet,
+    SshKeyRecord,
+};
 use azalea_core::store::accounts::AccountRecord;
 use gpui::{
-    div, prelude::*, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render,
+    div, prelude::*, AnyElement, App, Context, FocusHandle, Focusable, IntoElement, Render,
     SharedString, Window,
 };
+use serde::Deserialize;
 
 use crate::api;
+use crate::bridge::Listen;
+use crate::components::context_menu::OpenMenu;
+use crate::components::host_status::ProbeState;
 use crate::pages::{self, NavPage};
 use crate::prefs;
 use crate::theme::ActiveAz;
 use crate::ui::overlay::Confirm;
+use crate::util::HostFormInitial;
+
+pub type Handler<T> = Box<dyn Fn(T, &mut AppState, &mut Window, &mut Context<AppState>)>;
 
 pub struct PendingConfirm {
     pub confirm: Confirm,
     pub on_confirm: Box<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>,
 }
 
+/// PromptState in App.tsx.
+pub struct PendingPrompt {
+    pub title: SharedString,
+    pub message: Option<SharedString>,
+    pub default_value: String,
+    pub placeholder: Option<SharedString>,
+    pub confirm_label: Option<SharedString>,
+    pub password: bool,
+    pub on_confirm: Handler<String>,
+}
+
+impl PendingPrompt {
+    pub fn new(title: impl Into<SharedString>, on_confirm: impl Fn(String, &mut AppState, &mut Window, &mut Context<AppState>) + 'static) -> Self {
+        Self {
+            title: title.into(),
+            message: None,
+            default_value: String::new(),
+            placeholder: None,
+            confirm_label: None,
+            password: false,
+            on_confirm: Box::new(on_confirm),
+        }
+    }
+    pub fn message(mut self, m: impl Into<SharedString>) -> Self {
+        self.message = Some(m.into());
+        self
+    }
+    pub fn default_value(mut self, v: impl Into<String>) -> Self {
+        self.default_value = v.into();
+        self
+    }
+    pub fn placeholder(mut self, p: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(p.into());
+        self
+    }
+    pub fn confirm_label(mut self, l: impl Into<SharedString>) -> Self {
+        self.confirm_label = Some(l.into());
+        self
+    }
+    pub fn password(mut self) -> Self {
+        self.password = true;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabStatus {
+    Connecting,
+    Connected,
+    Disconnected,
+    Error,
+    Reconnecting,
+}
+
+impl TabStatus {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "connecting" => TabStatus::Connecting,
+            "connected" => TabStatus::Connected,
+            "disconnected" => TabStatus::Disconnected,
+            "error" => TabStatus::Error,
+            "reconnecting" => TabStatus::Reconnecting,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TabSession {
+    pub id: String,
+    pub host_id: String,
+    pub title: String,
+    pub hostname: String,
+    pub port: i64,
+    pub username: String,
+    pub status: TabStatus,
+    pub error: Option<String>,
+    pub logs: Vec<String>,
+    pub had_connected: bool,
+    pub split_with_id: Option<String>,
+    pub popped_out: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConnectionErrorState {
+    pub session_id: String,
+    pub host_id: String,
+    pub host_name: String,
+    pub message: String,
+    pub logs: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AuthPromptField {
+    pub prompt: String,
+    pub echo: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AuthPromptEvent {
+    pub session_id: String,
+    pub host_name: String,
+    pub name: String,
+    pub instructions: String,
+    pub prompts: Vec<AuthPromptField>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReconnectPhase {
+    Disconnected,
+    Checking,
+    Reconnecting,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReconnectInfo {
+    pub attempt: u32,
+    /// Milliseconds since the epoch.
+    pub next_retry_at: i64,
+    pub phase: ReconnectPhase,
+    pub last_error: Option<String>,
+}
+
+pub struct KeyPicker {
+    pub host: Host,
+    pub resolve: futures::channel::oneshot::Sender<Option<String>>,
+}
+
 pub struct AppState {
     pub focus: FocusHandle,
-    pub nav_page: NavPage,
+    // Data
     pub hosts: Vec<Host>,
+    pub hosts_loading: bool,
     pub groups: Vec<HostGroup>,
     pub keys: Vec<SshKeyRecord>,
     pub snippets: Vec<Snippet>,
@@ -29,20 +170,67 @@ pub struct AppState {
     pub active_account: Option<AccountRecord>,
     pub sync_status: Option<api::SyncStatus>,
     pub onboarded: Option<bool>,
+    // Navigation
+    pub requested_nav: NavPage,
+    pub nav_page: NavPage,
+    pub settings_mounted: bool,
+    pub viewing_terminal: bool,
     pub status_message: SharedString,
+    // Sessions
+    pub tabs: Vec<TabSession>,
+    pub active_tab_id: Option<String>,
+    pub connecting_host_id: Option<String>,
+    pub closing_tabs: HashSet<String>,
+    pub reconnect_attempts: HashMap<String, u32>,
+    pub reconnect_timers: HashMap<String, gpui::Task<()>>,
+    pub reconnect_ui: HashMap<String, ReconnectInfo>,
+    pub broadcasting: bool,
+    pub split_ratio: f32,
+    pub split_resizing: bool,
+    pub split_picker_open: bool,
+    pub files_panel_session_id: Option<String>,
+    pub snippets_open: bool,
+    pub ai_panel_session_id: Option<String>,
+    pub forwards_open: bool,
+    pub forward_statuses: HashMap<String, HashMap<String, PortForwardStatus>>,
+    pub key_mismatch: Option<HostKeyMismatchEvent>,
+    pub unknown_host_key: Option<HostKeyUnknownEvent>,
+    pub auth_prompts: Vec<AuthPromptEvent>,
+    pub connect_overlay_tab_id: Option<String>,
+    // Host drawer
+    pub drawer_open: bool,
+    pub drawer_page: Option<NavPage>,
+    pub editing_host: Option<Host>,
+    pub drawer_initial: Option<HostFormInitial>,
+    pub default_group_id: Option<String>,
+    // Dialogs
     pub pending_confirm: Option<PendingConfirm>,
+    pub pending_prompt: Option<PendingPrompt>,
+    pub connection_error: Option<ConnectionErrorState>,
+    pub wake_busy: bool,
+    pub key_picker: Option<KeyPicker>,
+    pub focus_settings_sync: bool,
+    pub focus_settings_import: bool,
+    pub focus_settings_ai: bool,
+    pub command_palette_open: bool,
+    pub batch_hosts: Option<Vec<Host>>,
+    pub backup_busy: bool,
+    pub search_query: String,
+    pub context_menu: Option<OpenMenu>,
+    pub probe_state: ProbeState,
+    pub workspaces: crate::app::workspaces::WorkspacesState,
+    pub account_panel_open: bool,
     pub pages: pages::Pages,
+    pub listeners: Vec<Listen>,
 }
 
 impl AppState {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let this = cx.entity().downgrade();
-        let pages = pages::Pages::new(this, window, cx);
-        let nav_page = if prefs::show_home() { NavPage::Home } else { NavPage::Hosts };
+        let pages = pages::Pages::new(window, cx);
         let mut state = Self {
             focus: cx.focus_handle(),
-            nav_page,
             hosts: Vec::new(),
+            hosts_loading: true,
             groups: Vec::new(),
             keys: Vec::new(),
             snippets: Vec::new(),
@@ -50,20 +238,78 @@ impl AppState {
             active_account: None,
             sync_status: None,
             onboarded: None,
-            status_message: SharedString::default(),
+            requested_nav: NavPage::Home,
+            nav_page: NavPage::Home,
+            settings_mounted: false,
+            viewing_terminal: false,
+            status_message: "Ready".into(),
+            tabs: Vec::new(),
+            active_tab_id: None,
+            connecting_host_id: None,
+            closing_tabs: HashSet::new(),
+            reconnect_attempts: HashMap::new(),
+            reconnect_timers: HashMap::new(),
+            reconnect_ui: HashMap::new(),
+            broadcasting: false,
+            split_ratio: 0.5,
+            split_resizing: false,
+            split_picker_open: false,
+            files_panel_session_id: None,
+            snippets_open: false,
+            ai_panel_session_id: None,
+            forwards_open: false,
+            forward_statuses: HashMap::new(),
+            key_mismatch: None,
+            unknown_host_key: None,
+            auth_prompts: Vec::new(),
+            connect_overlay_tab_id: None,
+            drawer_open: false,
+            drawer_page: None,
+            editing_host: None,
+            drawer_initial: None,
+            default_group_id: None,
             pending_confirm: None,
+            pending_prompt: None,
+            connection_error: None,
+            wake_busy: false,
+            key_picker: None,
+            focus_settings_sync: false,
+            focus_settings_import: false,
+            focus_settings_ai: false,
+            command_palette_open: false,
+            batch_hosts: None,
+            backup_busy: false,
+            search_query: String::new(),
+            context_menu: None,
+            probe_state: ProbeState::default(),
+            workspaces: Default::default(),
+            account_panel_open: false,
             pages,
+            listeners: Vec::new(),
         };
+        state.sync_nav();
         state.refresh_all(cx);
+        state.install_listeners(cx);
+        state.start_probe_timer(cx);
         state
     }
 
+    /// With Home turned off in Settings, anything that asks for Home lands on Hosts.
+    pub fn sync_nav(&mut self) {
+        self.nav_page = if !prefs::show_home() && self.requested_nav == NavPage::Home {
+            NavPage::Hosts
+        } else {
+            self.requested_nav
+        };
+    }
+
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.refresh_hosts(cx);
+        self.refresh_groups(cx);
+        self.refresh_keys(cx);
+        self.refresh_snippets(cx);
         let core = crate::bridge::core(cx);
-        self.hosts = api::list_hosts(&core).unwrap_or_default();
-        self.groups = api::list_groups(&core).unwrap_or_default();
-        self.keys = api::list_keys(&core).unwrap_or_default();
-        self.snippets = api::list_snippets(&core).unwrap_or_default();
+        self.onboarded = Some(api::accounts_onboarded(&core).unwrap_or(true));
         self.refresh_accounts(cx);
         self.refresh_sync_status(cx);
         cx.notify();
@@ -75,6 +321,7 @@ impl AppState {
             Ok(hosts) => self.hosts = hosts,
             Err(err) => self.set_status(format!("Could not load hosts: {err}"), cx),
         }
+        self.hosts_loading = false;
         cx.notify();
     }
 
@@ -104,9 +351,17 @@ impl AppState {
 
     pub fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
         let core = crate::bridge::core(cx);
-        self.accounts = api::list_accounts(&core).unwrap_or_default();
-        self.active_account = api::active_account(&core).ok().flatten();
-        self.onboarded = api::accounts_onboarded(&core).ok();
+        match (api::list_accounts(&core), api::active_account(&core)) {
+            (Ok(list), Ok(active)) => {
+                self.accounts = list;
+                self.active_account = active;
+            }
+            _ => {
+                self.accounts = Vec::new();
+                self.active_account = None;
+            }
+        }
+        self.load_workspaces();
         cx.notify();
     }
 
@@ -116,12 +371,26 @@ impl AppState {
             let status = crate::bridge::run(async move { api::sync_status(&core).await }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Ok(status) = status {
-                    this.sync_status = Some(status);
+                    this.set_sync_status(status, cx);
                 }
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    pub fn set_sync_status(&mut self, status: api::SyncStatus, cx: &mut Context<Self>) {
+        let was_disconnected = self.sync_status.as_ref().map_or(false, |s| s.auth_disconnected);
+        let now_disconnected = status.auth_disconnected;
+        self.sync_status = Some(status);
+        if now_disconnected && !was_disconnected {
+            let label = self
+                .active_account
+                .as_ref()
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| "this profile".into());
+            self.status_message = format!("Account on {label} was disconnected. Reconnect again.").into();
+        }
+        cx.notify();
     }
 
     pub fn set_status(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -129,9 +398,44 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn navigate(&mut self, page: NavPage, _window: &mut Window, cx: &mut Context<Self>) {
-        self.nav_page = page;
+    /// handleNavigate
+    pub fn navigate(&mut self, page: NavPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawer_open && self.drawer_page.is_some() && Some(page) != self.drawer_page {
+            self.close_drawer(cx);
+        }
+        if page == NavPage::Settings {
+            self.settings_mounted = true;
+        }
+        self.requested_nav = page;
+        self.sync_nav();
+        self.viewing_terminal = false;
+        self.after_view_change(cx);
+        let _ = window;
         cx.notify();
+    }
+
+    /// Effects that run when the visible page or tab changes.
+    pub fn after_view_change(&mut self, cx: &mut Context<Self>) {
+        // The drawer belongs to the page it was opened on.
+        if self.drawer_open
+            && (self.viewing_terminal || (self.drawer_page.is_some() && self.drawer_page != Some(self.nav_page)))
+        {
+            self.close_drawer(cx);
+        }
+        // File browser and AI chat stay tied to the active session only.
+        let keep = |current: &Option<String>, this: &Self| -> bool {
+            match current {
+                Some(id) => this.viewing_terminal && this.active_tab_id.as_deref() == Some(id.as_str()),
+                None => true,
+            }
+        };
+        if !keep(&self.files_panel_session_id, self) {
+            self.files_panel_session_id = None;
+        }
+        if !keep(&self.ai_panel_session_id, self) {
+            self.ai_panel_session_id = None;
+        }
+        self.maybe_probe(cx);
     }
 
     pub fn confirm(
@@ -144,31 +448,19 @@ impl AppState {
         cx.notify();
     }
 
-    fn render_overlays(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let mut out = Vec::new();
-        if let Some(pending) = &self.pending_confirm {
-            let weak = cx.entity().downgrade();
-            let weak2 = weak.clone();
-            out.push(crate::ui::overlay::confirm_dialog(
-                &pending.confirm,
-                move |window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if let Some(p) = this.pending_confirm.take() {
-                            (p.on_confirm)(this, window, cx);
-                            this.pending_confirm = Some(p);
-                        }
-                    });
-                },
-                move |_, cx| {
-                    let _ = weak2.update(cx, |this, cx| {
-                        this.pending_confirm = None;
-                        cx.notify();
-                    });
-                },
-                cx,
-            ));
-        }
-        out
+    pub fn prompt(&mut self, prompt: PendingPrompt, cx: &mut Context<Self>) {
+        self.pending_prompt = Some(prompt);
+        self.pages.prompt_opened = true;
+        cx.notify();
+    }
+
+    pub fn has_tabs(&self) -> bool {
+        self.tabs.iter().any(|t| !t.popped_out)
+    }
+
+    pub fn active_tab(&self) -> Option<&TabSession> {
+        let id = self.active_tab_id.as_ref()?;
+        self.tabs.iter().find(|t| &t.id == id)
     }
 }
 
@@ -181,143 +473,37 @@ impl Focusable for AppState {
 impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.az().clone();
-        let main = self.pages.render_page(self.nav_page, window, cx);
-        let overlays = self.render_overlays(window, cx);
-        let shell = crate::app::shell::render_shell(self, main.into_any_element(), window, cx);
+        self.sync_nav();
+        let main = crate::app::main_view::render_main(self, window, cx);
+        let shell: AnyElement = if self.onboarded == Some(false) {
+            crate::components::first_run::render(self, window, cx)
+        } else {
+            crate::app::shell::render_shell(self, main, window, cx)
+        };
+        let overlays = crate::app::dialogs::render_dialogs(self, window, cx);
+        let menu = self.render_context_menu(window, cx);
         div()
-                .id("app-root")
-                .key_context("Azalea")
-                .track_focus(&self.focus)
-                .size_full()
-                .relative()
-                .font_family("Inter")
-                .text_color(t.text)
-                .bg(t.bg_base)
-                .child(shell)
-                .children(overlays)
-    }
-}
-
-impl AppState {
-    pub fn has_tabs(&self) -> bool {
-        false
-    }
-
-    pub fn render_tab_bar(&mut self, _inline: bool, _window: &mut Window, _cx: &mut Context<Self>) -> gpui::AnyElement {
-        div().into_any_element()
-    }
-
-    pub fn render_side_panel(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        None
-    }
-
-    pub fn render_account_switcher(
-        &mut self,
-        compact: bool,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        use crate::components::account_switcher::*;
-        use crate::ui::icon::{icon, IconName};
-        use crate::ui::style::Tw;
-        let t = cx.az().clone();
-        let view = SwitcherView { active: self.active_account.as_ref(), sync_status: self.sync_status.as_ref() };
-        let needs_auth = view.needs_auth();
-        let email = view.display_email();
-        let warning = needs_auth.then(|| {
-            div()
-                .text_color(warning_color())
-                .child(icon(IconName::AlertTriangle).size(if compact { 14. } else { 15. }))
-        });
-        let subtitle: SharedString = if needs_auth {
-            if view.auth_disconnected() { "Reconnect".into() } else { "Sign in".into() }
-        } else {
-            self.active_account
-                .as_ref()
-                .map(|a| match a.kind {
-                    crate::api::AccountKind::Offline => "Local".into(),
-                    _ => SharedString::from("Synced"),
-                })
-                .unwrap_or_else(|| "Local".into())
-        };
-        let badge = if view.logged_in() {
-            self.sync_status.as_ref().and_then(|s| {
-                plan_badge(&s.plan, Some(&s.plan_name), Some(&s.role), false, cx)
-            })
-        } else {
-            None
-        };
-        if compact {
-            div()
-                .id("account-switcher")
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded_full()
-                .py_0p5()
-                .pl_0p5()
-                .pr_2()
-                .hover(move |s| s.bg(t.bg_card_hover))
-                .child(user_avatar(email.as_deref(), 28., cx))
-                .children(warning)
-                .child(match badge {
-                    Some(b) => b,
-                    None => div()
-                        .text_px(11.)
-                        .medium()
-                        .text_color(if needs_auth { warning_color() } else { t.text_secondary })
-                        .child(if needs_auth { subtitle.clone() } else { "Accounts".into() })
-                        .into_any_element(),
-                })
-                .into_any_element()
-        } else {
-            let title: SharedString = self
-                .active_account
-                .as_ref()
-                .map(|a| a.label.clone().into())
-                .unwrap_or_else(|| "Local".into());
-            div()
-                .id("account-switcher")
-                .mb_2()
-                .flex()
-                .w_full()
-                .items_center()
-                .gap_2p5()
-                .rounded_xl_tw()
-                .px_1p5()
-                .py_1p5()
-                .hover(move |s| s.bg(t.bg_card_hover))
-                .child(user_avatar(email.as_deref(), 34., cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(gpui::px(6.75))
-                                .child(div().truncate().text_xs_tw().medium().text_color(t.text).child(title))
-                                .children(warning),
-                        )
-                        .child(div().mt_1().flex().items_center().gap(gpui::px(6.75)).child(match badge {
-                            Some(b) => b,
-                            None => div()
-                                .truncate()
-                                .text_px(10.)
-                                .semibold()
-                                .text_color(if needs_auth { warning_color() } else { t.text_muted })
-                                .child(subtitle)
-                                .into_any_element(),
-                        })),
-                )
-                .child(
-                    div()
-                        .text_color(t.text_muted)
-                        
-                        .child(icon(IconName::ChevronDown).size(14.)),
-                )
-                .into_any_element()
-        }
+            .id("app-root")
+            .key_context("Azalea")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::on_toggle_palette))
+            .on_action(cx.listener(Self::on_next_tab))
+            .on_action(cx.listener(Self::on_previous_tab))
+            .on_action(cx.listener(Self::on_close_active_tab))
+            .on_action(cx.listener(Self::on_duplicate_active_tab))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && this.context_menu.is_some() {
+                    this.close_menu(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .size_full()
+            .relative()
+            .font_family("Inter")
+            .text_color(t.text)
+            .bg(t.bg_base)
+            .child(shell)
+            .children(overlays)
+            .children(menu)
     }
 }

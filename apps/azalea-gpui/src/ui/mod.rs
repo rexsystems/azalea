@@ -5,6 +5,7 @@ pub mod controls;
 pub mod field;
 pub mod icon;
 pub mod overlay;
+pub mod scroll;
 pub mod style;
 pub mod tooltip;
 

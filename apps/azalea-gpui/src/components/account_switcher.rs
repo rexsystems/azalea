@@ -111,3 +111,130 @@ pub fn warning_color() -> gpui::Hsla {
 pub fn label(text: impl Into<SharedString>) -> SharedString {
     text.into()
 }
+
+fn kind_label(kind: &AccountKind) -> &'static str {
+    match kind {
+        AccountKind::Selfhost => "Self-hosted",
+        AccountKind::Gdrive => "Google Drive",
+        AccountKind::Onedrive => "OneDrive",
+        AccountKind::Dropbox => "Dropbox",
+        _ => "Local",
+    }
+}
+
+impl crate::app::AppState {
+    /// The `<AccountSwitcher>` trigger button.
+    pub fn render_account_switcher(
+        &mut self,
+        compact: bool,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let t = cx.az().clone();
+        let view = SwitcherView { active: self.active_account.as_ref(), sync_status: self.sync_status.as_ref() };
+        let needs_auth = view.needs_auth();
+        let disconnected = view.auth_disconnected();
+        let logged_in = view.logged_in();
+        let email = view.display_email();
+        let title: SharedString = match &email {
+            Some(e) => crate::util::mask_email(e).into(),
+            None => self.active_account.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| "Local".into()).into(),
+        };
+        let subtitle: SharedString = if disconnected {
+            "Disconnected".into()
+        } else if needs_auth {
+            "Sign in".into()
+        } else if let Some(a) = &self.active_account {
+            kind_label(&a.kind).into()
+        } else {
+            "Account".into()
+        };
+        let warning = needs_auth.then(|| {
+            div()
+                .id("acct-warning")
+                .text_color(warning_color())
+                .tooltip(crate::ui::tooltip::text(if disconnected { "Account disconnected" } else { "Not signed in" }))
+                .child(icon(IconName::AlertTriangle).size(if compact { 14. } else { 15. }))
+        });
+        let badge = if logged_in {
+            self.sync_status
+                .as_ref()
+                .and_then(|s| plan_badge(&s.plan, Some(&s.plan_name), Some(&s.role), false, cx))
+        } else {
+            None
+        };
+        let open = self.account_panel_open;
+        let toggle = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+            this.account_panel_open = !this.account_panel_open;
+            cx.notify();
+        });
+        if compact {
+            div()
+                .id("account-switcher")
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_full()
+                .py_0p5()
+                .pl_0p5()
+                .pr_2()
+                .hover(move |s| s.bg(t.bg_card_hover))
+                .on_click(toggle)
+                .child(user_avatar(email.as_deref(), 28., cx))
+                .children(warning)
+                .child(match badge {
+                    Some(b) => b,
+                    None => div()
+                        .text_px(11.)
+                        .medium()
+                        .text_color(if needs_auth { warning_color() } else { t.text_secondary })
+                        .child(if needs_auth { subtitle.clone() } else { "Accounts".into() })
+                        .into_any_element(),
+                })
+                .into_any_element()
+        } else {
+            div()
+                .id("account-switcher")
+                .mb_2()
+                .flex()
+                .w_full()
+                .items_center()
+                .gap_2p5()
+                .rounded_xl_tw()
+                .px_1p5()
+                .py_1p5()
+                .hover(move |s| s.bg(t.bg_card_hover))
+                .on_click(toggle)
+                .child(user_avatar(email.as_deref(), 34., cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(div().truncate().text_xs_tw().medium().text_color(t.text).child(title))
+                                .children(warning),
+                        )
+                        .child(div().mt_1().flex().items_center().gap_1p5().child(match badge {
+                            Some(b) => b,
+                            None => div()
+                                .truncate()
+                                .text_px(10.)
+                                .semibold()
+                                .text_color(if needs_auth { warning_color() } else { t.text_muted })
+                                .child(subtitle)
+                                .into_any_element(),
+                        })),
+                )
+                .child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(14.)),
+                )
+                .into_any_element()
+        }
+    }
+}

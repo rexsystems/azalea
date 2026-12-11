@@ -1,0 +1,282 @@
+//! lib/workspaces.ts and the workspace handlers in App.tsx.
+
+use serde::{Deserialize, Serialize};
+
+use gpui::Context;
+
+use crate::api;
+use crate::app::{AppState, PendingPrompt};
+use crate::ui::overlay::Confirm;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkspaceTab {
+    #[serde(rename = "hostId")]
+    pub host_id: String,
+    pub local: bool,
+    #[serde(rename = "splitWith")]
+    pub split_with: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SavedWorkspace {
+    pub id: String,
+    pub name: String,
+    pub tabs: Vec<WorkspaceTab>,
+    #[serde(rename = "activeTab")]
+    pub active_tab: i64,
+    #[serde(rename = "splitRatio")]
+    pub split_ratio: f64,
+}
+
+#[derive(Default)]
+pub struct WorkspacesState {
+    pub account_id: Option<String>,
+    pub items: Vec<SavedWorkspace>,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+pub fn workspace_storage_key(account_id: &str) -> String {
+    format!("azalea:workspaces:v1:{account_id}")
+}
+
+pub fn parse_workspaces(raw: Option<String>) -> Result<Vec<SavedWorkspace>, ()> {
+    let Some(raw) = raw else { return Ok(Vec::new()) };
+    let data: serde_json::Value = serde_json::from_str(&raw).map_err(|_| ())?;
+    let arr = data.as_array().ok_or(())?;
+    Ok(arr
+        .iter()
+        .filter_map(|v| serde_json::from_value::<SavedWorkspace>(v.clone()).ok())
+        .filter(|w| {
+            let n = w.tabs.len() as i64;
+            !w.name.trim().is_empty()
+                && n > 0
+                && w.active_tab >= 0
+                && w.active_tab < n
+                && (0.2..=0.8).contains(&w.split_ratio)
+                && w.tabs.iter().enumerate().all(|(i, tab)| match tab.split_with {
+                    None => true,
+                    Some(s) => {
+                        s >= 0
+                            && s < n
+                            && s != i as i64
+                            && w.tabs[s as usize].split_with == Some(i as i64)
+                    }
+                })
+        })
+        .collect())
+}
+
+impl AppState {
+    /// Reloads the saved workspaces when the active account changes.
+    pub fn load_workspaces(&mut self) {
+        let account_id = self.active_account.as_ref().map(|a| a.id.clone());
+        if self.workspaces.account_id == account_id && account_id.is_some() {
+            return;
+        }
+        self.workspaces.error = None;
+        match &account_id {
+            Some(id) => match parse_workspaces(crate::kv::get(&workspace_storage_key(id))) {
+                Ok(items) => self.workspaces.items = items,
+                Err(()) => {
+                    self.workspaces.items = Vec::new();
+                    self.workspaces.error = Some("Saved workspaces could not be read on this device.".into());
+                }
+            },
+            None => self.workspaces.items = Vec::new(),
+        }
+        self.workspaces.account_id = account_id;
+    }
+
+    pub fn visible_workspaces(&self) -> &[SavedWorkspace] {
+        let active = self.active_account.as_ref().map(|a| &a.id);
+        if self.workspaces.account_id.as_ref() == active {
+            &self.workspaces.items
+        } else {
+            &[]
+        }
+    }
+
+    pub fn can_save_workspace(&self) -> bool {
+        self.active_account.is_some()
+            && self.workspaces.account_id.as_ref() == self.active_account.as_ref().map(|a| &a.id)
+            && self.tabs.iter().any(|t| !t.popped_out)
+    }
+
+    fn persist_workspaces(&mut self, items: Vec<SavedWorkspace>, cx: &mut Context<Self>) {
+        let Some(account) = self.active_account.as_ref() else { return };
+        if self.workspaces.account_id.as_ref() != Some(&account.id) {
+            return;
+        }
+        match serde_json::to_string(&items) {
+            Ok(json) => {
+                crate::kv::set(&workspace_storage_key(&account.id), json);
+                self.workspaces.items = items;
+                self.workspaces.error = None;
+            }
+            Err(_) => {
+                self.workspaces.error =
+                    Some("Workspace changes could not be saved. Check available device storage.".into());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn save_workspace(&mut self, cx: &mut Context<Self>) {
+        let visible: Vec<_> = self.tabs.iter().filter(|t| !t.popped_out).cloned().collect();
+        if visible.is_empty() || self.active_account.is_none() {
+            return;
+        }
+        let tabs: Vec<WorkspaceTab> = visible
+            .iter()
+            .map(|tab| {
+                let mate = visible.iter().position(|c| Some(&c.id) == tab.split_with_id.as_ref());
+                WorkspaceTab {
+                    host_id: tab.host_id.clone(),
+                    local: api::is_local_session(&tab.id),
+                    split_with: mate.map(|m| m as i64),
+                }
+            })
+            .collect();
+        let active_tab = visible
+            .iter()
+            .position(|t| Some(&t.id) == self.active_tab_id.as_ref())
+            .unwrap_or(0) as i64;
+        let split_ratio = (self.split_ratio as f64).clamp(0.2, 0.8);
+        self.prompt(
+            PendingPrompt::new("Save workspace", move |name, this, _, cx| {
+                let mut items = this.visible_workspaces().to_vec();
+                items.push(SavedWorkspace {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    name,
+                    tabs: tabs.clone(),
+                    active_tab,
+                    split_ratio,
+                });
+                this.persist_workspaces(items, cx);
+            })
+            .message("Saves tab order and split views locally. Opening it adds new sessions alongside existing tabs.")
+            .placeholder("Workspace name")
+            .confirm_label("Save workspace"),
+            cx,
+        );
+    }
+
+    pub fn rename_workspace(&mut self, workspace: SavedWorkspace, cx: &mut Context<Self>) {
+        let id = workspace.id.clone();
+        self.prompt(
+            PendingPrompt::new("Rename workspace", move |name, this, _, cx| {
+                let items = this
+                    .visible_workspaces()
+                    .iter()
+                    .map(|w| if w.id == id { SavedWorkspace { name: name.clone(), ..w.clone() } } else { w.clone() })
+                    .collect();
+                this.persist_workspaces(items, cx);
+            })
+            .default_value(workspace.name.clone())
+            .confirm_label("Save name"),
+            cx,
+        );
+    }
+
+    pub fn delete_workspace(&mut self, workspace: SavedWorkspace, cx: &mut Context<Self>) {
+        let id = workspace.id.clone();
+        self.confirm(
+            Confirm::new(
+                "Delete workspace?",
+                format!("Delete \"{}\"? Open sessions will stay open.", workspace.name),
+            )
+            .confirm_label("Delete")
+            .danger(),
+            move |this, _, cx| {
+                let items = this.visible_workspaces().iter().filter(|w| w.id != id).cloned().collect();
+                this.persist_workspaces(items, cx);
+            },
+            cx,
+        );
+    }
+
+    pub fn open_workspace(&mut self, workspace: SavedWorkspace, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.workspaces.busy || self.active_account.is_none() {
+            return;
+        }
+        let missing = workspace
+            .tabs
+            .iter()
+            .any(|tab| !tab.local && !self.hosts.iter().any(|h| h.id == tab.host_id));
+        if missing {
+            self.workspaces.error =
+                Some("This workspace includes deleted hosts. Restore those hosts or save a new workspace.".into());
+            self.navigate(crate::pages::NavPage::Home, window, cx);
+            return;
+        }
+        self.workspaces.busy = true;
+        self.workspaces.error = None;
+        let account_id = self.active_account.as_ref().map(|a| a.id.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let mut ids: Vec<String> = Vec::new();
+            let mut failed = false;
+            for tab in &workspace.tabs {
+                let still = this
+                    .update(cx, |this, _| this.active_account.as_ref().map(|a| a.id.clone()) == account_id)
+                    .unwrap_or(false);
+                if !still {
+                    let _ = this.update(cx, |this, cx| {
+                        this.workspaces.busy = false;
+                        cx.notify();
+                    });
+                    return;
+                }
+                let id = if tab.local {
+                    this.update(cx, |this, cx| Some(this.open_local_terminal(cx))).ok().flatten()
+                } else {
+                    let host = this
+                        .update(cx, |this, _| this.hosts.iter().find(|h| h.id == tab.host_id).cloned())
+                        .ok()
+                        .flatten();
+                    match host {
+                        Some(host) => match this.update(cx, |this, cx| this.connect_to_host(host, cx)) {
+                            Ok(task) => task.await,
+                            Err(_) => None,
+                        },
+                        None => None,
+                    }
+                };
+                match id {
+                    Some(id) => ids.push(id),
+                    None => {
+                        failed = true;
+                        break;
+                    }
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.workspaces.busy = false;
+                if failed {
+                    this.workspaces.error = Some(
+                        "Workspace opening stopped because a session failed or was cancelled. Opened tabs have been kept."
+                            .into(),
+                    );
+                    cx.notify();
+                    return;
+                }
+                for tab in this.tabs.iter_mut() {
+                    if let Some(index) = ids.iter().position(|id| id == &tab.id) {
+                        tab.split_with_id = workspace.tabs[index]
+                            .split_with
+                            .and_then(|m| ids.get(m as usize).cloned());
+                    }
+                }
+                this.split_ratio = workspace.split_ratio as f32;
+                this.active_tab_id = ids.get(workspace.active_tab as usize).cloned();
+                this.viewing_terminal = true;
+                this.status_message = format!("Opened workspace: {}", workspace.name).into();
+                this.after_view_change(cx);
+                this.after_tabs_changed(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

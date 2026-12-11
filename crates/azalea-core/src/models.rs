@@ -106,7 +106,7 @@ pub struct CreateHostInput {
     pub options: Option<HostOptions>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateHostInput {
     pub name: Option<String>,
     pub hostname: Option<String>,

@@ -1,0 +1,324 @@
+//! TabBar.tsx and the tab actions App.tsx gives it.
+
+use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, IntoElement, SharedString, Window};
+
+use crate::api;
+use crate::app::{AppState, TabStatus};
+use crate::components::host_status::host_color;
+use crate::theme::{css, ActiveAz};
+use crate::ui::icon::{icon, IconName};
+use crate::ui::style::Tw;
+
+pub struct DisplayTab {
+    pub id: String,
+    pub title: String,
+    pub status: TabStatus,
+    pub split_with_id: Option<String>,
+    pub color: Option<gpui::Hsla>,
+    pub broadcast: bool,
+}
+
+pub fn ai_enabled() -> bool {
+    crate::kv::get("azalea-ai-enabled").as_deref() == Some("1")
+}
+
+impl AppState {
+    /// displayTabs: duplicate titles numbered, popped-out tabs hidden, and an
+    /// active split pair kept side by side.
+    pub fn display_tabs(&self, cx: &gpui::App) -> Vec<DisplayTab> {
+        let broadcast = self.broadcast_ids();
+        let mut counts: std::collections::HashMap<&str, usize> = Default::default();
+        let mut mapped: Vec<DisplayTab> = Vec::new();
+        for tab in &self.tabs {
+            let c = counts.entry(tab.host_id.as_str()).or_insert(0);
+            *c += 1;
+            if tab.popped_out {
+                continue;
+            }
+            mapped.push(DisplayTab {
+                id: tab.id.clone(),
+                title: if *c > 1 { format!("{} ({})", tab.title, c) } else { tab.title.clone() },
+                status: tab.status,
+                split_with_id: tab.split_with_id.clone(),
+                color: self.hosts.iter().find(|h| h.id == tab.host_id).and_then(|h| host_color(h, cx)),
+                broadcast: broadcast.contains(&tab.id),
+            });
+        }
+        let Some(active) = self.active_tab() else { return mapped };
+        let Some(mate) = active.split_with_id.clone() else { return mapped };
+        let a = mapped.iter().position(|t| t.id == active.id);
+        let b = mapped.iter().position(|t| t.id == mate);
+        match (a, b) {
+            (Some(a), Some(b)) if a.abs_diff(b) != 1 => {
+                let m = mapped.remove(b);
+                if let Some(at) = mapped.iter().position(|t| t.id == active.id) {
+                    mapped.insert(at + 1, m);
+                }
+                mapped
+            }
+            _ => mapped,
+        }
+    }
+
+    pub fn active_forward_count(&self) -> usize {
+        let Some(active) = self.active_tab() else { return 0 };
+        self.forward_statuses
+            .get(&active.id)
+            .map(|m| m.values().filter(|s| s.state == "listening" || s.state == "connected").count())
+            .unwrap_or(0)
+    }
+
+    fn tab_actions(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        type Act = Box<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>;
+        let mut acts: Vec<(IconName, String, bool, Act)> = Vec::new();
+        acts.push((
+            IconName::SquareTerminal,
+            "New local terminal".into(),
+            false,
+            Box::new(|this, _, cx| {
+                this.open_local_terminal(cx);
+            }),
+        ));
+        if self.viewing_terminal {
+            if let Some(active) = self.active_tab().cloned() {
+                if !api::is_local_session(&active.id) {
+                    let files_open = self.files_panel_session_id.as_deref() == Some(active.id.as_str());
+                    acts.push((
+                        IconName::FolderTree,
+                        "File browser".into(),
+                        files_open,
+                        Box::new(|this, _, cx| {
+                            if let Some(id) = this.active_tab_id.clone() {
+                                this.files_panel_session_id =
+                                    if this.files_panel_session_id.as_ref() == Some(&id) { None } else { Some(id) };
+                                this.after_tabs_changed(cx);
+                                cx.notify();
+                            }
+                        }),
+                    ));
+                    let n = self.active_forward_count();
+                    acts.push((
+                        IconName::ArrowLeftRight,
+                        if n > 0 { format!("Port forwarding ({n} active)") } else { "Port forwarding".into() },
+                        self.forwards_open || n > 0,
+                        Box::new(|this, _, cx| {
+                            this.snippets_open = false;
+                            this.ai_panel_session_id = None;
+                            this.forwards_open = !this.forwards_open;
+                            cx.notify();
+                        }),
+                    ));
+                }
+                acts.push((
+                    IconName::FileCode,
+                    "Snippets".into(),
+                    self.snippets_open,
+                    Box::new(|this, _, cx| {
+                        this.forwards_open = false;
+                        this.ai_panel_session_id = None;
+                        this.snippets_open = !this.snippets_open;
+                        cx.notify();
+                    }),
+                ));
+                if ai_enabled() {
+                    let ai_open = self.ai_panel_session_id.as_deref() == Some(active.id.as_str());
+                    acts.push((
+                        IconName::Message,
+                        "AI".into(),
+                        ai_open,
+                        Box::new(|this, _, cx| {
+                            this.forwards_open = false;
+                            this.snippets_open = false;
+                            if let Some(id) = this.active_tab_id.clone() {
+                                this.ai_panel_session_id =
+                                    if this.ai_panel_session_id.as_ref() == Some(&id) { None } else { Some(id) };
+                            }
+                            cx.notify();
+                        }),
+                    ));
+                }
+                if self.tabs.iter().filter(|t| !t.popped_out).count() > 1 {
+                    acts.push((
+                        IconName::Network,
+                        if self.broadcasting { "Stop broadcasting input".into() } else { "Broadcast input to all terminals".into() },
+                        self.broadcasting,
+                        Box::new(|this, _, cx| {
+                            this.broadcasting = !this.broadcasting;
+                            this.after_tabs_changed(cx);
+                            cx.notify();
+                        }),
+                    ));
+                }
+                let split = active.split_with_id.is_some();
+                acts.push((
+                    IconName::Columns2,
+                    if split { "Unsplit".into() } else { "Split view".into() },
+                    split,
+                    Box::new(|this, _, cx| this.split_active_tab(cx)),
+                ));
+                acts.push((
+                    IconName::ExternalLink,
+                    "Pop out terminal".into(),
+                    false,
+                    Box::new(|this, _, cx| this.pop_out_active_tab(cx)),
+                ));
+            }
+        }
+        let t = cx.az().clone();
+        acts.into_iter()
+            .map(|(name, title, active, f)| {
+                let f = std::rc::Rc::new(f);
+                div()
+                    .id(ElementId::Name(format!("tab-action-{title}").into()))
+                    .rounded_lg_tw()
+                    .p_2()
+                    .text_color(if active { t.accent } else { t.text_muted })
+                    .hover(move |s| s.bg(t.bg_card_hover))
+                    .tooltip(crate::ui::tooltip::text(title.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        f(this, window, cx)
+                    }))
+                    .child(icon(name).size(15.))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    pub fn render_tab_bar(&mut self, inline: bool, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.az().clone();
+        let tabs = self.display_tabs(cx);
+        let active_id = if self.viewing_terminal { self.active_tab_id.clone() } else { None };
+        let pair: Option<(String, String)> = active_id.as_ref().and_then(|a| {
+            tabs.iter().find(|t| &t.id == a).and_then(|t| t.split_with_id.clone().map(|m| (a.clone(), m)))
+        });
+        let in_pair = |id: &str| pair.as_ref().is_some_and(|(a, b)| a == id || b == id);
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (index, tab) in tabs.iter().enumerate() {
+            let is_active = active_id.as_deref() == Some(tab.id.as_str());
+            let local = api::is_local_session(&tab.id);
+            let in_split = in_pair(&tab.id);
+            let with_prev = in_split && index > 0 && in_pair(&tabs[index - 1].id);
+            let with_next = in_split && index + 1 < tabs.len() && in_pair(&tabs[index + 1].id);
+            let dot = match tab.status {
+                TabStatus::Connected => css("#4ade80"),
+                TabStatus::Connecting | TabStatus::Reconnecting => css("#fbbf24"),
+                TabStatus::Error => t.danger,
+                TabStatus::Disconnected => t.text_muted,
+            };
+            let filled = is_active || in_split;
+            let radius = crate::ui::rpx(0.4375);
+            let id = tab.id.clone();
+            let close_id = tab.id.clone();
+            let group: SharedString = format!("tab-{}", tab.id).into();
+            let mut el = div()
+                .id(ElementId::Name(format!("tab-{}", tab.id).into()))
+                .group(group.clone())
+                .relative()
+                .flex()
+                .items_center()
+                .text_sm_tw()
+                .border_1()
+                .rounded_tl(if with_prev { px(0.) } else { radius })
+                .rounded_bl(if with_prev { px(0.) } else { radius })
+                .rounded_tr(if with_next { px(0.) } else { radius })
+                .rounded_br(if with_next { px(0.) } else { radius })
+                .when(with_prev, |d| d.ml(px(-1.)))
+                .bg(if filled { t.bg_card } else { gpui::transparent_black() })
+                .border_color(if filled { t.border_subtle } else { gpui::transparent_black() })
+                .text_color(if is_active { t.text } else { t.text_muted })
+                .hover(move |s| s.bg(t.bg_card_hover))
+                .map(|d| if inline { d.min_w(crate::ui::r(6.5)).flex_shrink_1() } else { d.flex_none() });
+            if let Some(color) = tab.color {
+                el = el.child(div().absolute().left_0().right_0().bottom_0().h(px(2.)).bg(color));
+            }
+            let title_max = if inline { 180. } else { 220. };
+            el = el
+                .child(
+                    div()
+                        .id(ElementId::Name(format!("tab-sel-{}", tab.id).into()))
+                        .flex()
+                        .min_w_0()
+                        .flex_1()
+                        .items_center()
+                        .gap_2()
+                        .pl_3()
+                        .pr_1p5()
+                        .map(|d| if inline { d.py_1() } else { d.py_2() })
+                        .on_click(cx.listener(move |this, _, _, cx| this.select_tab(&id, cx)))
+                        .child(if local {
+                            div()
+                                .text_color(if is_active { t.accent } else { t.text_muted })
+                                .child(icon(IconName::SquareTerminal).size(14.).stroke(1.75))
+                                .into_any_element()
+                        } else {
+                            div().size(crate::ui::r(0.625)).flex_none().rounded_full().bg(dot).into_any_element()
+                        })
+                        .child(div().truncate().medium().max_w(px(title_max)).child(tab.title.clone()))
+                        .when(tab.broadcast, |d| d.child(div().text_color(t.accent).child(icon(IconName::Network).size(12.)))),
+                )
+                .child(
+                    div()
+                        .id(ElementId::Name(format!("tab-close-{}", tab.id).into()))
+                        .mr_1p5()
+                        .flex_none()
+                        .rounded_sm_tw()
+                        .p_0p5()
+                        .opacity(0.5)
+                        .group_hover(group, |s| s.opacity(0.8))
+                        .text_color(t.text_muted)
+                        .hover(move |s| s.bg(t.bg_card_hover))
+                        .tooltip(crate::ui::tooltip::text(format!("Close {}", tab.title)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.request_close_tab(&close_id, cx)
+                        }))
+                        .child(icon(IconName::X).size(14.)),
+                );
+            items.push(el.into_any_element());
+        }
+        let actions = self.tab_actions(cx);
+        if inline {
+            div()
+                .flex()
+                .h_full()
+                .min_w_0()
+                .flex_1()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .id("tab-strip")
+                        .flex()
+                        .h_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap_1()
+                        .overflow_x_scroll()
+                        .children(items),
+                )
+                .child(crate::app::shell::drag_region("tabs-drag").h_full().min_w_4().flex_1())
+                .when(!actions.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap_0p5().children(actions)))
+                .into_any_element()
+        } else {
+            div()
+                .id("tab-bar")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .overflow_x_scroll()
+                .border_b_1()
+                .px_2p5()
+                .py_2()
+                .min_h(crate::ui::r(3.))
+                .bg(t.bg_panel)
+                .border_color(t.border_subtle)
+                .children(items)
+                .when(!actions.is_empty(), |d| {
+                    d.child(div().ml_auto().flex().flex_none().items_center().gap_0p5().pl_2().children(actions))
+                })
+                .into_any_element()
+        }
+    }
+}

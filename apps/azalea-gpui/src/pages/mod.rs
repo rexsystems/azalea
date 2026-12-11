@@ -1,6 +1,8 @@
 //! The pages behind the main navigation.
 
-use gpui::{div, prelude::*, AnyElement, Context, IntoElement, WeakEntity, Window};
+pub mod home;
+
+use gpui::{div, prelude::*, AnyElement, Context, IntoElement, Window};
 
 use crate::app::AppState;
 
@@ -14,21 +16,43 @@ pub enum NavPage {
     Settings,
 }
 
+/// One-shot flags and state the views share (focus requests and the like).
+#[derive(Default)]
 pub struct Pages {
-    pub app: WeakEntity<AppState>,
+    pub prompt_opened: bool,
+    pub drawer_opened: bool,
+    pub batch_opened: bool,
+    pub auth_prompt_changed: bool,
+    pub palette_opened: bool,
 }
 
 impl Pages {
-    pub fn new(app: WeakEntity<AppState>, _window: &mut Window, _cx: &mut Context<AppState>) -> Self {
-        Self { app }
+    pub fn new(_window: &mut Window, _cx: &mut Context<AppState>) -> Self {
+        Self::default()
     }
 
-    pub fn render_page(
-        &mut self,
-        page: NavPage,
-        _window: &mut Window,
-        _cx: &mut Context<AppState>,
-    ) -> AnyElement {
-        div().p_6().child(format!("{page:?}")).into_any_element()
+    pub fn open_palette(&mut self, _window: &mut Window, _cx: &mut Context<AppState>) {
+        self.palette_opened = true;
     }
+}
+
+/// renderNavPage
+pub fn render_nav_page(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+    let columns = crate::prefs::layout() == crate::prefs::LayoutId::Columns;
+    let page = state.nav_page;
+    if columns && page == NavPage::Home {
+        return placeholder("Hosts", cx);
+    }
+    match page {
+        NavPage::Home => home::render(state, window, cx),
+        NavPage::Hosts => placeholder("Hosts", cx),
+        NavPage::Keys => placeholder("Keychain", cx),
+        NavPage::Snippets => placeholder("Snippets", cx),
+        NavPage::Logs => placeholder("Logs", cx),
+        NavPage::Settings => div().into_any_element(),
+    }
+}
+
+fn placeholder(name: &str, _cx: &mut Context<AppState>) -> AnyElement {
+    div().p_6().child(name.to_string()).into_any_element()
 }

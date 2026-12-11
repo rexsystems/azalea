@@ -186,3 +186,14 @@ impl RenderOnce for TextField {
 pub fn placeholder_color(cx: &App) -> gpui::Hsla {
     with_alpha(cx.az().text, 0.5)
 }
+
+/// An input state that lives as long as the element keyed by `id` keeps
+/// rendering (React's `useState` for a text field).
+pub fn keyed_input(
+    id: impl Into<gpui::ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+    init: impl FnOnce(InputState) -> InputState,
+) -> Entity<InputState> {
+    window.use_keyed_state(id, cx, |window, cx| init(InputState::new(window, cx)))
+}

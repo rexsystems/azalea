@@ -103,3 +103,63 @@ pub async fn resize_terminal(app: &AppHandle, session_id: String, cols: u32, row
         c::ssh::resize_terminal(sessions(app), TerminalResizeInput { session_id, cols, rows }).await
     }
 }
+
+// ---------- groups / hosts extras ----------
+
+pub fn create_group(app: &AppHandle, name: String) -> R<HostGroup> {
+    c::groups::create_group(db(app), CreateGroupInput { name })
+}
+pub fn update_group(app: &AppHandle, id: String, name: String) -> R<HostGroup> {
+    c::groups::update_group(db(app), id, UpdateGroupInput { name })
+}
+pub fn delete_group(app: &AppHandle, id: String) -> R<()> {
+    c::groups::delete_group(db(app), id)
+}
+pub fn move_host_to_group(app: &AppHandle, host_id: String, group_id: Option<String>) -> R<()> {
+    c::groups::move_host_to_group(db(app), MoveHostInput { host_id, group_id })
+}
+pub fn wake_on_lan(mac_address: String, broadcast: Option<String>) -> R<()> {
+    c::wol::wake_on_lan(WakeOnLanInput { mac_address, broadcast })
+}
+pub async fn probe_hosts(app: &AppHandle, host_ids: Vec<String>) -> R<Vec<c::probe::HostProbe>> {
+    c::probe::probe_hosts(db(app), host_ids).await
+}
+
+// ---------- ssh sessions ----------
+
+pub async fn prepare_ssh(app: &AppHandle, host_id: String) -> R<String> {
+    c::ssh::prepare_ssh(db(app), sessions(app), host_id).await
+}
+pub async fn start_ssh(app: &AppHandle, session_id: String, cols: u32, rows: u32) -> R<()> {
+    c::ssh::start_ssh(app.clone(), db(app), sessions(app), ConnectInput { host_id: session_id, cols, rows }).await
+}
+pub async fn reconnect_ssh(app: &AppHandle, session_id: String, cols: u32, rows: u32) -> R<()> {
+    c::ssh::reconnect_ssh(app.clone(), db(app), sessions(app), ReconnectInput { session_id, cols, rows }).await
+}
+pub async fn disconnect_ssh(app: &AppHandle, session_id: String) -> R<()> {
+    c::ssh::disconnect_ssh(sessions(app), session_id).await
+}
+pub async fn disconnect_all_ssh(app: &AppHandle) -> R<()> {
+    c::ssh::disconnect_all_ssh(sessions(app)).await
+}
+pub fn create_local_session_id() -> String {
+    format!("local-{}", uuid::Uuid::new_v4())
+}
+pub fn start_local_terminal(app: &AppHandle, session_id: String, cols: u16, rows: u16) -> R<()> {
+    c::local_terminal::start_local_terminal(app.clone(), locals(app), session_id, cols, rows)
+}
+pub fn close_local_terminal(app: &AppHandle, session_id: String) -> R<()> {
+    c::local_terminal::close_local_terminal(locals(app), session_id)
+}
+pub fn close_all_local_terminals(app: &AppHandle) -> R<()> {
+    c::local_terminal::close_all_local_terminals(locals(app))
+}
+pub fn trust_host_key(app: &AppHandle, session_id: String) -> R<()> {
+    c::known_hosts::trust_host_key(db(app), TrustHostKeyInput { session_id })
+}
+pub fn respond_host_key(session_id: String, accept: bool) -> R<()> {
+    c::known_hosts::respond_host_key(session_id, accept)
+}
+pub fn respond_auth_prompt(session_id: String, answers: Option<Vec<String>>) -> R<()> {
+    c::known_hosts::respond_auth_prompt(session_id, answers)
+}

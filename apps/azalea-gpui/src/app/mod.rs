@@ -1,7 +1,14 @@
 //! The main window: App.tsx's state and AppShell's chrome.
 
+pub mod actions;
+pub mod dialogs;
 pub mod keys;
+pub mod main_view;
+pub mod popout;
+pub mod sessions;
 pub mod shell;
+pub mod split;
+pub mod workspaces;
 pub mod single_instance;
 pub mod state;
 pub mod tray;
@@ -51,6 +58,8 @@ pub fn open_main_window(cx: &mut App) {
     let existing = main_view(cx);
     let result = cx.open_window(options, move |window, cx| {
         window.set_rem_size(px(crate::ui::style::REM));
+        // Tauri's undecorated window has no client-side shadow frame.
+        window.set_client_inset(px(0.));
         let view = existing.unwrap_or_else(|| cx.new(|cx| AppState::new(window, cx)));
         window.on_window_should_close(cx, |window, cx| {
             request_close(window, cx);
@@ -122,4 +131,9 @@ pub fn before_quit(cx: &mut App) {
         let locals = core.state::<azalea_core::sessions::local::SharedLocalTerminalManager>();
         let _ = azalea_core::commands::local_terminal::close_all_local_terminals(locals);
     });
+}
+
+/// Whether the main window is open (the web app's `document.visibilityState`).
+pub fn window_visible(cx: &App) -> bool {
+    cx.try_global::<MainWindow>().map_or(false, |m| m.handle.is_some())
 }
