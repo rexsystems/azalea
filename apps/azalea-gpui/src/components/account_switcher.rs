@@ -355,6 +355,7 @@ pub struct AccountPanelUi {
     clear_password: bool,
     clear_form: bool,
     set_email: Option<String>,
+    set_server: Option<String>,
     browser_waiting: bool,
     /// The trigger's bounds, for placing the panel (`placePanel`).
     pub trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -502,6 +503,26 @@ impl AppState {
             .as_ref()
             .map(|e| value(e, cx))
             .unwrap_or_default();
+        self.acct_connect_selfhost(url, cx);
+    }
+
+    /// RexSystems Cloud: the self-hosted flow with the server address filled in.
+    fn acct_add_rexsystems_cloud(&mut self, cx: &mut Context<Self>) {
+        let url = crate::selfhost_url::REXSYSTEMS_CLOUD_URL.to_string();
+        // Fill the form now rather than through `clear_form`, which would run on
+        // the next render and could wipe what the probe below finds.
+        let ui = &mut self.account_panel;
+        ui.set_server = Some(url.clone());
+        ui.set_email = Some(String::new());
+        ui.clear_password = true;
+        ui.instance_name = None;
+        ui.resolved_base = None;
+        ui.resolved_web = None;
+        self.acct_step(AddStep::Selfhost, cx);
+        self.acct_connect_selfhost(url, cx);
+    }
+
+    fn acct_connect_selfhost(&mut self, url: String, cx: &mut Context<Self>) {
         if self.account_panel.busy || url.trim().is_empty() {
             return;
         }
@@ -742,6 +763,9 @@ impl AppState {
         }
         if let Some(v) = self.account_panel.set_email.take() {
             set_value(&email, v, window, cx);
+        }
+        if let Some(v) = self.account_panel.set_server.take() {
+            set_value(&server, v, window, cx);
         }
         let step = self.account_panel.step;
         // The reauth fields have no placeholders in the web form.
@@ -1019,6 +1043,15 @@ impl AppState {
                                 "Encrypted vault in your Dropbox",
                                 busy,
                                 |this, cx| this.acct_add_personal("dropbox", cx),
+                                cx,
+                            ))
+                            .child(choice_row(
+                                "acct-rexcloud",
+                                icon(IconName::HardDriveUpload).size(15.).into_any_element(),
+                                "RexSystems Cloud",
+                                "Encrypted backup at cloud.rexsystems.me",
+                                busy,
+                                |this, cx| this.acct_add_rexsystems_cloud(cx),
                                 cx,
                             ))
                             .child(choice_row(

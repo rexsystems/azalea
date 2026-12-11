@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, Server, SquareTerminal } from "./icons";
+import { ArrowLeft, HardDriveUpload, Server, SquareTerminal } from "./icons";
 import * as api from "../lib/api";
-import { resolveSelfHostUrls } from "../lib/selfhostUrl";
+import { REXSYSTEMS_CLOUD_URL, resolveSelfHostUrls } from "../lib/selfhostUrl";
 import { Logo } from "./Logo";
 import { ProviderIcon } from "./ProviderIcon";
 import { TitleBar } from "./TitleBar";
@@ -72,11 +72,11 @@ export function FirstRunWizard({
     }
   };
 
-  const continueSelfhost = async () => {
+  const continueSelfhost = async (url: string = serverUrl) => {
     try {
       setBusy(true);
       setError(null);
-      const { base_url, web_url } = resolveSelfHostUrls(serverUrl);
+      const { base_url, web_url } = resolveSelfHostUrls(url);
       const probe = await api.probeSelfhost({ baseUrl: base_url, webUrl: web_url });
       setResolvedBase(base_url);
       setResolvedWeb(probe.has_web_ui ? probe.web_url ?? web_url : null);
@@ -170,6 +170,17 @@ export function FirstRunWizard({
                 description="Sign in. Vault stays encrypted in your Dropbox."
                 disabled={busy}
                 onClick={() => void finishPersonal("dropbox")}
+              />
+              <Choice
+                icon={<HardDriveUpload size={18} />}
+                title="RexSystems Cloud"
+                description="Encrypted backup at cloud.rexsystems.me."
+                disabled={busy}
+                onClick={() => {
+                  setServerUrl(REXSYSTEMS_CLOUD_URL);
+                  setStep("selfhost");
+                  void continueSelfhost(REXSYSTEMS_CLOUD_URL);
+                }}
               />
               <Choice
                 icon={<Server size={18} />}

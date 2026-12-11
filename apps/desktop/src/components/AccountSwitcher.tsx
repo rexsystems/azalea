@@ -17,6 +17,7 @@ import {
   ChevronUp,
   Copy,
   Globe,
+  HardDriveUpload,
   Plus,
   Server,
   SquareTerminal,
@@ -26,7 +27,7 @@ import {
 import { PlanBadge } from "./PlanBadge";
 import { ProviderIcon, providerFromKind } from "./ProviderIcon";
 import { UserAvatar } from "./UserAvatar";
-import { resolveSelfHostUrls } from "../lib/selfhostUrl";
+import { REXSYSTEMS_CLOUD_URL, resolveSelfHostUrls } from "../lib/selfhostUrl";
 
 interface AccountSwitcherProps {
   accounts: AccountRecord[];
@@ -246,11 +247,11 @@ export function AccountSwitcher({
     }
   };
 
-  const continueSelfhost = async () => {
+  const continueSelfhost = async (url: string = serverUrl) => {
     try {
       setBusy(true);
       setError(null);
-      const { base_url, web_url } = resolveSelfHostUrls(serverUrl);
+      const { base_url, web_url } = resolveSelfHostUrls(url);
       const probe = await api.probeSelfhost({
         baseUrl: base_url,
         webUrl: web_url,
@@ -634,6 +635,19 @@ export function AccountSwitcher({
                     description="Encrypted vault in your Dropbox"
                     disabled={busy || !onConnectPersonalCloud}
                     onClick={() => void addPersonalCloud("dropbox")}
+                  />
+                  <ChoiceRow
+                    icon={<HardDriveUpload size={15} />}
+                    title="RexSystems Cloud"
+                    description="Encrypted backup at cloud.rexsystems.me"
+                    disabled={busy}
+                    onClick={() => {
+                      setError(null);
+                      resetSelfhostForm();
+                      setServerUrl(REXSYSTEMS_CLOUD_URL);
+                      setStep("selfhost");
+                      void continueSelfhost(REXSYSTEMS_CLOUD_URL);
+                    }}
                   />
                   <ChoiceRow
                     icon={<Server size={15} />}

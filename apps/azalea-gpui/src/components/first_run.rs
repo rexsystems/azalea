@@ -8,7 +8,7 @@ use crate::app::AppState;
 use crate::bridge;
 use crate::theme::ActiveAz;
 use crate::ui::controls::button;
-use crate::ui::field::{focus, is_focused, text_field, value};
+use crate::ui::field::{focus, is_focused, set_value, text_field, value};
 use crate::ui::icon::{icon, mask, IconName};
 use crate::ui::style::{r, Tw};
 
@@ -32,6 +32,8 @@ pub struct FirstRunUi {
     busy: bool,
     error: Option<String>,
     autofocus: bool,
+    /// A server address to put in the field on the next render.
+    set_server: Option<String>,
 }
 
 fn clean(err: &str) -> String {
@@ -103,6 +105,18 @@ impl AppState {
             .as_ref()
             .map(|e| value(e, cx))
             .unwrap_or_default();
+        self.first_run_connect_selfhost(url, cx);
+    }
+
+    /// RexSystems Cloud: the self-hosted flow with the server address filled in.
+    fn first_run_rexsystems_cloud(&mut self, cx: &mut Context<Self>) {
+        let url = crate::selfhost_url::REXSYSTEMS_CLOUD_URL.to_string();
+        self.pages.first_run.set_server = Some(url.clone());
+        self.first_run_set_step(Step::Selfhost, cx);
+        self.first_run_connect_selfhost(url, cx);
+    }
+
+    fn first_run_connect_selfhost(&mut self, url: String, cx: &mut Context<Self>) {
         if self.pages.first_run.busy || url.trim().is_empty() {
             return;
         }
@@ -321,6 +335,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         this.first_run_finish_selfhost(cx)
     });
     let ui = &mut state.pages.first_run;
+    if let Some(v) = ui.set_server.take() {
+        set_value(&server, v, window, cx);
+    }
+    let ui = &mut state.pages.first_run;
     let step = ui.step;
     let busy = ui.busy;
     // autoFocus on the first field of each step.
@@ -379,6 +397,15 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 "Sign in. Vault stays encrypted in your Dropbox.",
                 busy,
                 |this, cx| this.first_run_personal("dropbox", cx),
+                cx,
+            ))
+            .child(choice(
+                "fr-rexcloud",
+                icon(IconName::HardDriveUpload).size(18.).into_any_element(),
+                "RexSystems Cloud",
+                "Encrypted backup at cloud.rexsystems.me.",
+                busy,
+                |this, cx| this.first_run_rexsystems_cloud(cx),
                 cx,
             ))
             .child(choice(

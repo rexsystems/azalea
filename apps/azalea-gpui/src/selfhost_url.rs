@@ -1,5 +1,8 @@
 //! lib/selfhostUrl.ts: API and web URLs from one self-hosted server address.
 
+/// RexSystems Cloud: the hosted server that speaks this same sync API.
+pub const REXSYSTEMS_CLOUD_URL: &str = "https://cloud.rexsystems.me";
+
 pub struct SelfHostUrls {
     pub base_url: String,
     pub web_url: Option<String>,
@@ -100,7 +103,7 @@ pub fn resolve(input: &str) -> Result<SelfHostUrls, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{resolve, REXSYSTEMS_CLOUD_URL};
 
     #[test]
     fn cases() {
@@ -117,5 +120,13 @@ mod tests {
         assert!(resolve("http://example.com").is_err());
         assert!(resolve("ftp://x").is_err());
         assert!(resolve("https://u:p@x.org").is_err());
+    }
+
+    #[test]
+    fn rexsystems_cloud() {
+        // The Cloud serves the sync API under /api and the dashboard at the root.
+        let r = resolve(REXSYSTEMS_CLOUD_URL).unwrap();
+        assert_eq!(r.base_url, "https://cloud.rexsystems.me/api");
+        assert_eq!(r.web_url.as_deref(), Some("https://cloud.rexsystems.me"));
     }
 }

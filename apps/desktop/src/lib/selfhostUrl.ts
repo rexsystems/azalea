@@ -1,5 +1,8 @@
 //! Helpers for self-hosted sync URLs (direct port, reverse proxy, Cloudflare tunnel).
 
+/** RexSystems Cloud: the hosted server that speaks this same sync API. */
+export const REXSYSTEMS_CLOUD_URL = "https://cloud.rexsystems.me";
+
 /**
  * Resolve API + web URLs from a single server address.
  *
