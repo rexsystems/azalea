@@ -1,5 +1,6 @@
 //! The main window: App.tsx's state and AppShell's chrome.
 
+pub mod account_flows;
 pub mod actions;
 pub mod connect_screen;
 pub mod dialogs;

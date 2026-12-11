@@ -29,6 +29,7 @@ pub struct PostConnect {
 #[derive(Default)]
 pub struct SyncDialogs {
     pub post_connect: Option<PostConnect>,
+    pub pending_copy_from_id: Option<String>,
     post_busy: bool,
     post_error: Option<String>,
     post_recovery: Option<String>,
@@ -742,6 +743,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         state.auto_sync_check(cx);
     }
     state.consent_check();
+    state.offer_pending_copy(cx);
     let post = state.sync_dialogs.post_connect.is_some();
     if let Some(el) = post_connect(state, window, cx) {
         out.push(el);

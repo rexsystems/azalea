@@ -37,7 +37,7 @@ pub struct Pages {
     pub palette: crate::components::command_palette::PaletteUi,
     pub batch: crate::components::batch_command::BatchUi,
     pub settings: settings::SettingsUi,
-    /// openVaultDialog: Some(vault_exists) while the vault dialog is requested.
+    pub first_run: crate::components::first_run::FirstRunUi,
     pub keys_clear_name: bool,
     pub keys_clear_passphrase: bool,
     pub keys_focus_passphrase: bool,

@@ -47,6 +47,7 @@ pub struct Button {
     children: SmallVec<[AnyElement; 2]>,
     pad_override: Option<f32>,
     gap_override: Option<f32>,
+    home_primary: bool,
 }
 
 pub fn button(id: impl Into<ElementId>) -> Button {
@@ -58,6 +59,7 @@ pub fn button(id: impl Into<ElementId>) -> Button {
         full: false,
         flex_1: false,
         on_click: None,
+        home_primary: false,
         children: SmallVec::new(),
         pad_override: None,
         gap_override: None,
@@ -74,6 +76,11 @@ impl Button {
     }
     pub fn secondary(self) -> Self {
         self.variant(Variant::Secondary)
+    }
+    /// `className="home-action-primary"` on a primary button.
+    pub fn home_primary(mut self) -> Self {
+        self.home_primary = true;
+        self
     }
     pub fn ghost(self) -> Self {
         self.variant(Variant::Ghost)
@@ -172,11 +179,16 @@ impl RenderOnce for Button {
                 .border_1()
                 .border_color(gpui::hsla(0., 0.91, 0.71, 0.2)),
         };
+        let home = (self.home_primary && self.variant == Variant::Primary).then(|| crate::theme::home_action_primary(cx));
+        if let Some((bg, _, fg)) = home {
+            el = el.bg(bg).text_color(fg);
+        }
         if self.disabled {
             el = el.opacity(0.5);
         } else {
-            let hover_bg = match self.variant {
-                Variant::Primary => brighten(t.accent, 1.1),
+            let hover_bg = match (home, self.variant) {
+                (Some((_, hover, _)), _) => hover,
+                (None, Variant::Primary) => brighten(t.accent, 1.1),
                 _ => t.bg_card_hover,
             };
             el = el.hover(move |s| s.bg(hover_bg));

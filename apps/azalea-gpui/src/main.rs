@@ -8,6 +8,7 @@ mod assets;
 mod bridge;
 mod components;
 mod custom_css;
+mod selfhost_url;
 mod settings_export;
 mod telemetry;
 mod integrations;

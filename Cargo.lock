@@ -770,6 +770,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "tokio",
+ "url",
  "uuid 1.29.3",
 ]
 
