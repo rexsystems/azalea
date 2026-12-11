@@ -3,6 +3,7 @@
 pub mod home;
 pub mod hosts;
 pub mod keys;
+pub mod snippets;
 
 use gpui::{div, prelude::*, AnyElement, Context, IntoElement, Window};
 
@@ -28,6 +29,7 @@ pub struct Pages {
     pub palette_opened: bool,
     pub keys: keys::KeysUi,
     pub hosts: hosts::HostsUi,
+    pub snippets: snippets::SnippetsUi,
     pub keys_clear_name: bool,
     pub keys_clear_passphrase: bool,
     pub keys_focus_passphrase: bool,
@@ -56,7 +58,7 @@ pub fn render_nav_page(state: &mut AppState, window: &mut Window, cx: &mut Conte
         NavPage::Home => home::render(state, window, cx),
         NavPage::Hosts => hosts::render(state, window, cx),
         NavPage::Keys => keys::render(state, window, cx),
-        NavPage::Snippets => placeholder("Snippets", cx),
+        NavPage::Snippets => snippets::render(state, window, cx),
         NavPage::Logs => placeholder("Logs", cx),
         NavPage::Settings => div().into_any_element(),
     }
