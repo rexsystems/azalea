@@ -307,14 +307,14 @@ impl AppState {
     }
 
     /// Keeps broadcasting and presence in step with the open tabs.
-    pub fn after_tabs_changed(&mut self, _cx: &mut Context<Self>) {
+    pub fn after_tabs_changed(&mut self, cx: &mut Context<Self>) {
         if self.broadcasting && self.tabs.iter().filter(|t| !t.popped_out).count() < 2 {
             self.broadcasting = false;
         }
         crate::terminal::set_broadcast_targets(self.broadcast_ids());
         let ssh = self.tabs.iter().filter(|t| !api::is_local_session(&t.id)).count();
         let local = self.tabs.len() - ssh;
-        crate::integrations::presence::send(ssh, local, self.files_panel_session_id.is_some(), self.batch_hosts.is_some());
+        crate::integrations::presence::send(ssh, local, self.files_panel_session_id.is_some(), self.batch_hosts.is_some(), cx);
     }
 
     pub fn broadcast_ids(&self) -> Vec<String> {

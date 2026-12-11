@@ -21,7 +21,7 @@ pub fn email_initials(email: &str) -> String {
     }
 }
 
-/// `<UserAvatar>` (initials; Gravatar images when enabled come later).
+/// `<UserAvatar>`: the Gravatar picture when turned on in Settings, else initials.
 pub fn user_avatar(email: Option<&str>, size: f32, cx: &App) -> AnyElement {
     let t = cx.az();
     let font = (size * 0.34).round().max(10.);
@@ -39,7 +39,14 @@ pub fn user_avatar(email: Option<&str>, size: f32, cx: &App) -> AnyElement {
         .text_color(t.accent)
         .border_1()
         .border_color(t.border_subtle);
+    let picture = email
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && crate::prefs::gravatar_enabled())
+        .and_then(|e| crate::components::gravatar::image(e, size, cx));
     el = match email.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(_) if picture.is_some() => el.child(
+            gpui::img(picture.unwrap()).block().size_full().object_fit(gpui::ObjectFit::Cover),
+        ),
         Some(email) => el.child(email_initials(email)),
         None => el.child(icon(IconName::User).size((size * 0.48).round()).stroke(1.75)),
     };

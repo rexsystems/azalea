@@ -51,6 +51,7 @@ fn main() {
     }
     let data_dir = core.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
     kv::init(data_dir);
+    telemetry::install_crash_reporting();
 
     gpui_platform::application()
         .with_assets(assets::Assets)

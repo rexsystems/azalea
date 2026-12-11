@@ -294,6 +294,7 @@ impl AppState {
             self.sync_dialogs.show_telemetry_consent = true;
             return;
         }
+        crate::telemetry::maybe_ping();
         if !crate::ai::asked() {
             self.sync_dialogs.show_ai_consent = true;
         }
@@ -791,6 +792,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             |this, enabled, cx| {
                 crate::telemetry::set_enabled(enabled);
                 this.sync_dialogs.show_telemetry_consent = false;
+                if enabled {
+                    crate::telemetry::maybe_ping();
+                }
                 if !crate::ai::asked() {
                     this.sync_dialogs.show_ai_consent = true;
                 }
