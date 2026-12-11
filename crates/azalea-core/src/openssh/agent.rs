@@ -210,9 +210,11 @@ mod tests {
         assert_eq!(take_string(&mut view), None);
     }
 
+    #[cfg(unix)]
     #[derive(Clone)]
     struct Fixed(std::sync::Arc<Vec<(String, PrivateKey)>>);
 
+    #[cfg(unix)]
     impl KeySource for Fixed {
         fn public_keys(&self) -> Vec<(String, String, String)> {
             self.0
