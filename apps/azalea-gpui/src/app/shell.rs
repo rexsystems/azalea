@@ -19,14 +19,38 @@ pub struct NavItem {
     pub icon: IconName,
 }
 
-pub const PRIMARY_NAV: &[NavItem] = &[NavItem { id: NavPage::Home, label: "Home", icon: IconName::Home }];
+pub const PRIMARY_NAV: &[NavItem] = &[NavItem {
+    id: NavPage::Home,
+    label: "Home",
+    icon: IconName::Home,
+}];
 
 pub const SECONDARY_NAV: &[NavItem] = &[
-    NavItem { id: NavPage::Hosts, label: "Hosts", icon: IconName::Server },
-    NavItem { id: NavPage::Keys, label: "Keychain", icon: IconName::KeyRound },
-    NavItem { id: NavPage::Snippets, label: "Snippets", icon: IconName::FileCode },
-    NavItem { id: NavPage::Logs, label: "Logs", icon: IconName::Clock },
-    NavItem { id: NavPage::Settings, label: "Settings", icon: IconName::Settings },
+    NavItem {
+        id: NavPage::Hosts,
+        label: "Hosts",
+        icon: IconName::Server,
+    },
+    NavItem {
+        id: NavPage::Keys,
+        label: "Keychain",
+        icon: IconName::KeyRound,
+    },
+    NavItem {
+        id: NavPage::Snippets,
+        label: "Snippets",
+        icon: IconName::FileCode,
+    },
+    NavItem {
+        id: NavPage::Logs,
+        label: "Logs",
+        icon: IconName::Clock,
+    },
+    NavItem {
+        id: NavPage::Settings,
+        label: "Settings",
+        icon: IconName::Settings,
+    },
 ];
 
 fn nav_items(show_home: bool) -> Vec<&'static NavItem> {
@@ -38,7 +62,10 @@ fn nav_items(show_home: bool) -> Vec<&'static NavItem> {
     items
 }
 
-fn on_nav(page: NavPage, cx: &mut Context<AppState>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+fn on_nav(
+    page: NavPage,
+    cx: &mut Context<AppState>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     let weak = cx.entity().downgrade();
     move |_, window, cx| {
         let _ = weak.update(cx, |this, cx| this.navigate(page, window, cx));
@@ -58,17 +85,30 @@ fn nav_button(item: &NavItem, active: bool, cx: &mut Context<AppState>) -> AnyEl
         .px_3p5()
         .py(crate::ui::r(0.65))
         .text_sm_tw()
-        .bg(if active { t.nav_active } else { gpui::transparent_black() })
+        .bg(if active {
+            t.nav_active
+        } else {
+            gpui::transparent_black()
+        })
         .text_color(if active { t.text } else { t.text_muted })
         .when(!active, |d| d.hover(move |s| s.bg(t.bg_card_hover)))
         .on_click(on_nav(item.id, cx))
-        .child(icon(item.icon).size(18.).stroke(if active { 2. } else { 1.5 }))
+        .child(
+            icon(item.icon)
+                .size(18.)
+                .stroke(if active { 2. } else { 1.5 }),
+        )
         .child(item.label)
         .into_any_element()
 }
 
 /// `<CommandNavLink>` in the Command layout's title bar.
-fn command_nav_link(item: &NavItem, active: bool, compact: bool, cx: &mut Context<AppState>) -> AnyElement {
+fn command_nav_link(
+    item: &NavItem,
+    active: bool,
+    compact: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let icon_only = compact && !active;
     div()
@@ -81,12 +121,23 @@ fn command_nav_link(item: &NavItem, active: bool, compact: bool, cx: &mut Contex
         .rounded_md_tw()
         .text_sm_tw()
         .map(|d| if icon_only { d.px_2() } else { d.px_2p5() })
-        .bg(if active { t.nav_active } else { gpui::transparent_black() })
+        .bg(if active {
+            t.nav_active
+        } else {
+            gpui::transparent_black()
+        })
         .text_color(if active { t.text } else { t.text_muted })
         .when(!active, |d| d.hover(move |s| s.bg(t.bg_card_hover)))
-        .when(icon_only, |d| d.tooltip(crate::ui::tooltip::text(item.label)))
+        .when(icon_only, |d| {
+            d.tooltip(crate::ui::tooltip::text(item.label))
+        })
+        .on_mouse_down(MouseButton::Left, keep_click)
         .on_click(on_nav(item.id, cx))
-        .child(icon(item.icon).size(15.).stroke(if active { 2. } else { 1.5 }))
+        .child(
+            icon(item.icon)
+                .size(15.)
+                .stroke(if active { 2. } else { 1.5 }),
+        )
         .when(!icon_only, |d| d.child(item.label))
         .into_any_element()
 }
@@ -101,12 +152,20 @@ fn rail_button(item: &NavItem, active: bool, cx: &mut Context<AppState>) -> AnyE
         .items_center()
         .justify_center()
         .rounded_lg_tw()
-        .bg(if active { t.nav_active } else { gpui::transparent_black() })
+        .bg(if active {
+            t.nav_active
+        } else {
+            gpui::transparent_black()
+        })
         .text_color(if active { t.text } else { t.text_muted })
         .when(!active, |d| d.hover(move |s| s.bg(t.bg_card_hover)))
         .tooltip(crate::ui::tooltip::text(item.label))
         .on_click(on_nav(item.id, cx))
-        .child(icon(item.icon).size(19.).stroke(if active { 2. } else { 1.5 }))
+        .child(
+            icon(item.icon)
+                .size(19.)
+                .stroke(if active { 2. } else { 1.5 }),
+        )
         .into_any_element()
 }
 
@@ -128,6 +187,14 @@ fn status_bar(message: &SharedString, cx: &App) -> AnyElement {
         .child(div().truncate().child(message.clone()))
         .child(div().flex_none().child(format!("v{}", crate::APP_VERSION)))
         .into_any_element()
+}
+
+/// For a button inside the title bar's drag region: handle the press here so
+/// it isn't passed on as a window drag. On Windows the drag region is the
+/// caption, and an unhandled press there starts the system's move loop, which
+/// swallows the click.
+pub fn keep_click(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
 }
 
 /// A region that moves the window when dragged, like `data-tauri-drag-region`.
@@ -259,7 +326,11 @@ pub fn title_bar(
                 if maximized { "Restore" } else { "Maximize" },
                 false,
                 mask(
-                    if maximized { "icons/chrome/restore.svg" } else { "icons/chrome/maximize.svg" },
+                    if maximized {
+                        "icons/chrome/restore.svg"
+                    } else {
+                        "icons/chrome/maximize.svg"
+                    },
                     12.,
                 )
                 .text_color(t.text_muted),
@@ -271,7 +342,7 @@ pub fn title_bar(
                 "Close",
                 true,
                 icon(IconName::WindowClose).size(14.),
-                |window, cx| crate::app::request_close(window, cx),
+                crate::app::request_close,
                 cx,
             )),
     )
@@ -287,7 +358,15 @@ fn main_area(children: AnyElement, side_panel: Option<AnyElement>) -> AnyElement
         .min_h_0()
         .flex_1()
         .overflow_hidden()
-        .child(div().flex().flex_col().min_h_0().flex_1().size_full().child(children))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .flex_1()
+                .size_full()
+                .child(children),
+        )
         .children(side_panel)
         .into_any_element()
 }
@@ -315,18 +394,17 @@ pub fn render_shell(
 
     match layout {
         LayoutId::Command => {
-            let inline_tabs = if show_tabs { Some(state.render_tab_bar(true, window, cx)) } else { None };
+            let inline_tabs = if show_tabs {
+                Some(state.render_tab_bar(true, window, cx))
+            } else {
+                None
+            };
             let compact = inline_tabs.is_some();
-            let nav = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_0p5()
-                .children(
-                    nav_items(show_home)
-                        .into_iter()
-                        .map(|item| command_nav_link(item, active == item.id, compact, cx)),
-                );
+            let nav = div().flex().flex_none().items_center().gap_0p5().children(
+                nav_items(show_home)
+                    .into_iter()
+                    .map(|item| command_nav_link(item, active == item.id, compact, cx)),
+            );
             let tail = match inline_tabs {
                 Some(tabs) => div()
                     .flex()
@@ -341,7 +419,18 @@ pub fn render_shell(
             };
             let switcher = state.render_account_switcher(true, window, cx);
             root.child(title_bar(
-                Some(div().flex().h_full().min_w_0().flex_1().items_center().gap_1().child(nav).child(tail).into_any_element()),
+                Some(
+                    div()
+                        .flex()
+                        .h_full()
+                        .min_w_0()
+                        .flex_1()
+                        .items_center()
+                        .gap_1()
+                        .child(nav)
+                        .child(tail)
+                        .into_any_element(),
+                ),
                 Some(switcher),
                 window,
                 cx,
@@ -351,9 +440,17 @@ pub fn render_shell(
             .into_any_element()
         }
         LayoutId::Columns => {
-            let rail_active = if active == NavPage::Home { NavPage::Hosts } else { active };
+            let rail_active = if active == NavPage::Home {
+                NavPage::Hosts
+            } else {
+                active
+            };
             let switcher = state.render_account_switcher(true, window, cx);
-            let tabs = if show_tabs { Some(state.render_tab_bar(false, window, cx)) } else { None };
+            let tabs = if show_tabs {
+                Some(state.render_tab_bar(false, window, cx))
+            } else {
+                None
+            };
             let rail = div()
                 .flex()
                 .w(crate::ui::r(3.5))
@@ -381,40 +478,49 @@ pub fn render_shell(
                 );
             root.child(title_bar(None, Some(switcher), window, cx))
                 .child(
-                    div()
-                        .flex()
-                        .min_h_0()
-                        .flex_1()
-                        .child(rail)
-                        .child(
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .flex_1()
-                                .flex_col()
-                                .children(tabs)
-                                .child(main_area(children, side_panel))
-                                .child(status_bar(&status, cx)),
-                        ),
+                    div().flex().min_h_0().flex_1().child(rail).child(
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .flex_1()
+                            .flex_col()
+                            .children(tabs)
+                            .child(main_area(children, side_panel))
+                            .child(status_bar(&status, cx)),
+                    ),
                 )
                 .into_any_element()
         }
         LayoutId::Classic => {
             let switcher = state.render_account_switcher(false, window, cx);
-            let tabs = if show_tabs { Some(state.render_tab_bar(false, window, cx)) } else { None };
+            let tabs = if show_tabs {
+                Some(state.render_tab_bar(false, window, cx))
+            } else {
+                None
+            };
             let mut list = div().flex_1().px_2().py_2p5();
             if show_home {
                 list = list
                     .child(
                         div().flex().flex_col().gap_0p5().children(
-                            PRIMARY_NAV.iter().map(|item| nav_button(item, active == item.id, cx)),
+                            PRIMARY_NAV
+                                .iter()
+                                .map(|item| nav_button(item, active == item.id, cx)),
                         ),
                     )
-                    .child(div().my_3().mx_2().border_t_1().border_color(t.border_subtle));
+                    .child(
+                        div()
+                            .my_3()
+                            .mx_2()
+                            .border_t_1()
+                            .border_color(t.border_subtle),
+                    );
             }
             list = list.child(
                 div().flex().flex_col().gap_0p5().children(
-                    SECONDARY_NAV.iter().map(|item| nav_button(item, active == item.id, cx)),
+                    SECONDARY_NAV
+                        .iter()
+                        .map(|item| nav_button(item, active == item.id, cx)),
                 ),
             );
             let sidebar = div()

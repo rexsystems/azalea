@@ -20,7 +20,7 @@ fn listen(cx: &mut App) -> mpsc::UnboundedSender<&'static str> {
     let (tx, mut rx) = mpsc::unbounded::<&'static str>();
     cx.spawn(async move |cx| {
         while let Some(action) = rx.next().await {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 let core = crate::bridge::core(cx);
                 azalea_core::voice::handle_tray_action(&core, action);
             });
@@ -34,6 +34,19 @@ fn listen(cx: &mut App) -> mpsc::UnboundedSender<&'static str> {
 fn icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
     let img = crate::window_icon()?;
     Some((img.as_raw().clone(), img.width(), img.height()))
+}
+
+/// The app icon scaled to `size` px with a high-quality filter.
+#[allow(dead_code)]
+fn sized_rgba(size: u32) -> Option<(Vec<u8>, u32, u32)> {
+    let img = crate::window_icon()?;
+    let scaled = image::imageops::resize(
+        img.as_ref(),
+        size,
+        size,
+        image::imageops::FilterType::Lanczos3,
+    );
+    Some((scaled.into_raw(), size, size))
 }
 
 #[cfg(target_os = "linux")]
@@ -66,7 +79,10 @@ mod imp {
             self.icon.clone()
         }
         fn tool_tip(&self) -> ksni::ToolTip {
-            ksni::ToolTip { title: self.tooltip.clone(), ..Default::default() }
+            ksni::ToolTip {
+                title: self.tooltip.clone(),
+                ..Default::default()
+            }
         }
         fn activate(&mut self, _x: i32, _y: i32) {
             self.send("show");
@@ -101,13 +117,32 @@ mod imp {
     pub fn init(cx: &mut App) {
         let tx = listen(cx);
         // StatusNotifierItem wants ARGB32 in network byte order.
-        let icon = icon_rgba()
+        // Several sizes, so the tray host picks a sharp one instead of
+        // scaling the 256px image down.
+        let icon = [16, 22, 24, 32, 48, 64, 256]
+            .into_iter()
+            .filter_map(sized_rgba)
             .map(|(rgba, width, height)| {
-                let data = rgba.chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
-                vec![ksni::Icon { width: width as i32, height: height as i32, data }]
+                let data = rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|p| [p[3], p[0], p[1], p[2]])
+                    .collect();
+                ksni::Icon {
+                    width: width as i32,
+                    height: height as i32,
+                    data,
+                }
             })
-            .unwrap_or_default();
-        STATE.with(|s| *s.borrow_mut() = Some(State { tx, icon, handle: None }));
+            .collect();
+        STATE.with(|s| {
+            *s.borrow_mut() = Some(State {
+                tx,
+                icon,
+                handle: None,
+            })
+        });
     }
 
     pub fn set(visible: bool, tooltip: &str, _cx: &mut App) {
@@ -121,7 +156,11 @@ mod imp {
                     handle.update(move |tray| tray.tooltip = tooltip);
                 }
             } else if visible {
-                let tray = Tray { tooltip: tooltip.into(), icon: state.icon.clone(), tx: state.tx.clone() };
+                let tray = Tray {
+                    tooltip: tooltip.into(),
+                    icon: state.icon.clone(),
+                    tx: state.tx.clone(),
+                };
                 // Keep the item up even when no tray host is running yet, so it
                 // shows once one starts (as libappindicator did for Tauri).
                 match tray.assume_sni_available(true).spawn() {
@@ -169,7 +208,11 @@ mod imp {
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
             if matches!(
                 event,
-                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
             ) {
                 let _ = tx.unbounded_send("show");
             }
@@ -179,7 +222,7 @@ mod imp {
             .with_menu(Box::new(menu))
             .with_tooltip("Azalea voice assistant")
             .with_menu_on_left_click(false);
-        if let Some(icon) = icon_rgba().and_then(|(rgba, w, h)| tray_icon::Icon::from_rgba(rgba, w, h).ok()) {
+        if let Some(icon) = tray_image() {
             builder = builder.with_icon(icon);
         }
         match builder.build() {
@@ -190,6 +233,28 @@ mod imp {
             }
             Err(error) => eprintln!("Could not initialize the system tray: {error}"),
         }
+    }
+
+    /// On Windows, the executable's icon resource at the system's small-icon
+    /// size, so the tray gets the hand-drawn 16/24/32px images rather than a
+    /// scaled-down 256px one.
+    #[cfg(target_os = "windows")]
+    fn tray_image() -> Option<tray_icon::Icon> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSMICON, SM_CYSMICON,
+        };
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+        let size = (w > 0 && h > 0).then_some((w as u32, h as u32));
+        tray_icon::Icon::from_resource(1, size).ok().or_else(|| {
+            icon_rgba().and_then(|(rgba, w, h)| tray_icon::Icon::from_rgba(rgba, w, h).ok())
+        })
+    }
+
+    /// macOS draws the status item at menu-bar height and scales the image.
+    #[cfg(target_os = "macos")]
+    fn tray_image() -> Option<tray_icon::Icon> {
+        let (rgba, w, h) = sized_rgba(64)?;
+        tray_icon::Icon::from_rgba(rgba, w, h).ok()
     }
 
     pub fn set(visible: bool, tooltip: &str, _cx: &mut App) {

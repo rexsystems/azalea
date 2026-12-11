@@ -1,6 +1,8 @@
 //! TabBar.tsx and the tab actions App.tsx gives it.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, IntoElement, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, ElementId, IntoElement, SharedString, Window,
+};
 
 use crate::api;
 use crate::app::{AppState, TabStatus};
@@ -37,15 +39,27 @@ impl AppState {
             }
             mapped.push(DisplayTab {
                 id: tab.id.clone(),
-                title: if *c > 1 { format!("{} ({})", tab.title, c) } else { tab.title.clone() },
+                title: if *c > 1 {
+                    format!("{} ({})", tab.title, c)
+                } else {
+                    tab.title.clone()
+                },
                 status: tab.status,
                 split_with_id: tab.split_with_id.clone(),
-                color: self.hosts.iter().find(|h| h.id == tab.host_id).and_then(|h| host_color(h, cx)),
+                color: self
+                    .hosts
+                    .iter()
+                    .find(|h| h.id == tab.host_id)
+                    .and_then(|h| host_color(h, cx)),
                 broadcast: broadcast.contains(&tab.id),
             });
         }
-        let Some(active) = self.active_tab() else { return mapped };
-        let Some(mate) = active.split_with_id.clone() else { return mapped };
+        let Some(active) = self.active_tab() else {
+            return mapped;
+        };
+        let Some(mate) = active.split_with_id.clone() else {
+            return mapped;
+        };
         let a = mapped.iter().position(|t| t.id == active.id);
         let b = mapped.iter().position(|t| t.id == mate);
         match (a, b) {
@@ -61,10 +75,16 @@ impl AppState {
     }
 
     pub fn active_forward_count(&self) -> usize {
-        let Some(active) = self.active_tab() else { return 0 };
+        let Some(active) = self.active_tab() else {
+            return 0;
+        };
         self.forward_statuses
             .get(&active.id)
-            .map(|m| m.values().filter(|s| s.state == "listening" || s.state == "connected").count())
+            .map(|m| {
+                m.values()
+                    .filter(|s| s.state == "listening" || s.state == "connected")
+                    .count()
+            })
             .unwrap_or(0)
     }
 
@@ -82,7 +102,8 @@ impl AppState {
         if self.viewing_terminal {
             if let Some(active) = self.active_tab().cloned() {
                 if !api::is_local_session(&active.id) {
-                    let files_open = self.files_panel_session_id.as_deref() == Some(active.id.as_str());
+                    let files_open =
+                        self.files_panel_session_id.as_deref() == Some(active.id.as_str());
                     acts.push((
                         IconName::FolderTree,
                         "File browser".into(),
@@ -90,7 +111,11 @@ impl AppState {
                         Box::new(|this, _, cx| {
                             if let Some(id) = this.active_tab_id.clone() {
                                 this.files_panel_session_id =
-                                    if this.files_panel_session_id.as_ref() == Some(&id) { None } else { Some(id) };
+                                    if this.files_panel_session_id.as_ref() == Some(&id) {
+                                        None
+                                    } else {
+                                        Some(id)
+                                    };
                                 this.after_tabs_changed(cx);
                                 cx.notify();
                             }
@@ -99,7 +124,11 @@ impl AppState {
                     let n = self.active_forward_count();
                     acts.push((
                         IconName::ArrowLeftRight,
-                        if n > 0 { format!("Port forwarding ({n} active)") } else { "Port forwarding".into() },
+                        if n > 0 {
+                            format!("Port forwarding ({n} active)")
+                        } else {
+                            "Port forwarding".into()
+                        },
                         self.forwards_open || n > 0,
                         Box::new(|this, _, cx| {
                             this.snippets_open = false;
@@ -131,7 +160,11 @@ impl AppState {
                             this.snippets_open = false;
                             if let Some(id) = this.active_tab_id.clone() {
                                 this.ai_panel_session_id =
-                                    if this.ai_panel_session_id.as_ref() == Some(&id) { None } else { Some(id) };
+                                    if this.ai_panel_session_id.as_ref() == Some(&id) {
+                                        None
+                                    } else {
+                                        Some(id)
+                                    };
                             }
                             cx.notify();
                         }),
@@ -140,7 +173,11 @@ impl AppState {
                 if self.tabs.iter().filter(|t| !t.popped_out).count() > 1 {
                     acts.push((
                         IconName::Network,
-                        if self.broadcasting { "Stop broadcasting input".into() } else { "Broadcast input to all terminals".into() },
+                        if self.broadcasting {
+                            "Stop broadcasting input".into()
+                        } else {
+                            "Broadcast input to all terminals".into()
+                        },
                         self.broadcasting,
                         Box::new(|this, _, cx| {
                             this.broadcasting = !this.broadcasting;
@@ -152,7 +189,11 @@ impl AppState {
                 let split = active.split_with_id.is_some();
                 acts.push((
                     IconName::Columns2,
-                    if split { "Unsplit".into() } else { "Split view".into() },
+                    if split {
+                        "Unsplit".into()
+                    } else {
+                        "Split view".into()
+                    },
                     split,
                     Box::new(|this, _, cx| this.split_active_tab(cx)),
                 ));
@@ -175,28 +216,43 @@ impl AppState {
                     .text_color(if active { t.accent } else { t.text_muted })
                     .hover(move |s| s.bg(t.bg_card_hover))
                     .tooltip(crate::ui::tooltip::text(title.clone()))
+                    .on_mouse_down(gpui::MouseButton::Left, crate::app::shell::keep_click)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         f(this, window, cx)
                     }))
                     // `data-azalea-popover-trigger`: the popovers ignore a press here.
-                    .when(title == "Port forwarding" || title == "Snippets" || title == "AI", |d| {
-                        d.on_hover(cx.listener(|this, hovered: &bool, _, _| {
-                            this.pages.popovers.trigger_hovered = *hovered;
-                        }))
-                    })
+                    .when(
+                        title == "Port forwarding" || title == "Snippets" || title == "AI",
+                        |d| {
+                            d.on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                                this.pages.popovers.trigger_hovered = *hovered;
+                            }))
+                        },
+                    )
                     .child(icon(name).size(15.))
                     .into_any_element()
             })
             .collect()
     }
 
-    pub fn render_tab_bar(&mut self, inline: bool, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_tab_bar(
+        &mut self,
+        inline: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = cx.az().clone();
         let tabs = self.display_tabs(cx);
-        let active_id = if self.viewing_terminal { self.active_tab_id.clone() } else { None };
+        let active_id = if self.viewing_terminal {
+            self.active_tab_id.clone()
+        } else {
+            None
+        };
         let pair: Option<(String, String)> = active_id.as_ref().and_then(|a| {
-            tabs.iter().find(|t| &t.id == a).and_then(|t| t.split_with_id.clone().map(|m| (a.clone(), m)))
+            tabs.iter()
+                .find(|t| &t.id == a)
+                .and_then(|t| t.split_with_id.clone().map(|m| (a.clone(), m)))
         });
         let in_pair = |id: &str| pair.as_ref().is_some_and(|(a, b)| a == id || b == id);
         let mut items: Vec<AnyElement> = Vec::new();
@@ -230,13 +286,36 @@ impl AppState {
                 .rounded_tr(if with_next { px(0.) } else { radius })
                 .rounded_br(if with_next { px(0.) } else { radius })
                 .when(with_prev, |d| d.ml(px(-1.)))
-                .bg(if filled { t.bg_card } else { gpui::transparent_black() })
-                .border_color(if filled { t.border_subtle } else { gpui::transparent_black() })
+                .bg(if filled {
+                    t.bg_card
+                } else {
+                    gpui::transparent_black()
+                })
+                .border_color(if filled {
+                    t.border_subtle
+                } else {
+                    gpui::transparent_black()
+                })
                 .text_color(if is_active { t.text } else { t.text_muted })
                 .hover(move |s| s.bg(t.bg_card_hover))
-                .map(|d| if inline { d.min_w(crate::ui::r(6.5)).flex_shrink_1() } else { d.flex_none() });
+                .on_mouse_down(gpui::MouseButton::Left, crate::app::shell::keep_click)
+                .map(|d| {
+                    if inline {
+                        d.min_w(crate::ui::r(6.5)).flex_shrink_1()
+                    } else {
+                        d.flex_none()
+                    }
+                });
             if let Some(color) = tab.color {
-                el = el.child(div().absolute().left_0().right_0().bottom_0().h(px(2.)).bg(color));
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.))
+                        .bg(color),
+                );
             }
             let title_max = if inline { 180. } else { 220. };
             el = el
@@ -258,10 +337,27 @@ impl AppState {
                                 .child(icon(IconName::SquareTerminal).size(14.).stroke(1.75))
                                 .into_any_element()
                         } else {
-                            div().size(crate::ui::r(0.625)).flex_none().rounded_full().bg(dot).into_any_element()
+                            div()
+                                .size(crate::ui::r(0.625))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(dot)
+                                .into_any_element()
                         })
-                        .child(div().truncate().medium().max_w(px(title_max)).child(tab.title.clone()))
-                        .when(tab.broadcast, |d| d.child(div().text_color(t.accent).child(icon(IconName::Network).size(12.)))),
+                        .child(
+                            div()
+                                .truncate()
+                                .medium()
+                                .max_w(px(title_max))
+                                .child(tab.title.clone()),
+                        )
+                        .when(tab.broadcast, |d| {
+                            d.child(
+                                div()
+                                    .text_color(t.accent)
+                                    .child(icon(IconName::Network).size(12.)),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -303,8 +399,22 @@ impl AppState {
                         .overflow_x_scroll()
                         .children(items),
                 )
-                .child(crate::app::shell::drag_region("tabs-drag").h_full().min_w_4().flex_1())
-                .when(!actions.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap_0p5().children(actions)))
+                .child(
+                    crate::app::shell::drag_region("tabs-drag")
+                        .h_full()
+                        .min_w_4()
+                        .flex_1(),
+                )
+                .when(!actions.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_0p5()
+                            .children(actions),
+                    )
+                })
                 .into_any_element()
         } else {
             div()
@@ -322,7 +432,16 @@ impl AppState {
                 .border_color(t.border_subtle)
                 .children(items)
                 .when(!actions.is_empty(), |d| {
-                    d.child(div().ml_auto().flex().flex_none().items_center().gap_0p5().pl_2().children(actions))
+                    d.child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_0p5()
+                            .pl_2()
+                            .children(actions),
+                    )
                 })
                 .into_any_element()
         }

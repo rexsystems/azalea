@@ -44,3 +44,11 @@ ksni = { version = "0.3", default-features = false, features = ["blocking", "asy
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = "0.21"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+
+# Embeds icons/icon.ico in the Windows executable. GPUI loads the window and
+# taskbar icon from resource 1, and the tray uses the same resource.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
