@@ -343,3 +343,73 @@ pub async fn ssh_config_export_set(app: &AppHandle, enabled: bool) -> R<SshConfi
     )
     .await
 }
+
+// ---------- voice assistant ----------
+
+pub use azalea_core::voice::Preferences as VoicePreferences;
+
+/// `VoiceStatus` from lib/voice.ts. The core's status keeps its fields
+/// private, so it is read through its serialized form like the web did.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceStatus {
+    pub preferences: VoicePrefsView,
+    pub phase: String,
+    pub message: String,
+    pub model_ready: bool,
+    pub download_percent: u8,
+    pub tts_ready: bool,
+    pub tts_download_percent: u8,
+    pub speech_available: bool,
+    pub tray_available: bool,
+    pub last_command: Option<String>,
+    pub last_reply: Option<String>,
+    pub reply_error: Option<String>,
+    pub microphone: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePrefsView {
+    pub enabled: bool,
+    pub keep_in_tray: bool,
+    pub voice_replies: bool,
+    pub allow_wake_on_lan: bool,
+    pub language: String,
+    pub sensitivity: f32,
+}
+
+pub fn voice_status_from(value: &serde_json::Value) -> Option<VoiceStatus> {
+    serde_json::from_value(value.clone()).ok()
+}
+
+fn voice_view(status: azalea_core::voice::Status) -> R<VoiceStatus> {
+    serde_json::to_value(status)
+        .and_then(serde_json::from_value)
+        .map_err(|e| e.to_string())
+}
+
+fn voice_state(app: &AppHandle) -> azalea_core::host::State<'static, azalea_core::voice::VoiceAssistant> {
+    app.state::<azalea_core::voice::VoiceAssistant>()
+}
+
+pub fn voice_status(app: &AppHandle) -> R<VoiceStatus> {
+    voice_view(azalea_core::voice::voice_status(voice_state(app)))
+}
+pub async fn voice_set_preferences(app: &AppHandle, prefs: VoicePrefsView) -> R<VoiceStatus> {
+    let prefs: VoicePreferences =
+        serde_json::to_value(prefs).and_then(serde_json::from_value).map_err(|e| e.to_string())?;
+    voice_view(azalea_core::voice::voice_set_preferences(app.clone(), voice_state(app), prefs).await?)
+}
+pub async fn voice_download_model(app: &AppHandle) -> R<VoiceStatus> {
+    voice_view(azalea_core::voice::voice_download_model(app.clone(), voice_state(app)).await?)
+}
+pub async fn voice_download_tts(app: &AppHandle) -> R<VoiceStatus> {
+    voice_view(azalea_core::voice::voice_download_tts(app.clone(), voice_state(app)).await?)
+}
+pub async fn voice_restart(app: &AppHandle) -> R<VoiceStatus> {
+    voice_view(azalea_core::voice::voice_restart(app.clone(), voice_state(app)).await?)
+}
+pub async fn voice_test_reply(app: &AppHandle) -> R<()> {
+    azalea_core::voice::voice_test_reply(voice_state(app)).await
+}

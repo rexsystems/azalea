@@ -5,6 +5,7 @@
 mod import;
 mod index;
 mod update;
+mod voice;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -65,6 +66,7 @@ pub struct SettingsUi {
     batch_error: Option<String>,
     pub update: update::UpdateUi,
     import: import::ImportUi,
+    voice: voice::VoiceUi,
     /// A search result waiting for its row to be laid out: label and frames waited.
     reveal: Option<(String, u32)>,
     /// The row tinted after a search, with a counter that restarts the tint.
@@ -1415,8 +1417,10 @@ fn ai(_state: &mut AppState, _ctx: &RowCtx, _window: &mut Window, cx: &mut Conte
     div().child(panel_header("AI", "Your API keys, your provider. Off by default.", cx)).into_any_element()
 }
 
-fn voice(_state: &mut AppState, _ctx: &RowCtx, _window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn voice(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+    let content = voice::render(state, window, cx);
     div()
         .child(panel_header("Voice assistant", "Local speech recognition and spoken replies. Off by default.", cx))
+        .child(setting_row("Setup", None, content, ctx.last(), cx))
         .into_any_element()
 }
