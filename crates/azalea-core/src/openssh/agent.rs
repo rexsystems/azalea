@@ -266,11 +266,17 @@ mod tests {
                 PrivateKey::random(&mut rng, russh::keys::Algorithm::Rsa { hash: None }).unwrap(),
             ),
         ];
-        let dir = std::env::temp_dir().join(format!("azalea-agent-{}", uuid::Uuid::new_v4()));
+        // Short path under /tmp: a Unix socket path is limited to about 104
+        // bytes, and macOS's per-user temp dir alone takes half of that.
+        let short = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::path::PathBuf::from("/tmp").join(format!("az-{}", &short[..12]));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("agent.sock");
         let task = tokio::spawn(run(Fixed(std::sync::Arc::new(keys.clone())), sock.clone()));
         while !sock.exists() {
+            if task.is_finished() {
+                panic!("agent stopped before listening: {:?}", task.await);
+            }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
 

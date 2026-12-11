@@ -238,7 +238,11 @@ mod tests {
                     .args(["-G", "-F", file.to_str().unwrap(), alias])
                     .output()
                     .unwrap();
-                String::from_utf8(out.stdout).unwrap()
+                // Windows OpenSSH prints CRLF and expands `~` with backslashes.
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .replace("\r\n", "\n")
+                    .replace('\\', "/")
             };
             let web = resolve("web");
             assert!(web.contains("hostname 10.0.0.1"));
