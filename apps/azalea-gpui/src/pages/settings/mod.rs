@@ -2,6 +2,7 @@
 //! live in this file. Larger sections (sync, import, AI, voice, updates)
 //! have their own modules.
 
+mod import;
 mod index;
 mod update;
 
@@ -63,6 +64,7 @@ pub struct SettingsUi {
     batch_duration_error: Option<String>,
     batch_error: Option<String>,
     pub update: update::UpdateUi,
+    import: import::ImportUi,
     /// A search result waiting for its row to be laid out: label and frames waited.
     reveal: Option<(String, u32)>,
     /// The row tinted after a search, with a counter that restarts the tint.
@@ -483,6 +485,7 @@ impl AppState {
         if !show {
             // The web page stays mounted but hidden; only stop the Discord poll.
             self.pages.settings.discord_poll = None;
+            self.import_stop_export_poll();
             return None;
         }
         Some(render(self, window, cx))
@@ -551,6 +554,9 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
         }
     } else {
         state.pages.settings.discord_poll = None;
+    }
+    if tab != Tab::Import {
+        state.import_stop_export_poll();
     }
 
     // A search result waits for its tab to lay out, then scrolls to its row.
@@ -1393,13 +1399,15 @@ fn account(state: &mut AppState, ctx: &RowCtx, _window: &mut Window, cx: &mut Co
     div().child(panel_header("Account", description, cx)).into_any_element()
 }
 
-fn import(_state: &mut AppState, _ctx: &RowCtx, _window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn import(state: &mut AppState, _ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+    state.import_section_shown(cx);
     div()
         .child(panel_header(
             "Import",
             "Import from ~/.ssh, restore an Azalea backup or config file, or share your hosts with VS Code.",
             cx,
         ))
+        .child(import::render(state, window, cx))
         .into_any_element()
 }
 

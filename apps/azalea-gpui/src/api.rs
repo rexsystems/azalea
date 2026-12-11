@@ -308,3 +308,38 @@ pub fn desktop_prefs_set(app: &AppHandle, preferences: DesktopPreferences) -> R<
 pub fn set_crash_reporting_enabled(enabled: bool) {
     azalea_core::crash_report::set_crash_reporting_enabled(enabled)
 }
+
+// ---------- ~/.ssh import ----------
+
+pub use c::ssh_import::{ImportSshDirResult, SshDirHostCandidate, SshDirScanResult};
+
+pub async fn scan_ssh_dir(app: &AppHandle) -> R<SshDirScanResult> {
+    c::ssh_import::scan_ssh_dir(db(app)).await
+}
+pub fn import_ssh_dir(
+    app: &AppHandle,
+    key_paths: Vec<String>,
+    hosts: Vec<SshDirHostCandidate>,
+    passphrase: Option<String>,
+) -> R<ImportSshDirResult> {
+    c::ssh_import::import_ssh_dir(
+        db(app),
+        c::ssh_import::ImportSshDirInput { key_paths, hosts, passphrase },
+    )
+}
+
+// ---------- OpenSSH config export ----------
+
+pub use azalea_core::openssh::ExportStatus as SshConfigExportStatus;
+
+pub fn ssh_config_export_status(app: &AppHandle) -> SshConfigExportStatus {
+    azalea_core::openssh::openssh_export_status(app.state::<azalea_core::openssh::OpenSshExport>())
+}
+pub async fn ssh_config_export_set(app: &AppHandle, enabled: bool) -> R<SshConfigExportStatus> {
+    azalea_core::openssh::openssh_export_set(
+        app.clone(),
+        app.state::<azalea_core::openssh::OpenSshExport>(),
+        enabled,
+    )
+    .await
+}
