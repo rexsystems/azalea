@@ -5,6 +5,7 @@
 mod ai;
 mod import;
 mod mcp;
+mod sync;
 mod index;
 mod update;
 mod voice;
@@ -71,6 +72,7 @@ pub struct SettingsUi {
     voice: voice::VoiceUi,
     ai: ai::AiSettingsUi,
     mcp: mcp::McpUi,
+    sync: sync::SyncUi,
     /// A search result waiting for its row to be laid out: label and frames waited.
     reveal: Option<(String, u32)>,
     /// The row tinted after a search, with a counter that restarts the tint.
@@ -482,6 +484,15 @@ const DISCORD_OPTIONS: &[(PresenceMode, &str, &str)] = &[
 ];
 
 impl AppState {
+    /// The Account tab's dialogs (SyncSection renders them `fixed`), while that tab shows.
+    pub fn settings_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let show = self.settings_mounted && self.nav_page == crate::pages::NavPage::Settings && !self.viewing_terminal;
+        if !show || self.pages.settings.tab != Tab::Account {
+            return Vec::new();
+        }
+        sync::dialogs(self, window, cx)
+    }
+
     /// The settings page, kept mounted once opened (App.tsx settingsPane).
     pub fn render_settings_pane_impl(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.settings_mounted {
@@ -1396,7 +1407,7 @@ fn about(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Conte
         .into_any_element()
 }
 
-fn account(state: &mut AppState, ctx: &RowCtx, _window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn account(state: &mut AppState, ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
     let description = match state.active_account.as_ref().map(|a| a.kind.clone()) {
         Some(api::AccountKind::Offline) => "Local profile. Hosts and keys stay on this device.",
         Some(api::AccountKind::Selfhost) => "Your instance, vault status, and master passphrase.",
@@ -1406,7 +1417,7 @@ fn account(state: &mut AppState, ctx: &RowCtx, _window: &mut Window, cx: &mut Co
         _ => "Sign-in and encrypted vault sync.",
     };
     let _ = ctx;
-    div().child(panel_header("Account", description, cx)).into_any_element()
+    div().child(panel_header("Account", description, cx)).child(sync::render(state, window, cx)).into_any_element()
 }
 
 fn import(state: &mut AppState, _ctx: &RowCtx, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {

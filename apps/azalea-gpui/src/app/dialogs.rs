@@ -32,6 +32,7 @@ pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Contex
     } else if let Some(el) = crate::pages::hosts::render_select_group(state, cx) {
         out.push(el);
     }
+    out.extend(state.settings_dialogs(window, cx));
     if let Some(el) = crate::components::command_palette::render(state, window, cx) {
         out.push(el);
     }

@@ -492,3 +492,27 @@ pub fn mcp_regenerate_token(app: &AppHandle) -> R<McpStatus> {
 pub async fn mcp_connect_claude_code(app: &AppHandle) -> R<String> {
     azalea_core::mcp::mcp_connect_claude_code(mcp_server(app)).await
 }
+
+// ---------- sync section ----------
+
+pub async fn sync_logout(app: &AppHandle) -> R<()> {
+    c::sync::sync_logout(sync(app), db(app), reg(app)).await
+}
+pub async fn sync_password_login(app: &AppHandle, email: String, password: String) -> R<()> {
+    c::sync::sync_password_login(sync(app), reg(app), c::sync::PasswordLoginInput { email, password }).await
+}
+pub async fn sync_setup_passphrase(app: &AppHandle, passphrase: String, settings: serde_json::Value) -> R<String> {
+    c::sync::sync_setup_passphrase(sync(app), db(app), passphrase, Some(settings)).await
+}
+pub async fn sync_unlock(app: &AppHandle, passphrase: Option<String>, recovery_key: Option<String>) -> R<i64> {
+    c::sync::sync_unlock(sync(app), db(app), c::sync::UnlockInput { passphrase, recovery_key }).await
+}
+/// The preview as the web app saw it: `{status, remote_version, local, remote}`.
+pub async fn sync_preview(app: &AppHandle, settings: serde_json::Value) -> R<serde_json::Value> {
+    let preview = c::sync::sync_preview(sync(app), db(app), Some(settings)).await?;
+    serde_json::to_value(preview).map_err(|e| e.to_string())
+}
+pub async fn sync_now(app: &AppHandle, settings: serde_json::Value, resolution: Option<String>) -> R<serde_json::Value> {
+    let outcome = c::sync::sync_now(sync(app), db(app), Some(settings), resolution).await?;
+    serde_json::to_value(outcome).map_err(|e| e.to_string())
+}
