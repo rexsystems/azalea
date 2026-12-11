@@ -46,6 +46,7 @@ pub struct Button {
     on_click: Option<ClickHandler>,
     children: SmallVec<[AnyElement; 2]>,
     pad_override: Option<f32>,
+    gap_override: Option<f32>,
 }
 
 pub fn button(id: impl Into<ElementId>) -> Button {
@@ -59,6 +60,7 @@ pub fn button(id: impl Into<ElementId>) -> Button {
         on_click: None,
         children: SmallVec::new(),
         pad_override: None,
+        gap_override: None,
     }
 }
 
@@ -106,6 +108,11 @@ impl Button {
         self.pad_override = Some(rem);
         self
     }
+    /// Gap between children in rem (`!gap-2.5`).
+    pub fn gap_rem(mut self, rem: f32) -> Self {
+        self.gap_override = Some(rem);
+        self
+    }
     pub fn label(self, text: impl Into<SharedString>) -> Self {
         self.child(text.into())
     }
@@ -142,6 +149,9 @@ impl RenderOnce for Button {
         };
         if let Some(p) = self.pad_override {
             el = el.p(crate::ui::r(p));
+        }
+        if let Some(g) = self.gap_override {
+            el = el.gap(crate::ui::r(g));
         }
         if self.full {
             el = el.w_full();

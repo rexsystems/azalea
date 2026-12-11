@@ -208,6 +208,7 @@ pub struct AppState {
     pub editing_host: Option<Host>,
     pub drawer_initial: Option<HostFormInitial>,
     pub default_group_id: Option<String>,
+    pub host_form: Option<crate::app::host_drawer::HostDrawerForm>,
     // Dialogs
     pub pending_confirm: Option<PendingConfirm>,
     pub pending_prompt: Option<PendingPrompt>,
@@ -275,6 +276,7 @@ impl AppState {
             drawer_page: None,
             editing_host: None,
             drawer_initial: None,
+            host_form: None,
             default_group_id: None,
             pending_confirm: None,
             pending_prompt: None,
@@ -510,6 +512,11 @@ impl Render for AppState {
                 if ev.keystroke.key == "escape" && this.context_menu.is_some() {
                     this.close_menu(cx);
                     cx.stop_propagation();
+                    return;
+                }
+                // Drawer.tsx closes on Escape from anywhere in the window.
+                if ev.keystroke.key == "escape" && this.show_host_drawer() {
+                    this.close_drawer(cx);
                 }
             }))
             .size_full()

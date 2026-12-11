@@ -301,8 +301,8 @@ pub fn render_main(state: &mut AppState, window: &mut Window, cx: &mut Context<A
 }
 
 impl AppState {
-    pub fn render_side_panel(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        None
+    pub fn render_side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.render_host_drawer(window, cx)
     }
 
     /// ReconnectOverlay over a pane that lost its connection.

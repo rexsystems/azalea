@@ -619,7 +619,7 @@ fn render_grid(
 
 fn skeleton_block(cx: &gpui::App) -> gpui::Div {
     let t = cx.az();
-    div().rounded_lg_tw().bg(crate::theme::mix(t.text_muted, t.bg_card, 18.))
+    div().rounded_lg_tw().bg(crate::theme::mix(t.text_muted, t.bg_card, 0.18))
 }
 
 fn skeleton_card(ix: usize, pad: gpui::Rems, cx: &gpui::App) -> AnyElement {
@@ -1031,7 +1031,10 @@ fn host_list_row(state: &AppState, host: &Host, selection_active: bool, cx: &mut
                         .opacity(0.)
                         .group_hover(group_name, |s| s.opacity(1.))
                         .tooltip(crate::ui::tooltip::text(format!("Edit {}", host.name)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_edit_drawer(h_edit.clone(), cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_edit_drawer(h_edit.clone(), cx);
+                        }))
                         .child(icon(IconName::Pencil).size(14.)),
                 ),
         )
