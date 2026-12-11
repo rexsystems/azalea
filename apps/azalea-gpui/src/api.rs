@@ -591,3 +591,30 @@ pub fn copy_account_data(app: &AppHandle, from_id: String, replace: bool) -> R<I
     let i = input(serde_json::json!({ "from_id": from_id, "replace": replace }))?;
     c::accounts::copy_account_data(app.clone(), reg(app), db(app), i)
 }
+
+// ---------- SFTP (FileBrowserPanel) ----------
+
+pub async fn sftp_list(app: &AppHandle, session_id: String, path: Option<String>) -> R<SftpListResult> {
+    c::sftp::sftp_list(sessions(app), SftpListInput { session_id, path }).await
+}
+pub async fn sftp_download(app: &AppHandle, session_id: String, remote_path: String, local_path: String) -> R<u64> {
+    c::sftp::sftp_download(app.clone(), db(app), sessions(app), session_id, remote_path, local_path).await
+}
+pub async fn sftp_upload(
+    app: &AppHandle,
+    session_id: String,
+    local_path: String,
+    remote_path: String,
+    transfer_id: String,
+) -> R<u64> {
+    c::sftp::sftp_upload(app.clone(), db(app), sessions(app), session_id, local_path, remote_path, transfer_id).await
+}
+pub async fn sftp_cancel_transfer(transfer_id: String) -> R<()> {
+    c::sftp::sftp_cancel_transfer(transfer_id).await
+}
+pub async fn sftp_read_text(app: &AppHandle, session_id: String, remote_path: String) -> R<String> {
+    c::sftp::sftp_read_text(sessions(app), session_id, remote_path).await
+}
+pub async fn sftp_write_text(app: &AppHandle, session_id: String, remote_path: String, contents: String) -> R<u64> {
+    c::sftp::sftp_write_text(db(app), sessions(app), session_id, remote_path, contents).await
+}

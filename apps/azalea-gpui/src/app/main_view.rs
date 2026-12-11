@@ -262,20 +262,30 @@ impl AppState {
                     ),
             );
         }
+        // The side panels sit to the right of the terminal panes (they have a
+        // left border and a left-edge resize handle).
         area = area.child(
             div()
-                .relative()
                 .flex()
                 .min_h_0()
                 .min_w_0()
                 .flex_1()
-                .when(self.split_resizing, |d| d.cursor(CursorStyle::ResizeLeftRight))
-                .child(split_tracker)
-                .children(panes)
-                .children(connection_screen)
-                .children(popovers),
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .min_h_0()
+                        .min_w_0()
+                        .flex_1()
+                        .when(self.split_resizing, |d| d.cursor(CursorStyle::ResizeLeftRight))
+                        .child(split_tracker)
+                        .children(panes)
+                        .children(connection_screen)
+                        .children(popovers),
+                )
+                .children(side_panels),
         );
-        area.children(side_panels).into_any_element()
+        area.into_any_element()
     }
 }
 
@@ -316,8 +326,10 @@ impl AppState {
     }
 
     /// FileBrowserPanel and AiPanel beside the panes.
-    pub fn render_terminal_side_panels(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
-        Vec::new()
+    pub fn render_terminal_side_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut panels = Vec::new();
+        panels.extend(self.render_file_browser(window, cx));
+        panels
     }
 
     /// The settings page, kept mounted once opened.

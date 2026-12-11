@@ -2,6 +2,7 @@ pub mod account_switcher;
 pub mod batch_command;
 pub mod command_palette;
 pub mod context_menu;
+pub mod file_browser;
 pub mod first_run;
 pub mod host_status;
 pub mod sync_resolution;
