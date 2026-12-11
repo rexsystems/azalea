@@ -1,0 +1,355 @@
+//! Helpers ported from apps/desktop/src/lib/utils.ts.
+
+use azalea_core::models::{Host, HostGroup, HostOptions};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HostFormValues {
+    pub name: String,
+    pub hostname: String,
+    pub port: i64,
+    pub username: String,
+    /// "password" | "key" | "none"
+    pub auth_type: String,
+    pub key_id: Option<String>,
+    pub group_id: Option<String>,
+    pub password: String,
+    pub mac_address: String,
+    pub options: HostOptions,
+}
+
+/// `Partial<HostFormValues>` as quick connect fills it.
+#[derive(Clone, Debug, Default)]
+pub struct HostFormInitial {
+    pub name: Option<String>,
+    pub hostname: Option<String>,
+    pub port: Option<i64>,
+    pub username: Option<String>,
+}
+
+/// Short connection label for host cards - never show a full IP.
+pub fn format_host_endpoint(username: &str, hostname: &str, hide_address: bool) -> String {
+    if hide_address {
+        return username.to_string();
+    }
+    format!("{}@{}", username, shorten_host_for_card(hostname))
+}
+
+pub fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// "just now", "5 min ago", "3 h ago", "2 d ago", else a short date.
+pub fn format_relative_time(unix_seconds: i64) -> String {
+    let diff = (now_secs() - unix_seconds).max(0);
+    if diff < 60 {
+        return "just now".into();
+    }
+    if diff < 3600 {
+        return format!("{} min ago", diff / 60);
+    }
+    if diff < 86400 {
+        return format!("{} h ago", diff / 3600);
+    }
+    if diff < 86400 * 7 {
+        return format!("{} d ago", diff / 86400);
+    }
+    use chrono::{Local, TimeZone};
+    Local
+        .timestamp_opt(unix_seconds, 0)
+        .single()
+        .map(|d| d.format("%b %-d").to_string())
+        .unwrap_or_default()
+}
+
+fn is_dotted_quad(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('.').collect();
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn shorten_host_for_card(hostname: &str) -> String {
+    let host = hostname.trim();
+    if is_dotted_quad(host) {
+        let parts: Vec<&str> = host.split('.').collect();
+        return format!("{}.{}.…", parts[0], parts[1]);
+    }
+    if host.contains(':') && host.chars().all(|c| c.is_ascii_hexdigit() || c == ':') {
+        return format!("{}…", host.chars().take(8).collect::<String>());
+    }
+    if host.chars().count() <= 18 {
+        return host.to_string();
+    }
+    if let Some(dot) = host.find('.') {
+        if dot > 0 && dot <= 14 {
+            return format!("{}…", &host[..dot]);
+        }
+    }
+    format!("{}…", host.chars().take(16).collect::<String>())
+}
+
+pub fn parse_quick_connect(input: &str) -> HostFormInitial {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return HostFormInitial::default();
+    }
+    let mut username = "root".to_string();
+    let mut hostname = trimmed.to_string();
+    let mut port = 22;
+    if let Some(at) = trimmed.find('@') {
+        if at > 0 {
+            username = trimmed[..at].to_string();
+            hostname = trimmed[at + 1..].to_string();
+        }
+    }
+    if let Some(colon) = hostname.rfind(':') {
+        if colon > 0 {
+            let maybe = hostname[colon + 1..].to_string();
+            if let Ok(p) = maybe.parse::<i64>() {
+                if maybe == p.to_string() {
+                    port = p;
+                    hostname = hostname[..colon].to_string();
+                }
+            }
+        }
+    }
+    let name = hostname
+        .split('.')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&hostname)
+        .to_string();
+    HostFormInitial {
+        username: Some(username),
+        hostname: Some(hostname),
+        port: Some(port),
+        name: Some(name),
+    }
+}
+
+pub fn format_host_address(username: &str, hostname: &str, port: i64) -> String {
+    let suffix = if port == 22 { String::new() } else { format!(":{port}") };
+    format!("{username}@{hostname}{suffix}")
+}
+
+pub fn host_initials(name: &str) -> String {
+    let parts: Vec<&str> = name.split_whitespace().collect();
+    if parts.len() >= 2 {
+        let a = parts[0].chars().next().unwrap_or_default();
+        let b = parts[1].chars().next().unwrap_or_default();
+        return format!("{a}{b}").to_uppercase();
+    }
+    name.chars().take(2).collect::<String>().to_uppercase()
+}
+
+pub fn filename_to_key_name(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Imported Key")
+        .to_string()
+}
+
+pub struct GroupedHosts {
+    /// `None` for the ungrouped bucket.
+    pub group: Option<(String, String)>,
+    pub hosts: Vec<Host>,
+}
+
+/// JavaScript's `localeCompare` for plain names: case-insensitive first.
+pub fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
+}
+
+pub fn group_hosts_by_group(hosts: &[Host], groups: &[HostGroup]) -> Vec<GroupedHosts> {
+    let mut result = Vec::new();
+    for group in groups {
+        let mut in_group: Vec<Host> = hosts
+            .iter()
+            .filter(|h| h.group_id.as_deref() == Some(group.id.as_str()))
+            .cloned()
+            .collect();
+        in_group.sort_by(|a, b| locale_cmp(&a.name, &b.name));
+        result.push(GroupedHosts {
+            group: Some((group.id.clone(), group.name.clone())),
+            hosts: in_group,
+        });
+    }
+    let mut ungrouped: Vec<Host> = hosts.iter().filter(|h| h.group_id.is_none()).cloned().collect();
+    ungrouped.sort_by(|a, b| locale_cmp(&a.name, &b.name));
+    if !ungrouped.is_empty() {
+        result.push(GroupedHosts { group: None, hosts: ungrouped });
+    }
+    result
+}
+
+pub fn parse_port_input(raw: &str) -> Option<i64> {
+    let t = raw.trim();
+    if t.is_empty() || !t.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let port: i64 = t.parse().ok()?;
+    (1..=65535).contains(&port).then_some(port)
+}
+
+pub fn is_valid_port(port: i64) -> bool {
+    (1..=65535).contains(&port)
+}
+
+fn is_valid_ipv4(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('.').collect();
+    parts.len() == 4
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.chars().all(|c| c.is_ascii_digit())
+                && p.parse::<u32>().map(|n| n <= 255).unwrap_or(false)
+        })
+}
+
+fn is_valid_ipv6(value: &str) -> bool {
+    let normalized = value
+        .strip_prefix('[')
+        .and_then(|v| v.strip_suffix(']'))
+        .unwrap_or(value);
+    if !normalized.contains(':') || !normalized.chars().all(|c| c.is_ascii_hexdigit() || c == ':') {
+        return false;
+    }
+    normalized.split("::").count() <= 2
+}
+
+pub fn is_valid_hostname(hostname: &str) -> bool {
+    let value = hostname.trim();
+    if value.is_empty() || value.len() > 253 {
+        return false;
+    }
+    if value.contains(':') {
+        return is_valid_ipv6(value);
+    }
+    if is_dotted_quad(value) {
+        return is_valid_ipv4(value);
+    }
+    if value.ends_with('.') {
+        return false;
+    }
+    value.split('.').all(|label| {
+        if label.is_empty() || label.len() > 63 {
+            return false;
+        }
+        let bytes = label.as_bytes();
+        bytes[0].is_ascii_alphanumeric()
+            && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+            && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+    })
+}
+
+pub fn validate_host_form(values: &HostFormValues) -> Option<String> {
+    let hostname = values.hostname.trim();
+    if hostname.is_empty() {
+        return Some("Address is required.".into());
+    }
+    if !is_valid_hostname(hostname) {
+        return Some("Enter a valid IP address or hostname.".into());
+    }
+    if !is_valid_port(values.port) {
+        return Some("Port must be between 1 and 65535.".into());
+    }
+    if values.username.trim().is_empty() {
+        return Some("Username is required.".into());
+    }
+    let mac = values.mac_address.trim();
+    if !mac.is_empty() {
+        let hex: String = mac.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+        if hex.len() != 12 {
+            return Some("MAC address must look like AA:BB:CC:DD:EE:FF.".into());
+        }
+    }
+    None
+}
+
+pub fn looks_like_unreachable_error(message: &str) -> bool {
+    let m = message.to_lowercase();
+    [
+        "timed out",
+        "timeout",
+        "connection refused",
+        "network unreachable",
+        "no route to host",
+        "host is down",
+        "failed to connect",
+        "could not connect",
+        "unreachable",
+        "connection reset",
+        "os error 101",
+        "os error 110",
+        "os error 111",
+        "os error 113",
+    ]
+    .iter()
+    .any(|needle| m.contains(needle))
+}
+
+pub fn wol_broadcast_for_host(hostname: &str) -> Option<String> {
+    let value = hostname.trim();
+    if !is_dotted_quad(value) {
+        return None;
+    }
+    let parts: Vec<&str> = value.split('.').collect();
+    // Prefer the /24 subnet broadcast; global 255.255.255.255 is also sent by the backend.
+    Some(format!("{}.{}.{}.255", parts[0], parts[1], parts[2]))
+}
+
+pub fn mask_email(email: &str) -> String {
+    let trimmed = email.trim();
+    let Some(at) = trimmed.find('@') else {
+        return "••••@••••".into();
+    };
+    if at == 0 || at >= trimmed.len() - 1 {
+        return "••••@••••".into();
+    }
+    let local: Vec<char> = trimmed[..at].chars().collect();
+    let domain = &trimmed[at + 1..];
+    let masked_local = if local.len() <= 1 {
+        "•".to_string()
+    } else {
+        format!("{}{}", local[0], "•".repeat((local.len() - 1).min(4)))
+    };
+    match domain.rfind('.') {
+        Some(dot) if dot > 0 => {
+            let name: Vec<char> = domain[..dot].chars().collect();
+            let tld = &domain[dot..];
+            let masked = if name.len() <= 1 {
+                "•".to_string()
+            } else {
+                format!("{}{}", name[0], "•".repeat((name.len() - 1).min(3)))
+            };
+            format!("{masked_local}@{masked}{tld}")
+        }
+        _ => {
+            let head = domain.chars().next().unwrap_or('•');
+            let n = domain.chars().count().saturating_sub(1).clamp(1, 3);
+            format!("{masked_local}@{head}{}", "•".repeat(n))
+        }
+    }
+}
+
+/// Base64 for terminal writes, the way the web front end encoded input.
+pub fn b64(data: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
+pub fn b64_decode(data: &str) -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(data).unwrap_or_default()
+}

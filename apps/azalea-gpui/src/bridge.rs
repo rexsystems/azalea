@@ -1,0 +1,150 @@
+//! Glue between GPUI and the backend in `azalea-core`.
+//!
+//! Backend work runs on the core's tokio runtime. [`run`] hands a future to it
+//! and gives back a future GPUI can await. Backend events arrive on a channel
+//! and are fanned out to listeners registered with [`listen`].
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    future::Future,
+    rc::Rc,
+    sync::Arc,
+};
+
+use azalea_core::host::{async_runtime, AppHandle, HostBackend};
+use futures::{channel::mpsc, StreamExt};
+use gpui::{App, AsyncApp, Global};
+use serde_json::Value;
+
+pub enum ShellMsg {
+    Emit(String, Value),
+    ShowMain,
+    Exit(i32),
+    SetTray(bool, String),
+}
+
+struct GpuiBackend {
+    tx: mpsc::UnboundedSender<ShellMsg>,
+}
+
+impl HostBackend for GpuiBackend {
+    fn emit(&self, event: &str, payload: Value) {
+        let _ = self.tx.unbounded_send(ShellMsg::Emit(event.to_string(), payload));
+    }
+    fn show_main_window(&self) {
+        let _ = self.tx.unbounded_send(ShellMsg::ShowMain);
+    }
+    fn exit(&self, code: i32) {
+        let _ = self.tx.unbounded_send(ShellMsg::Exit(code));
+    }
+    fn set_tray(&self, visible: bool, tooltip: &str) {
+        let _ = self.tx.unbounded_send(ShellMsg::SetTray(visible, tooltip.to_string()));
+    }
+}
+
+pub struct Core {
+    pub app: AppHandle,
+}
+
+impl Global for Core {}
+
+pub fn core(cx: &App) -> AppHandle {
+    cx.global::<Core>().app.clone()
+}
+
+type Listener = Rc<dyn Fn(&Value, &mut App)>;
+
+#[derive(Default)]
+struct Bus {
+    next_id: u64,
+    listeners: HashMap<String, Vec<(u64, Listener)>>,
+}
+
+thread_local! {
+    static BUS: RefCell<Bus> = RefCell::new(Bus::default());
+}
+
+/// Drops the listener when dropped, like the `unlisten` function Tauri returns.
+pub struct Listen {
+    event: String,
+    id: u64,
+}
+
+impl Drop for Listen {
+    fn drop(&mut self) {
+        BUS.with(|bus| {
+            if let Some(list) = bus.borrow_mut().listeners.get_mut(&self.event) {
+                list.retain(|(id, _)| *id != self.id);
+            }
+        });
+    }
+}
+
+pub fn listen(event: &str, f: impl Fn(&Value, &mut App) + 'static) -> Listen {
+    BUS.with(|bus| {
+        let mut bus = bus.borrow_mut();
+        bus.next_id += 1;
+        let id = bus.next_id;
+        bus.listeners.entry(event.to_string()).or_default().push((id, Rc::new(f)));
+        Listen { event: event.to_string(), id }
+    })
+}
+
+/// Delivers an event to every listener, the way `emit` reached every webview.
+pub fn dispatch(event: &str, payload: &Value, cx: &mut App) {
+    let listeners: Vec<Listener> = BUS.with(|bus| {
+        bus.borrow()
+            .listeners
+            .get(event)
+            .map(|l| l.iter().map(|(_, f)| f.clone()).collect())
+            .unwrap_or_default()
+    });
+    for f in listeners {
+        f(payload, cx);
+    }
+}
+
+pub type ShellHandler = Box<dyn Fn(ShellMsg, &mut App)>;
+
+/// Installs the GPUI backend and starts pumping its messages.
+pub fn install(app: &AppHandle, cx: &mut App, on_shell: ShellHandler) {
+    let (tx, mut rx) = mpsc::unbounded();
+    app.set_backend(Arc::new(GpuiBackend { tx }));
+    cx.set_global(Core { app: app.clone() });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(msg) = rx.next().await {
+            let _ = cx.update(|cx| match msg {
+                ShellMsg::Emit(event, payload) => dispatch(&event, &payload, cx),
+                other => on_shell(other, cx),
+            });
+        }
+    })
+    .detach();
+}
+
+/// Runs a future on the backend runtime and returns its output.
+pub fn run<F, T>(future: F) -> impl Future<Output = T> + 'static
+where
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    let handle = async_runtime::spawn(future);
+    async move { handle.await.expect("backend task panicked") }
+}
+
+/// Runs blocking work on the backend's blocking pool.
+pub fn blocking<F, T>(f: F) -> impl Future<Output = T> + 'static
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let handle = async_runtime::spawn_blocking(f);
+    async move { handle.await.expect("backend task panicked") }
+}
+
+/// `String(err).replace(/^Error:\s*/, "")` from the web front end.
+pub fn clean_err(err: impl std::fmt::Display) -> String {
+    let s = err.to_string();
+    s.strip_prefix("Error:").map(|r| r.trim_start().to_string()).unwrap_or(s)
+}

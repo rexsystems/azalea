@@ -1,0 +1,273 @@
+//! Icons from the two packs (Settings > Appearance > Icons), drawn as SVG masks
+//! so they take the current text color like `currentColor` did.
+
+use gpui::{
+    AnimationExt,
+    prelude::*, px, svg, App, Global, Hsla, IntoElement, RenderOnce, SharedString, Window,
+};
+
+use crate::kv;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconPack {
+    Hugeicons,
+    Pixelart,
+}
+
+pub struct IconPackDefinition {
+    pub id: IconPack,
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+pub const ICON_PACKS: &[IconPackDefinition] = &[
+    IconPackDefinition {
+        id: IconPack::Hugeicons,
+        name: "Simple Icons",
+        description: "Default rounded stroke icons.",
+    },
+    IconPackDefinition {
+        id: IconPack::Pixelart,
+        name: "Pixel Icons",
+        description: "Experimental 24×24 pixel set.",
+    },
+];
+
+impl IconPack {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IconPack::Hugeicons => "hugeicons",
+            IconPack::Pixelart => "pixelart",
+        }
+    }
+}
+
+const STORAGE_KEY: &str = "azalea-icon-pack";
+
+pub struct ActiveIconPack(pub IconPack);
+impl Global for ActiveIconPack {}
+
+pub fn init(cx: &mut App) {
+    let pack = match kv::get(STORAGE_KEY).as_deref() {
+        Some("pixelart") => IconPack::Pixelart,
+        _ => IconPack::Hugeicons,
+    };
+    cx.set_global(ActiveIconPack(pack));
+}
+
+pub fn icon_pack(cx: &App) -> IconPack {
+    cx.global::<ActiveIconPack>().0
+}
+
+pub fn set_icon_pack(pack: IconPack, cx: &mut App) {
+    kv::set(STORAGE_KEY, pack.as_str());
+    cx.set_global(ActiveIconPack(pack));
+    cx.refresh_windows();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconName {
+    AlertTriangle,
+    ArrowLeft,
+    ArrowLeftRight,
+    ArrowUp,
+    Brain,
+    Check,
+    ChevronDown,
+    ChevronUp,
+    Clock,
+    Columns2,
+    Copy,
+    Download,
+    EthernetPort,
+    ExternalLink,
+    File,
+    FileCode,
+    FileKey,
+    FileKey2,
+    FileText,
+    Fingerprint,
+    Folder,
+    FolderTree,
+    FolderX,
+    Globe,
+    HardDriveUpload,
+    HelpCircle,
+    Home,
+    KeyRound,
+    Loader2,
+    Lock,
+    LogOut,
+    Message,
+    Minus,
+    Network,
+    Pencil,
+    Play,
+    Plus,
+    RefreshCw,
+    Save,
+    Search,
+    Server,
+    Settings,
+    Square,
+    SquareTerminal,
+    Tag,
+    TerminalSquare,
+    Tick,
+    Trash2,
+    Upload,
+    User,
+    WindowClose,
+    X,
+    Zap,
+}
+
+impl IconName {
+    pub fn file_stem(self) -> &'static str {
+        // The Debug name is the file name the generator wrote.
+        match self {
+            IconName::AlertTriangle => "AlertTriangle",
+            IconName::ArrowLeft => "ArrowLeft",
+            IconName::ArrowLeftRight => "ArrowLeftRight",
+            IconName::ArrowUp => "ArrowUp",
+            IconName::Brain => "Brain",
+            IconName::Check => "Check",
+            IconName::ChevronDown => "ChevronDown",
+            IconName::ChevronUp => "ChevronUp",
+            IconName::Clock => "Clock",
+            IconName::Columns2 => "Columns2",
+            IconName::Copy => "Copy",
+            IconName::Download => "Download",
+            IconName::EthernetPort => "EthernetPort",
+            IconName::ExternalLink => "ExternalLink",
+            IconName::File => "File",
+            IconName::FileCode => "FileCode",
+            IconName::FileKey => "FileKey",
+            IconName::FileKey2 => "FileKey2",
+            IconName::FileText => "FileText",
+            IconName::Fingerprint => "Fingerprint",
+            IconName::Folder => "Folder",
+            IconName::FolderTree => "FolderTree",
+            IconName::FolderX => "FolderX",
+            IconName::Globe => "Globe",
+            IconName::HardDriveUpload => "HardDriveUpload",
+            IconName::HelpCircle => "HelpCircle",
+            IconName::Home => "Home",
+            IconName::KeyRound => "KeyRound",
+            IconName::Loader2 => "Loader2",
+            IconName::Lock => "Lock",
+            IconName::LogOut => "LogOut",
+            IconName::Message => "Message",
+            IconName::Minus => "Minus",
+            IconName::Network => "Network",
+            IconName::Pencil => "Pencil",
+            IconName::Play => "Play",
+            IconName::Plus => "Plus",
+            IconName::RefreshCw => "RefreshCw",
+            IconName::Save => "Save",
+            IconName::Search => "Search",
+            IconName::Server => "Server",
+            IconName::Settings => "Settings",
+            IconName::Square => "Square",
+            IconName::SquareTerminal => "SquareTerminal",
+            IconName::Tag => "Tag",
+            IconName::TerminalSquare => "TerminalSquare",
+            IconName::Tick => "Tick",
+            IconName::Trash2 => "Trash2",
+            IconName::Upload => "Upload",
+            IconName::User => "User",
+            IconName::WindowClose => "WindowClose",
+            IconName::X => "X",
+            IconName::Zap => "Zap",
+        }
+    }
+}
+
+/// `<Icon size={..} strokeWidth={..} />`.
+#[derive(IntoElement)]
+pub struct Icon {
+    name: IconName,
+    size: f32,
+    stroke: f32,
+    color: Option<Hsla>,
+    spin: bool,
+}
+
+pub fn icon(name: IconName) -> Icon {
+    Icon { name, size: 18.0, stroke: 1.75, color: None, spin: false }
+}
+
+impl Icon {
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn stroke(mut self, stroke: f32) -> Self {
+        self.stroke = stroke;
+        self
+    }
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+    /// `animate-spin`, used on Loader2.
+    pub fn spin(mut self) -> Self {
+        self.spin = true;
+        self
+    }
+
+    fn path_and_size(&self, cx: &App) -> (SharedString, f32) {
+        match icon_pack(cx) {
+            IconPack::Hugeicons => {
+                // Match the pixel pack's ~24px chrome size (hugeiconsPack.tsx).
+                let resolved = (self.size + 6.0).max(22.0);
+                let suffix = match self.stroke {
+                    s if (s - 1.75).abs() < 0.01 => String::new(),
+                    s if s <= 1.6 => "@1.5".into(),
+                    s if s <= 2.1 => "@2".into(),
+                    s if s <= 2.35 => "@2.25".into(),
+                    s if s <= 2.6 => "@2.5".into(),
+                    _ => "@2.75".into(),
+                };
+                (format!("icons/huge/{}{}.svg", self.name.file_stem(), suffix).into(), resolved)
+            }
+            IconPack::Pixelart => {
+                let snapped = if self.size <= 28.0 {
+                    24.0
+                } else if self.size <= 54.0 {
+                    48.0
+                } else {
+                    ((self.size / 24.0).round() * 24.0).max(24.0)
+                };
+                (format!("icons/pixel/{}.svg", self.name.file_stem()).into(), snapped)
+            }
+        }
+    }
+}
+
+impl RenderOnce for Icon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (path, size) = self.path_and_size(cx);
+        // `currentColor`: the inherited text color.
+        let color = self.color.unwrap_or_else(|| window.text_style().color);
+        let el = svg().path(path).size(px(size)).flex_none().text_color(color);
+        if self.spin {
+            el.with_transformation(gpui::Transformation::rotate(gpui::radians(0.)))
+                .with_animation(
+                    "spin",
+                    gpui::Animation::new(std::time::Duration::from_secs(1)).repeat(),
+                    |svg, delta| {
+                        svg.with_transformation(gpui::Transformation::rotate(gpui::percentage(delta)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            el.into_any_element()
+        }
+    }
+}
+
+/// An SVG drawn as a mask from a bundled path (window chrome, logo).
+pub fn mask(path: &'static str, size: f32) -> gpui::Svg {
+    svg().path(path).size(px(size)).flex_none()
+}

@@ -1,1 +1,84 @@
-fn main(){}
+// Prevents an extra console window on Windows in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api;
+mod app;
+mod assets;
+mod bridge;
+mod components;
+mod custom_css;
+mod kv;
+mod pages;
+mod prefs;
+mod theme;
+mod ui;
+mod util;
+
+use std::sync::Arc;
+
+use azalea_core::host::async_runtime;
+use gpui::{App, QuitMode};
+
+use crate::bridge::ShellMsg;
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn main() {
+    // Keep alive for the whole process so panics and events flush on exit.
+    let _sentry = azalea_core::crash_report::init_sentry();
+    // The backend runtime must exist before the backend starts.
+    let _ = async_runtime::runtime();
+
+    let core = match azalea_core::init() {
+        Ok(core) => core,
+        Err(error) => {
+            eprintln!("Azalea could not start: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    if !app::single_instance::acquire(&core) {
+        // Another Azalea is running; it has been asked to show its window.
+        return;
+    }
+    let data_dir = core.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+    kv::init(data_dir);
+
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            assets::load_fonts(cx);
+            gpui_component::init(cx);
+            theme::init(cx);
+            ui::icon::init(cx);
+            prefs::init(cx);
+            app::keys::init(cx);
+
+            bridge::install(&core, cx, Box::new(on_shell_message));
+            if let Err(error) = azalea_core::start_background(&core) {
+                eprintln!("Could not start background services: {error:#}");
+            }
+            app::single_instance::listen(cx);
+            app::tray::init(cx);
+
+            app::open_main_window(cx);
+        });
+}
+
+fn on_shell_message(msg: ShellMsg, cx: &mut App) {
+    match msg {
+        ShellMsg::Emit(..) => {}
+        ShellMsg::ShowMain => app::show_main_window(cx),
+        ShellMsg::Exit(code) => {
+            app::before_quit(cx);
+            cx.quit();
+            std::process::exit(code);
+        }
+        ShellMsg::SetTray(visible, tooltip) => app::tray::set(visible, &tooltip, cx),
+    }
+}
+
+pub fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let bytes = assets::bytes("app-icon.png")?;
+    image::load_from_memory(bytes).ok().map(|img| Arc::new(img.to_rgba8()))
+}

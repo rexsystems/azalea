@@ -1537,7 +1537,7 @@ pub async fn perform_sync(
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub struct SyncStatus {
     pub configured: bool,
