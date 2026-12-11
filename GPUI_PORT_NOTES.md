@@ -41,23 +41,44 @@ StatusNotifierItem over D-Bus, so it needs no GTK.
 - The window, taskbar and tray icon come from `icons/icon.ico`, embedded by
   `build.rs` as resource 1, which is where GPUI loads the window icon from.
 
+## Releases and updates
+
+- **What ships.** `release.yml` builds the GPUI app (`cargo build -p
+  azalea-gpui --release`) and packages it with the Tauri bundler (`tauri
+  bundle`, using `apps/azalea-gpui/tauri.conf.json`). That config has the
+  Tauri app's product name, identifier, icons, installer types, macOS plist
+  and updater key, so the release has the same files as before: NSIS and MSI
+  on Windows, deb, rpm and AppImage on Linux, and the `.app.tar.gz` and DMG on
+  macOS, all signed for the updater and listed in the same `latest.json`.
+- **Tauri installs move over by themselves.** A Tauri build checks
+  `latest.json`, sees a newer `<base>+<build>`, and installs the package for
+  its install type (deb, rpm, AppImage, NSIS, MSI or the macOS app) the way it
+  always has. The package now holds the GPUI app under the same name and
+  identifier, so it replaces the Tauri app in place and the data folder stays
+  the same. Nothing extra is needed from users: Settings > About > Install,
+  or a fresh download from the site.
+- **The GPUI app updates itself the same way.** `updater.rs` reads the same
+  endpoints, picks `{os}-{arch}-{installer}` then `{os}-{arch}`, checks the
+  minisign signature and the signed version against the same public key, and
+  installs like the Tauri plugin: the NSIS or MSI installer in passive mode,
+  the AppImage swapped in place, `pkexec dpkg -i` / `pkexec rpm -U` for deb
+  and rpm, and the `.app` replaced on macOS; then it restarts. The bundler
+  patches `__TAURI_BUNDLE_TYPE` in each package, which is how the app knows
+  its install type.
+- **Versions.** `resolve-release-build.mjs` and `stamp-release-version.mjs`
+  take the base version from `apps/azalea-gpui/tauri.conf.json` and stamp
+  `<base>+<build>` into it, the GPUI `Cargo.toml`, and the Tauri app's files.
+  Bump the base in both `tauri.conf.json` files together.
+- **CI and packages.** `ci.yml` checks the GPUI app (fmt, clippy with
+  `-D warnings`, tests) on Linux, Windows and macOS. `gpui.yml` still builds
+  unsigned test packages (Windows zip, Linux tar.gz and deb, macOS DMG) on
+  every push to `master` or `gpui` and keeps them as workflow artifacts.
+  `release.yml` can be run by hand with `dry_run` to build every package
+  without publishing.
+
 ## Not matched yet, and why
 
-### Releases and updates
-- **Installing an update.** Checking for updates works as before (same
-  `latest.json` endpoints, same messages). Installing does not: the published
-  update packages are Tauri builds, and installing one would replace the GPUI
-  app with the Tauri app. The Install button says where to download the new
-  version instead. Installing needs signed GPUI release packages first, and
-  the release workflow (`.github/workflows/release.yml`) still builds Tauri.
-- **CI and packages.** `ci.yml` checks the GPUI app (fmt, clippy with
-  `-D warnings`, tests) on Linux, Windows and macOS. `gpui.yml` builds
-  packages on every push to `master` or `gpui` and keeps them as workflow
-  artifacts: a Windows x64 zip with `Azalea.exe`, Linux x64/arm64 `.tar.gz`
-  and `.deb`, and macOS arm64/x64 `.dmg`. The macOS app is only ad-hoc
-  signed (not notarized) and the Windows exe is unsigned. Nothing GPUI is
-  published to GitHub Releases or the update bucket yet; `release.yml` still
-  publishes the Tauri app.
+### Mobile
 - **Android.** The Tauri app also built for Android. GPUI is desktop only, so
   the mobile runtime has no GPUI counterpart.
 

@@ -16,6 +16,7 @@ pub struct UpdateUi {
     status: Option<String>,
     error: Option<String>,
     pending_version: Option<String>,
+    pending: Option<updater::PendingUpdate>,
     generation: u64,
 }
 
@@ -42,6 +43,7 @@ impl AppState {
             ui.error = None;
             ui.status = Some("Checking for updates…".into());
             ui.pending_version = None;
+            ui.pending = None;
         }
         let generation = ui.generation;
         cx.notify();
@@ -64,9 +66,10 @@ impl AppState {
                             ui.status = Some("You're on the latest version.".into());
                         }
                     }
-                    UpdateCheck::Available { version } => {
-                        ui.status = Some(format!("Azalea {version} is available."));
-                        ui.pending_version = Some(version);
+                    UpdateCheck::Available(update) => {
+                        ui.status = Some(format!("Azalea {} is available.", update.version));
+                        ui.pending_version = Some(update.version.clone());
+                        ui.pending = Some(update);
                     }
                 }
                 ui.busy = false;
@@ -78,15 +81,27 @@ impl AppState {
 
     fn update_install(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.pages.settings.update;
-        let Some(version) = ui.pending_version.clone() else {
+        let (Some(update), Some(_)) = (ui.pending.clone(), ui.pending_version.as_ref()) else {
             return;
         };
-        // The GPUI build has no signed installer bundles yet (GPUI_PORT_NOTES.md).
-        ui.error = Some(format!(
-            "Download Azalea {version} from azalea.rexsystems.me to install it."
-        ));
-        ui.status = None;
+        ui.busy = true;
+        ui.error = None;
+        ui.status = Some("Downloading update…".into());
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            // On success the app restarts into the new version.
+            let result = bridge::run(updater::download_and_install(update)).await;
+            if let Err(err) = result {
+                let _ = this.update(cx, |this, cx| {
+                    let ui = &mut this.pages.settings.update;
+                    ui.error = Some(err);
+                    ui.status = None;
+                    ui.busy = false;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 }
 

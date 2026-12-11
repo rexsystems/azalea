@@ -1,6 +1,14 @@
-//! lib/updater.ts. The Tauri updater plugin read `latest.json` from these
-//! endpoints and installed the bundle for this platform. The GPUI build
-//! does the check the same way; see GPUI_PORT_NOTES.md for installing.
+//! lib/updater.ts plus the parts of tauri-plugin-updater the Tauri build
+//! used. `latest.json` comes from the same endpoints, the package for this
+//! install type is picked the same way (`{os}-{arch}-{installer}`, then
+//! `{os}-{arch}`), its minisign signature is checked against the same public
+//! key, and it is installed the way the plugin installed it.
+//!
+//! The release workflow packages this binary with Tauri's bundler, which
+//! patches `__TAURI_BUNDLE_TYPE` in each package so the app knows whether it
+//! was installed from a deb, rpm, AppImage, NSIS or MSI package.
+
+use std::path::{Path, PathBuf};
 
 const ENDPOINTS: &[&str] = &[
     "https://updates.azalea.rexsystems.me/latest.json",
@@ -8,9 +16,63 @@ const ENDPOINTS: &[&str] = &[
     "https://github.com/rexsystems/azalea/releases/latest/download/latest.json",
 ];
 
+/// plugins.updater.pubkey in tauri.conf.json.
+const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM0Rjg1ODJDOUYxOTYyQUEKUldTcVlobWZMRmo0TkpJSzZPeG96bVp6QVYzbk0vcXFWbWRIOW5hV2lMem93NmRWMVVkenlYZ20K";
+
+// The bundler looks for this exact string and rewrites it per package type
+// (tauri_utils::platform). `mut` and `#[used]` keep it in the binary.
+#[used]
+static mut __TAURI_BUNDLE_TYPE: &str = "__TAURI_BUNDLE_TYPE_VAR_UNK";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleType {
+    Deb,
+    Rpm,
+    AppImage,
+    Msi,
+    Nsis,
+    App,
+}
+
+/// tauri_utils::platform::bundle_type
+pub fn bundle_type() -> Option<BundleType> {
+    // A volatile read so the compiler can't fold the unpatched value into
+    // the comparison.
+    let value: &str = unsafe { std::ptr::read_volatile(std::ptr::addr_of!(__TAURI_BUNDLE_TYPE)) };
+    match value {
+        "__TAURI_BUNDLE_TYPE_VAR_DEB" => Some(BundleType::Deb),
+        "__TAURI_BUNDLE_TYPE_VAR_RPM" => Some(BundleType::Rpm),
+        "__TAURI_BUNDLE_TYPE_VAR_APP" => Some(BundleType::AppImage),
+        "__TAURI_BUNDLE_TYPE_VAR_MSI" => Some(BundleType::Msi),
+        "__TAURI_BUNDLE_TYPE_VAR_NSS" => Some(BundleType::Nsis),
+        _ if cfg!(target_os = "macos") => Some(BundleType::App),
+        _ => None,
+    }
+}
+
+impl BundleType {
+    fn installer(self) -> &'static str {
+        match self {
+            BundleType::Deb => "deb",
+            BundleType::Rpm => "rpm",
+            BundleType::AppImage => "appimage",
+            BundleType::Msi => "msi",
+            BundleType::Nsis => "nsis",
+            BundleType::App => "app",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingUpdate {
+    pub version: String,
+    url: String,
+    signature: String,
+}
+
 pub enum UpdateCheck {
     Current,
-    Available { version: String },
+    Available(PendingUpdate),
     Unavailable { message: String },
 }
 
@@ -55,11 +117,15 @@ pub fn format_error(message: &str) -> String {
     message.trim_start_matches("Error: ").to_string()
 }
 
-async fn fetch_release() -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::builder()
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
         .user_agent(format!("azalea/{}", crate::APP_VERSION))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+async fn fetch_release() -> Result<serde_json::Value, String> {
+    let client = client()?;
     let mut last = String::from("Could not fetch a valid release JSON from the remote");
     for url in ENDPOINTS {
         match client.get(*url).send().await {
@@ -79,6 +145,29 @@ async fn fetch_release() -> Result<serde_json::Value, String> {
         }
     }
     Err(last)
+}
+
+/// The Tauri app's version_comparator: release builds are stamped
+/// `<base>+<build>`, and the build number decides between two of the same base.
+fn is_newer(remote: &str, local: &str) -> bool {
+    match (
+        semver::Version::parse(remote),
+        semver::Version::parse(local),
+    ) {
+        (Ok(remote), Ok(local)) => azalea_core::version_with_build_is_newer(&local, &remote),
+        _ => false,
+    }
+}
+
+/// The entry of `platforms` for this install, as the plugin picks it.
+fn pick_platform(
+    platforms: &serde_json::Map<String, serde_json::Value>,
+    bundle: Option<BundleType>,
+) -> Option<&serde_json::Value> {
+    let key = platform_key();
+    bundle
+        .and_then(|b| platforms.get(&format!("{key}-{}", b.installer())))
+        .or_else(|| platforms.get(&key))
 }
 
 /// checkForUpdate
@@ -102,27 +191,458 @@ pub async fn check() -> UpdateCheck {
         };
     };
     let version = version.trim_start_matches('v').to_string();
-    let newer = match (
-        semver::Version::parse(&version),
-        semver::Version::parse(crate::APP_VERSION),
-    ) {
-        (Ok(remote), Ok(local)) => remote > local,
-        _ => false,
-    };
-    if !newer {
+    if !is_newer(&version, crate::APP_VERSION) {
         return UpdateCheck::Current;
     }
-    let key = platform_key();
-    let has_platform = release
-        .get("platforms")
-        .and_then(|p| p.as_object())
-        .is_some_and(|p| p.keys().any(|k| k.starts_with(&key)));
-    if !has_platform {
-        return UpdateCheck::Unavailable {
-            message: format_error(&format!(
-                "the platform `{key}` was not found in the response `platforms` object"
-            )),
-        };
+    let not_found = || UpdateCheck::Unavailable {
+        message: format_error(&format!(
+            "the platform `{}` was not found in the response `platforms` object",
+            platform_key()
+        )),
+    };
+    let Some(platforms) = release.get("platforms").and_then(|p| p.as_object()) else {
+        return not_found();
+    };
+    let Some(entry) = pick_platform(platforms, bundle_type()) else {
+        return not_found();
+    };
+    let field = |name: &str| entry.get(name).and_then(|v| v.as_str()).map(str::to_string);
+    match (field("url"), field("signature")) {
+        (Some(url), Some(signature)) => UpdateCheck::Available(PendingUpdate {
+            version,
+            url,
+            signature,
+        }),
+        _ => not_found(),
     }
-    UpdateCheck::Available { version }
+}
+
+fn base64_to_string(value: &str) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(value.trim())
+        .map_err(|e| format!("Invalid signature encoding: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| "Invalid signature encoding".to_string())
+}
+
+/// verify_signature: the minisign signature, then the version it was signed for.
+fn verify(bytes: &[u8], signature: &str, version: &str) -> Result<(), String> {
+    let public_key = minisign_verify::PublicKey::decode(&base64_to_string(PUBKEY)?)
+        .map_err(|e| format!("Invalid updater public key: {e}"))?;
+    let signature = minisign_verify::Signature::decode(&base64_to_string(signature)?)
+        .map_err(|e| format!("Invalid update signature: {e}"))?;
+    public_key
+        .verify(bytes, &signature, true)
+        .map_err(|e| format!("The update's signature is not valid: {e}"))?;
+    let signed = signature
+        .trusted_comment()
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"));
+    if let Some(signed) = signed {
+        let same = match (
+            semver::Version::parse(signed.trim_start_matches('v')),
+            semver::Version::parse(version),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => signed == version,
+        };
+        if !same {
+            return Err(format!(
+                "The update was signed for version {signed}, not {version}."
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn download(update: &PendingUpdate) -> Result<Vec<u8>, String> {
+    let resp = client()?
+        .get(&update.url)
+        .header(reqwest::header::ACCEPT, "application/octet-stream")
+        .send()
+        .await
+        .map_err(|_| "network request failed".to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Download request failed with status: {}",
+            resp.status()
+        ));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|_| "network request failed".to_string())?;
+    Ok(bytes.to_vec())
+}
+
+/// installUpdate: downloadAndInstall, then relaunch. On success the app
+/// exits, so this only returns with an error.
+pub async fn download_and_install(update: PendingUpdate) -> Result<(), String> {
+    let bytes = download(&update).await?;
+    verify(&bytes, &update.signature, &update.version)?;
+    install(&bytes, &update.version)?;
+    relaunch()
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn temp_dir_in(dir: &Path, version: &str) -> Result<tempfile::TempDir, String> {
+    tempfile::Builder::new()
+        .prefix(&format!("Azalea-{version}-updater-"))
+        .tempdir_in(dir)
+        .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- Windows
+
+#[cfg(target_os = "windows")]
+fn install(bytes: &[u8], version: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
+
+    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let is_exe = bytes.starts_with(b"MZ");
+    let is_msi = bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    if !is_exe && !is_msi {
+        return Err("The update is not an installer this app can run.".into());
+    }
+    // Kept (not deleted on drop): the installer still runs after we exit.
+    let dir = temp_dir_in(&std::env::temp_dir(), version)?.keep();
+    let path = dir.join(if is_exe {
+        format!("Azalea-{version}-installer.exe")
+    } else {
+        format!("Azalea-{version}-installer.msi")
+    });
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+
+    // Passive install that restarts the app afterwards, as the plugin's
+    // default WindowsUpdateInstallMode::Passive.
+    let (file, params): (std::ffi::OsString, String) = if is_exe {
+        (path.into_os_string(), "/P /UPDATE /R /ARGS".into())
+    } else {
+        let msiexec = std::env::var("SYSTEMROOT")
+            .map(|root| format!("{root}\\System32\\msiexec.exe"))
+            .unwrap_or_else(|_| "msiexec.exe".into());
+        (
+            msiexec.into(),
+            format!(
+                "/i \"{}\" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=\"\"",
+                path.display()
+            ),
+        )
+    };
+    let verb = wide(std::ffi::OsStr::new("open"));
+    let file = wide(&file);
+    let params = wide(std::ffi::OsStr::new(&params));
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            std::ptr::null(),
+            SW_SHOW,
+        )
+    };
+    if result as isize <= 32 {
+        return Err(format!(
+            "Could not start the installer (error {}).",
+            result as isize
+        ));
+    }
+    // The installer closes and restarts the app itself.
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "windows")]
+fn relaunch() -> Result<(), String> {
+    Ok(())
+}
+
+// ------------------------------------------------------------------ Linux
+
+#[cfg(target_os = "linux")]
+fn install(bytes: &[u8], version: &str) -> Result<(), String> {
+    match bundle_type() {
+        Some(BundleType::Deb) => install_package(bytes, version, "dpkg", "-i", "deb"),
+        Some(BundleType::Rpm) => install_package(bytes, version, "rpm", "-U", "rpm"),
+        _ => install_appimage(bytes, version),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn appimage_path() -> Option<PathBuf> {
+    std::env::var_os("APPIMAGE").map(PathBuf::from)
+}
+
+#[cfg(target_os = "linux")]
+fn install_appimage(bytes: &[u8], version: &str) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(target) = appimage_path() else {
+        return Err(format_error(
+            "the platform was not found in the response `platforms` object",
+        ));
+    };
+    let is_gz = bytes.starts_with(&[0x1F, 0x8B]);
+    let is_elf = bytes.starts_with(b"\x7FELF");
+    if !is_gz && !is_elf {
+        return Err("The update is neither an AppImage nor a compressed AppImage.".into());
+    }
+    let image: Vec<u8> = if is_gz {
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+        let mut found = None;
+        for entry in archive.entries().map_err(|e| e.to_string())? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let is_appimage = entry
+                .path()
+                .ok()
+                .and_then(|p| p.extension().map(|e| e == "AppImage"))
+                .unwrap_or(false);
+            if is_appimage {
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+                found = Some(buf);
+                break;
+            }
+        }
+        found.ok_or("The update archive has no AppImage in it.")?
+    } else {
+        bytes.to_vec()
+    };
+    // Write next to the AppImage and rename over it: one swap on the same
+    // file system, and the running copy keeps its open file.
+    let dir = target.parent().ok_or("The AppImage has no folder")?;
+    let tmp = temp_dir_in(dir, version)?;
+    let staged = tmp.path().join("Azalea.AppImage");
+    std::fs::write(&staged, &image).map_err(|e| e.to_string())?;
+    let mode = std::fs::metadata(&target)
+        .map(|m| m.permissions().mode())
+        .unwrap_or(0o755);
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode | 0o111))
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&staged, &target).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn install_package(
+    bytes: &[u8],
+    version: &str,
+    cmd: &str,
+    arg: &str,
+    ext: &str,
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let tmp = temp_dir_in(&std::env::temp_dir(), version)?;
+    let pkg = tmp.path().join(format!("package.{ext}"));
+    std::fs::write(&pkg, bytes).map_err(|e| e.to_string())?;
+
+    if Command::new("pkexec")
+        .arg(cmd)
+        .arg(arg)
+        .arg(&pkg)
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+
+    // No polkit agent: ask for the password the way the plugin did.
+    let password = [
+        (
+            "zenity",
+            vec![
+                "--password",
+                "--title=Authentication Required",
+                "--text=Enter your password to install the update:",
+            ],
+        ),
+        (
+            "kdialog",
+            vec!["--password", "Enter your password to install the update:"],
+        ),
+    ]
+    .into_iter()
+    .find_map(|(prog, args)| {
+        let out = Command::new(prog).args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    });
+    if let Some(password) = password {
+        use std::io::Write;
+        if let Ok(mut child) = Command::new("sudo")
+            .arg("-S")
+            .arg(cmd)
+            .arg(arg)
+            .arg(&pkg)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = writeln!(stdin, "{password}");
+            }
+            if child.wait().is_ok_and(|s| s.success()) {
+                return Ok(());
+            }
+        }
+    }
+    Err("Failed to install the update package.".into())
+}
+
+#[cfg(target_os = "linux")]
+fn relaunch() -> Result<(), String> {
+    let exe = appimage_path()
+        .or_else(|| std::env::current_exe().ok())
+        .ok_or("Could not find the app to restart")?;
+    // The path of a replaced binary ends in " (deleted)".
+    let exe = PathBuf::from(
+        exe.to_string_lossy()
+            .trim_end_matches(" (deleted)")
+            .to_string(),
+    );
+    std::process::Command::new(exe)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    std::process::exit(0);
+}
+
+// ------------------------------------------------------------------ macOS
+
+#[cfg(target_os = "macos")]
+fn app_bundle() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    exe.ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Auto-updates only work for the installed Azalea.app.".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn install(bytes: &[u8], version: &str) -> Result<(), String> {
+    use std::process::Command;
+
+    let bundle = app_bundle()?;
+    let tmp = tempfile::Builder::new()
+        .prefix(&format!("Azalea-{version}-updater-"))
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    tar::Archive::new(flate2::read::GzDecoder::new(bytes))
+        .unpack(tmp.path())
+        .map_err(|e| format!("Could not unpack the update: {e}"))?;
+    let new_app = std::fs::read_dir(tmp.path())
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .ok_or("The update has no app in it.")?;
+
+    // Move the running app aside, copy the new one in, and put the old one
+    // back if that fails.
+    let backup = tmp.path().join("previous.app");
+    let moved = Command::new("mv")
+        .arg(&bundle)
+        .arg(&backup)
+        .status()
+        .is_ok_and(|s| s.success());
+    if moved {
+        if Command::new("ditto")
+            .arg(&new_app)
+            .arg(&bundle)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir_all(&bundle);
+        let _ = Command::new("mv").arg(&backup).arg(&bundle).status();
+    }
+
+    // The Applications folder needs an administrator: ask the way the
+    // plugin did.
+    let quote = |p: &Path| p.display().to_string().replace('\'', "'\\''");
+    let script = format!(
+        "do shell script \"rm -rf '{0}' && ditto '{1}' '{0}'\" with administrator privileges",
+        quote(&bundle),
+        quote(&new_app)
+    );
+    if Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        Ok(())
+    } else {
+        Err("Failed to install the update.".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn relaunch() -> Result<(), String> {
+    let bundle = app_bundle()?;
+    std::process::Command::new("open")
+        .arg("-n")
+        .arg(&bundle)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    std::process::exit(0);
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+fn install(_bytes: &[u8], _version: &str) -> Result<(), String> {
+    Err(format_error("unsupported OS"))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+fn relaunch() -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_number_decides_between_stamped_releases() {
+        assert!(is_newer("0.2.2+8", "0.2.2+7"));
+        assert!(!is_newer("0.2.2+7", "0.2.2+7"));
+        assert!(!is_newer("0.2.2+6", "0.2.2+7"));
+        assert!(is_newer("0.2.3+1", "0.2.2+9"));
+        assert!(is_newer("0.2.2+1", "0.2.2"));
+    }
+
+    #[test]
+    fn picks_the_install_type_first() {
+        let platforms: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&format!(
+            r#"{{"{k}": {{"url": "plain"}}, "{k}-deb": {{"url": "deb"}}}}"#,
+            k = platform_key()
+        ))
+        .unwrap();
+        let url = |b| pick_platform(&platforms, b).and_then(|v| v.get("url")?.as_str());
+        assert_eq!(url(Some(BundleType::Deb)), Some("deb"));
+        assert_eq!(url(Some(BundleType::Rpm)), Some("plain"));
+        assert_eq!(url(None), Some("plain"));
+    }
+
+    #[test]
+    fn unpatched_binary_has_no_bundle_type() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(bundle_type(), Some(BundleType::App));
+        } else {
+            assert_eq!(bundle_type(), None);
+        }
+    }
+
+    #[test]
+    fn rejects_a_signature_that_is_not_minisign() {
+        assert!(verify(b"not the package", "bm90IGEgc2lnbmF0dXJl", "0.2.2").is_err());
+    }
 }

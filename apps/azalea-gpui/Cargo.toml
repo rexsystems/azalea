@@ -36,6 +36,12 @@ markdown = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 semver = "1"
 url = "2"
+# Installing updates: the same minisign check, archive handling and temp
+# files the Tauri updater plugin used.
+minisign-verify = "0.3"
+flate2 = "1"
+tar = "0.4"
+tempfile = "3"
 
 # The system tray icon. On Linux a StatusNotifierItem over D-Bus (no GTK loop
 # needed); elsewhere the same tray-icon crate Tauri used.
@@ -46,7 +52,7 @@ ksni = { version = "0.3", default-features = false, features = ["blocking", "asy
 tray-icon = "0.21"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 # Embeds icons/icon.ico in the Windows executable. GPUI loads the window and
 # taskbar icon from resource 1, and the tray uses the same resource.

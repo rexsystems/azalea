@@ -16,7 +16,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 
-const confPath = path.resolve("apps/desktop/src-tauri/tauri.conf.json");
+// The GPUI app is the one that ships; its tauri.conf.json is the packaging config.
+const confPath = path.resolve("apps/azalea-gpui/tauri.conf.json");
 const conf = JSON.parse(readFileSync(confPath, "utf8"));
 const base = String(conf.version ?? "0.0.0").split("+")[0].split("-")[0];
 if (!/^\d+\.\d+\.\d+$/.test(base)) {

@@ -3,6 +3,13 @@ name: Release
 # Builds installable desktop apps and publishes GitHub Releases for downloads.
 # Runs only on master. The dev branch is intentionally excluded.
 #
+# The app that ships is the GPUI app (apps/azalea-gpui). It is compiled with
+# cargo and packaged with the Tauri bundler (`tauri bundle`, config in
+# apps/azalea-gpui/tauri.conf.json), so the packages, file names, updater
+# signatures and latest.json keys are the same ones the Tauri app used.
+# Installed Tauri builds therefore update into the GPUI app through their
+# normal in-app updater, and the GPUI app keeps updating from the same feed.
+#
 # All third-party actions are pinned to a full commit SHA rather than a
 # floating tag so a hijacked tag on the upstream action cannot silently
 # execute new code with our TAURI_SIGNING_PRIVATE_KEY. Bumping a pin is a
@@ -81,8 +88,8 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: apps/desktop/src-tauri -> target
-          shared-key: desktop-windows
+          workspaces: . -> target
+          shared-key: gpui-release-windows
           cache-on-failure: true
 
       - name: Upgrade npm (optional native binding install fix)
@@ -104,18 +111,25 @@ jobs:
         shell: bash
         run: node .github/stamp-release-version.mjs "${{ needs.version.outputs.build }}"
 
-      - name: Build Azalea (Windows)
+      - name: Build Azalea (GPUI)
         env:
           AZALEA_GOOGLE_CLIENT_SECRET: ${{ secrets.AZALEA_GOOGLE_CLIENT_SECRET }}
+        run: cargo build -p azalea-gpui --release
+
+      - name: Package Azalea (NSIS + MSI)
+        shell: bash
+        env:
+          TAURI_APP_PATH: ${{ github.workspace }}/apps/azalea-gpui
+          TAURI_FRONTEND_PATH: ${{ github.workspace }}/apps/azalea-gpui
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run build:ci
+        run: npm exec --workspace @azalea/desktop -- tauri bundle --bundles nsis,msi
 
       - name: Read version
         id: meta
         shell: bash
         run: |
-          VERSION=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          VERSION=$(node -p "require('./apps/azalea-gpui/tauri.conf.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Write updater fragment
@@ -123,20 +137,21 @@ jobs:
         run: |
           node .github/write-latest-json.mjs \
             "${{ steps.meta.outputs.version }}" \
-            apps/desktop/src-tauri/target/release/bundle \
+            target/release/bundle \
             windows-x86_64 \
-            apps/desktop/src-tauri/target/release/bundle/latest-fragment.json
+            target/release/bundle/latest-fragment.json
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows
           path: |
-            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
-            apps/desktop/src-tauri/target/release/bundle/nsis/*.nsis.zip
-            apps/desktop/src-tauri/target/release/bundle/nsis/*.sig
-            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
-            apps/desktop/src-tauri/target/release/bundle/latest-fragment.json
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.nsis.zip
+            target/release/bundle/nsis/*.sig
+            target/release/bundle/msi/*.msi
+            target/release/bundle/msi/*.sig
+            target/release/bundle/latest-fragment.json
 
   build-linux:
     needs: [version]
@@ -174,8 +189,8 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: apps/desktop/src-tauri -> target
-          shared-key: desktop-${{ matrix.platform_key }}
+          workspaces: . -> target
+          shared-key: gpui-release-${{ matrix.platform_key }}
           cache-on-failure: true
 
       - name: Verify native build architecture
@@ -204,7 +219,16 @@ jobs:
             librsvg2-dev \
             rpm \
             libfuse2 \
-            xdg-utils
+            xdg-utils \
+            pkg-config \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libvulkan-dev
 
       - name: Upgrade npm (optional native binding install fix)
         # npm < 11.3 can skip platform optionalDeps (npm/cli#4828), which breaks
@@ -242,12 +266,18 @@ jobs:
       - name: Stamp release version
         run: node .github/stamp-release-version.mjs "${{ needs.version.outputs.build }}"
 
-      - name: Build Azalea (deb + rpm + AppImage)
+      - name: Build Azalea (GPUI)
         env:
           AZALEA_GOOGLE_CLIENT_SECRET: ${{ secrets.AZALEA_GOOGLE_CLIENT_SECRET }}
+        run: cargo build -p azalea-gpui --release
+
+      - name: Package Azalea (deb + rpm + AppImage)
+        env:
+          TAURI_APP_PATH: ${{ github.workspace }}/apps/azalea-gpui
+          TAURI_FRONTEND_PATH: ${{ github.workspace }}/apps/azalea-gpui
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run build:linux:ci
+        run: npm exec --workspace @azalea/desktop -- tauri bundle --bundles deb,rpm,appimage
 
       - name: Sign Linux package updaters
         # createUpdaterArtifacts signs AppImage; rpm/deb need an explicit sign for
@@ -258,8 +288,8 @@ jobs:
         run: |
           shopt -s nullglob
           for pkg in \
-            apps/desktop/src-tauri/target/release/bundle/rpm/*.rpm \
-            apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm \
+            target/release/bundle/deb/*.deb
           do
             if [ ! -f "${pkg}.sig" ]; then
               echo "Signing $pkg"
@@ -272,30 +302,30 @@ jobs:
       - name: Read version
         id: meta
         run: |
-          VERSION=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          VERSION=$(node -p "require('./apps/azalea-gpui/tauri.conf.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Write updater fragment
         run: |
           node .github/write-latest-json.mjs \
             "${{ steps.meta.outputs.version }}" \
-            apps/desktop/src-tauri/target/release/bundle \
+            target/release/bundle \
             "${{ matrix.platform_key }}" \
-            apps/desktop/src-tauri/target/release/bundle/latest-fragment.json
+            target/release/bundle/latest-fragment.json
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.artifact_name }}
           path: |
-            apps/desktop/src-tauri/target/release/bundle/deb/*.deb
-            apps/desktop/src-tauri/target/release/bundle/deb/*.sig
-            apps/desktop/src-tauri/target/release/bundle/rpm/*.rpm
-            apps/desktop/src-tauri/target/release/bundle/rpm/*.sig
-            apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
-            apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz
-            apps/desktop/src-tauri/target/release/bundle/appimage/*.sig
-            apps/desktop/src-tauri/target/release/bundle/latest-fragment.json
+            target/release/bundle/deb/*.deb
+            target/release/bundle/deb/*.sig
+            target/release/bundle/rpm/*.rpm
+            target/release/bundle/rpm/*.sig
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.tar.gz
+            target/release/bundle/appimage/*.sig
+            target/release/bundle/latest-fragment.json
 
   build-macos:
     needs: [version]
@@ -332,15 +362,15 @@ jobs:
       - name: Configure macOS deployment target
         id: macos
         run: |
-          MACOS_TARGET=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').bundle.macOS.minimumSystemVersion")
+          MACOS_TARGET=$(node -p "require('./apps/azalea-gpui/tauri.conf.json').bundle.macOS.minimumSystemVersion")
           printf 'MACOSX_DEPLOYMENT_TARGET=%s\nCMAKE_OSX_DEPLOYMENT_TARGET=%s\n' "$MACOS_TARGET" "$MACOS_TARGET" >> "$GITHUB_ENV"
           printf 'deployment_target=%s\n' "$MACOS_TARGET" >> "$GITHUB_OUTPUT"
 
       - name: Rust cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: apps/desktop/src-tauri -> target
-          shared-key: desktop-macos-${{ matrix.rust_target }}-${{ steps.macos.outputs.deployment_target }}
+          workspaces: . -> target
+          shared-key: gpui-release-macos-${{ matrix.rust_target }}-${{ steps.macos.outputs.deployment_target }}
           cache-on-failure: true
 
       - name: Upgrade npm (optional native binding install fix)
@@ -358,18 +388,28 @@ jobs:
       - name: Stamp release version
         run: node .github/stamp-release-version.mjs "${{ needs.version.outputs.build }}"
 
-      - name: Build Azalea (macOS .app)
+      - name: Metal shader compiler
+        # GPUI compiles its Metal shaders at build time.
+        run: xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build Azalea (GPUI)
         env:
           AZALEA_GOOGLE_CLIENT_SECRET: ${{ secrets.AZALEA_GOOGLE_CLIENT_SECRET }}
+        run: cargo build -p azalea-gpui --release --target ${{ matrix.rust_target }}
+
+      - name: Package Azalea (macOS .app)
+        env:
           CI: "true"
+          TAURI_APP_PATH: ${{ github.workspace }}/apps/azalea-gpui
+          TAURI_FRONTEND_PATH: ${{ github.workspace }}/apps/azalea-gpui
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run build:macos:ci -- --target ${{ matrix.rust_target }}
+        run: npm exec --workspace @azalea/desktop -- tauri bundle --bundles app --target ${{ matrix.rust_target }}
 
       - name: Read version
         id: meta
         run: |
-          VERSION=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          VERSION=$(node -p "require('./apps/azalea-gpui/tauri.conf.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           ARCH_SUFFIX="${{ matrix.rust_target }}"
           ARCH_SUFFIX="${ARCH_SUFFIX/-apple-darwin/}"
@@ -378,9 +418,9 @@ jobs:
       - name: Create DMG
         id: dmg
         run: |
-          BUNDLE="apps/desktop/src-tauri/target/${{ matrix.rust_target }}/release/bundle"
+          BUNDLE="target/${{ matrix.rust_target }}/release/bundle"
           if [ ! -d "$BUNDLE/macos" ]; then
-            BUNDLE="apps/desktop/src-tauri/target/release/bundle"
+            BUNDLE="target/release/bundle"
           fi
           APP="$BUNDLE/macos/Azalea.app"
           DMG_DIR="$BUNDLE/dmg"
@@ -456,7 +496,7 @@ jobs:
       - name: Read version
         id: meta
         run: |
-          VERSION=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          VERSION=$(node -p "require('./apps/azalea-gpui/tauri.conf.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           # Git tags avoid `+` (URL-unfriendly); app/manifest keep 0.1.3+1.
           echo "tag=${{ needs.version.outputs.tag }}" >> "$GITHUB_OUTPUT"
@@ -511,15 +551,30 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           LIVE_BUILD_PREFIX: builds/${{ needs.version.outputs.tag }}
+          AWS_RETRY_MODE: adaptive
+          AWS_MAX_ATTEMPTS: "10"
         run: |
           if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
             echo "R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY secrets missing; skip R2 upload."
             exit 1
           fi
           # Publish this build under builds/<tag>/ (no whole-bucket --delete).
-          aws s3 sync "release-r2/${LIVE_BUILD_PREFIX}/" "s3://${R2_BUCKET}/${LIVE_BUILD_PREFIX}/" \
-            --endpoint-url "$R2_ENDPOINT" \
-            --only-show-errors
+          # Large uploads can time out waiting for R2's first response, so the
+          # sync is retried; it only re-sends files that didn't make it.
+          for attempt in 1 2 3 4; do
+            if aws s3 sync "release-r2/${LIVE_BUILD_PREFIX}/" "s3://${R2_BUCKET}/${LIVE_BUILD_PREFIX}/" \
+              --endpoint-url "$R2_ENDPOINT" \
+              --cli-read-timeout 300 \
+              --only-show-errors; then
+              break
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "R2 upload failed after $attempt attempts"
+              exit 1
+            fi
+            echo "R2 upload attempt $attempt failed; retrying in $((attempt * 20))s"
+            sleep $((attempt * 20))
+          done
           # Updater manifest always lives at the bucket root.
           aws s3 cp release-r2/latest.json "s3://${R2_BUCKET}/latest.json" \
             --endpoint-url "$R2_ENDPOINT" \
