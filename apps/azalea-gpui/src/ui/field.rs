@@ -130,9 +130,26 @@ pub fn field_frame(state: &Entity<InputState>, window: &Window, cx: &App) -> gpu
         .text_sm_tw()
 }
 
+/// A slot one `text-sm` line tall that holds a bare input, so the frame around
+/// it is as tall as the web field (gpui-component's input is taller).
+pub fn input_slot(input: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(gpui::rems(0.9375 * 1.25 / 0.875))
+        .flex()
+        .items_center()
+        .child(input)
+}
+
 /// The input itself, with gpui-component's own chrome turned off.
 pub fn bare_input(state: &Entity<InputState>, mono: bool) -> Input {
-    let mut input = Input::new(state).appearance(false).bordered(false).focus_bordered(false);
+    // The web input's height is its line (`text-sm` = 1.25rem) plus the frame's padding.
+    let mut input = Input::new(state)
+        .appearance(false)
+        .bordered(false)
+        .focus_bordered(false)
+        .p_0();
     if mono {
         input = input.font_family("JetBrains Mono");
     }
@@ -163,7 +180,7 @@ impl RenderOnce for TextField {
         let input = bare_input(&self.state, self.mono)
             .disabled(self.disabled)
             .text_sm_tw();
-        frame = frame.child(div().flex_1().min_w_0().child(input));
+        frame = frame.child(input_slot(input));
         if let Some(s) = self.suffix {
             frame = frame.child(s);
         }

@@ -306,13 +306,13 @@ impl AppState {
     }
 
     /// ReconnectOverlay over a pane that lost its connection.
-    pub fn render_reconnect_overlay(&mut self, _id: &str, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        None
+    pub fn render_reconnect_overlay(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.render_reconnect_overlay_impl(id, cx)
     }
 
     /// ConnectionScreen over the terminal area.
-    pub fn render_connection_screen(&mut self, _id: &str, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        None
+    pub fn render_connection_screen(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.render_connection_screen_impl(id, window, cx)
     }
 
     /// SnippetsPopover and ForwardsPopover.

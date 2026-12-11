@@ -1,6 +1,7 @@
 //! The pages behind the main navigation.
 
 pub mod home;
+pub mod keys;
 
 use gpui::{div, prelude::*, AnyElement, Context, IntoElement, Window};
 
@@ -24,6 +25,12 @@ pub struct Pages {
     pub batch_opened: bool,
     pub auth_prompt_changed: bool,
     pub palette_opened: bool,
+    pub keys: keys::KeysUi,
+    pub keys_clear_name: bool,
+    pub keys_clear_passphrase: bool,
+    pub keys_focus_passphrase: bool,
+    /// focusSettingsImport
+    pub focus_settings_import: bool,
 }
 
 impl Pages {
@@ -46,7 +53,7 @@ pub fn render_nav_page(state: &mut AppState, window: &mut Window, cx: &mut Conte
     match page {
         NavPage::Home => home::render(state, window, cx),
         NavPage::Hosts => placeholder("Hosts", cx),
-        NavPage::Keys => placeholder("Keychain", cx),
+        NavPage::Keys => keys::render(state, window, cx),
         NavPage::Snippets => placeholder("Snippets", cx),
         NavPage::Logs => placeholder("Logs", cx),
         NavPage::Settings => div().into_any_element(),

@@ -167,3 +167,47 @@ pub fn respond_auth_prompt(session_id: String, answers: Option<Vec<String>>) -> 
 pub async fn log_session_command(app: &AppHandle, session_id: String, command: String, source: String) -> R<()> {
     azalea_core::activity::log_session_command(db(app), sessions(app), session_id, command, source).await
 }
+
+// ---------- keys ----------
+
+pub fn generate_key(app: &AppHandle, name: String, algorithm: Option<String>) -> R<SshKeyRecord> {
+    c::keys::generate_key(db(app), CreateKeyInput { name, algorithm })
+}
+pub fn import_key(app: &AppHandle, name: String, private_key_pem: String, passphrase: Option<String>) -> R<SshKeyRecord> {
+    c::keys::import_key(db(app), ImportKeyInput { name, private_key_pem, passphrase })
+}
+pub fn delete_key(app: &AppHandle, id: String) -> R<()> {
+    c::keys::delete_key(db(app), id)
+}
+pub async fn export_private_key(app: &AppHandle, id: String) -> R<String> {
+    c::keys::export_private_key(app.clone(), db(app), id).await
+}
+pub async fn install_public_key(app: &AppHandle, key_id: String, host_id: String) -> R<InstallPublicKeyResult> {
+    c::keys::install_public_key(app.clone(), db(app), InstallPublicKeyInput { key_id, host_id }).await
+}
+
+// ---------- snippets ----------
+
+pub fn create_snippet(app: &AppHandle, input: CreateSnippetInput) -> R<Snippet> {
+    c::snippets::create_snippet(db(app), input)
+}
+pub fn update_snippet(app: &AppHandle, id: String, input: CreateSnippetInput) -> R<()> {
+    c::snippets::update_snippet(db(app), id, input)
+}
+pub fn delete_snippet(app: &AppHandle, id: String) -> R<()> {
+    c::snippets::delete_snippet(db(app), id)
+}
+
+// ---------- files ----------
+
+pub use c::files::{DialogFilter, PickedTextFile};
+
+pub fn filter(name: &str, extensions: &[&str]) -> DialogFilter {
+    DialogFilter { name: name.into(), extensions: extensions.iter().map(|e| e.to_string()).collect() }
+}
+pub async fn pick_text_file(app: &AppHandle, filters: Vec<DialogFilter>) -> R<Option<PickedTextFile>> {
+    c::files::pick_text_file(app.clone(), filters).await
+}
+pub async fn save_text_file(app: &AppHandle, default_name: String, filters: Vec<DialogFilter>, contents: String) -> R<Option<String>> {
+    c::files::save_text_file(app.clone(), default_name, filters, contents).await
+}

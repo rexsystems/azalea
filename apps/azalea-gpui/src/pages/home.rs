@@ -420,7 +420,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .text_color(t.text_muted)
                         .child(icon(IconName::Search).size(17.)),
                 )
-                .child(div().flex_1().min_w_0().child(bare_input(&search, false).text_sm_tw())),
+                .child(crate::ui::field::input_slot(bare_input(&search, false).text_sm_tw())),
         );
     let _ = placeholder_color(cx);
 

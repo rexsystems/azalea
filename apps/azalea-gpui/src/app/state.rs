@@ -197,6 +197,8 @@ pub struct AppState {
     pub unknown_host_key: Option<HostKeyUnknownEvent>,
     pub auth_prompts: Vec<AuthPromptEvent>,
     pub connect_overlay_tab_id: Option<String>,
+    pub connect_anim: Option<crate::app::connect_screen::ConnectAnim>,
+    pub reconnect_tick: Option<gpui::Task<()>>,
     // Host drawer
     pub drawer_open: bool,
     pub drawer_page: Option<NavPage>,
@@ -264,6 +266,8 @@ impl AppState {
             unknown_host_key: None,
             auth_prompts: Vec::new(),
             connect_overlay_tab_id: None,
+            connect_anim: None,
+            reconnect_tick: None,
             drawer_open: false,
             drawer_page: None,
             editing_host: None,
@@ -398,6 +402,12 @@ impl AppState {
     pub fn set_status(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.status_message = message.into();
         cx.notify();
+    }
+
+    /// handleOpenImportFromSsh
+    pub fn open_import_from_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages.focus_settings_import = true;
+        self.navigate(NavPage::Settings, window, cx);
     }
 
     /// handleNavigate

@@ -14,6 +14,9 @@ pub fn render_dialogs(state: &mut AppState, window: &mut Window, cx: &mut Contex
     if let Some(el) = render_prompt(state, window, cx) {
         out.push(el);
     }
+    if let Some(el) = render_select_key(state, window, cx) {
+        out.push(el);
+    }
     if let Some(pending) = &state.pending_confirm {
         let weak = cx.entity().downgrade();
         let weak2 = weak.clone();
@@ -125,6 +128,91 @@ fn render_prompt(state: &mut AppState, window: &mut Window, cx: &mut Context<App
                 this.pending_prompt = None;
                 cx.notify();
             });
+        })),
+        panel,
+    ))
+}
+
+impl AppState {
+    fn resolve_key_picker(&mut self, key_id: Option<String>, cx: &mut Context<Self>) {
+        if let Some(p) = self.key_picker.take() {
+            let _ = p.resolve.send(key_id);
+        }
+        cx.notify();
+    }
+}
+
+/// `<SelectKeyDialog>`.
+fn render_select_key(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    use crate::ui::icon::{icon, IconName};
+    let picker = state.key_picker.as_ref()?;
+    let t = cx.az().clone();
+    let host_name = picker.host.name.clone();
+    let keys = state.keys.clone();
+    let body: AnyElement = if keys.is_empty() {
+        div()
+            .mt_4()
+            .text_sm_tw()
+            .text_color(t.text_secondary)
+            .child("No SSH keys in Keychain. Add a key, then connect again.")
+            .into_any_element()
+    } else {
+        let list = div().id("select-key-list").flex().flex_col().gap_2().children(keys.iter().map(|key| {
+            let id = key.id.clone();
+            div()
+                .id(gpui::ElementId::Name(format!("select-key-{}", key.id).into()))
+                .flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .rounded_xl_tw()
+                .border_1()
+                .px_4()
+                .py_3()
+                .border_color(t.border_subtle)
+                .bg(t.bg_card)
+                .cursor_pointer()
+                .hover(move |s| s.bg(t.bg_card_hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.resolve_key_picker(Some(id.clone()), cx)))
+                .child(icon(IconName::KeyRound).size(18.).color(t.accent))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(div().truncate().text_sm_tw().medium().text_color(t.text).child(key.name.clone()))
+                        .child(div().truncate().text_xs_tw().text_color(t.text_muted).child(key.fingerprint.clone())),
+                )
+        }));
+        div()
+            .mt_4()
+            .max_h(crate::ui::r(16.))
+            .flex()
+            .flex_col()
+            .child(crate::ui::scroll::vscroll("select-key-scroll", list, window, cx))
+            .into_any_element()
+    };
+    let panel = dialog_panel(28., cx)
+        .rounded_2xl_tw()
+        .border_color(t.border_subtle)
+        .shadow(crate::ui::overlay::shadow_2xl(gpui::black().opacity(0.25)))
+        .child(div().text_base_tw().semibold().text_color(t.text).child("Choose SSH key"))
+        .child(div().mt_1().text_sm_tw().text_color(t.text_muted).child(format!(
+            "{host_name} has no key saved. Pick one to connect - it will be saved on this host."
+        )))
+        .child(body)
+        .child(
+            div().mt_5().flex().justify_end().child(
+                button("select-key-cancel")
+                    .secondary()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.resolve_key_picker(None, cx))),
+            ),
+        );
+    let weak = cx.entity().downgrade();
+    Some(backdrop(
+        "select-key-backdrop",
+        0.6,
+        Some(Box::new(move |_, cx| {
+            let _ = weak.update(cx, |this, cx| this.resolve_key_picker(None, cx));
         })),
         panel,
     ))
