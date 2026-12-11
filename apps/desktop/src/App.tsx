@@ -2532,6 +2532,8 @@ function App() {
               </button>
             </div>
           )}
+          {/* Row: terminal panes, then the Files and AI panels on the right. */}
+          <div className="relative flex min-h-0 min-w-0 flex-1">
           <div ref={splitContainerRef} className="relative flex min-h-0 min-w-0 flex-1">
             {tabs.map((tab) => {
               if (tab.poppedOut) return null;
@@ -2744,6 +2746,7 @@ function App() {
               />
             </Suspense>
           )}
+          </div>
         </div>
       )}
 
