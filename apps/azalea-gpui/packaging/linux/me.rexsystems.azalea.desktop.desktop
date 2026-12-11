@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Azalea
+Comment=A modern open-source SSH terminal client
+Exec=azalea
+Icon=azalea
+Terminal=false
+Categories=Network;System;TerminalEmulator;
+StartupWMClass=me.rexsystems.azalea.desktop

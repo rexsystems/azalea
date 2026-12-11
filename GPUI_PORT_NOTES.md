@@ -33,6 +33,14 @@ On Linux GPUI needs the usual X11/Wayland, xkbcommon, Vulkan, fontconfig,
 freetype and ALSA development packages. The tray icon on Linux uses a
 StatusNotifierItem over D-Bus, so it needs no GTK.
 
+## Windows notes
+- In the Command layout the nav links and terminal tabs sit in the title bar's
+  drag region. On Windows that region is the window caption, so each button
+  handles the mouse press itself (`shell::keep_click`); otherwise Windows
+  starts moving the window and the click is lost.
+- The window, taskbar and tray icon come from `icons/icon.ico`, embedded by
+  `build.rs` as resource 1, which is where GPUI loads the window icon from.
+
 ## Not matched yet, and why
 
 ### Releases and updates
@@ -42,7 +50,14 @@ StatusNotifierItem over D-Bus, so it needs no GTK.
   app with the Tauri app. The Install button says where to download the new
   version instead. Installing needs signed GPUI release packages first, and
   the release workflow (`.github/workflows/release.yml`) still builds Tauri.
-- **CI** still builds and tests the Tauri app only.
+- **CI and packages.** `ci.yml` checks the GPUI app (fmt, clippy with
+  `-D warnings`, tests) on Linux, Windows and macOS. `gpui.yml` builds
+  packages on every push to `master` or `gpui` and keeps them as workflow
+  artifacts: a Windows x64 zip with `Azalea.exe`, Linux x64/arm64 `.tar.gz`
+  and `.deb`, and macOS arm64/x64 `.dmg`. The macOS app is only ad-hoc
+  signed (not notarized) and the Windows exe is unsigned. Nothing GPUI is
+  published to GitHub Releases or the update bucket yet; `release.yml` still
+  publishes the Tauri app.
 - **Android.** The Tauri app also built for Android. GPUI is desktop only, so
   the mobile runtime has no GPUI counterpart.
 

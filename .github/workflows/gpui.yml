@@ -1,0 +1,240 @@
+name: GPUI app
+
+# Builds installable packages of the GPUI app (apps/azalea-gpui) for Windows,
+# Linux and macOS and keeps them as workflow artifacts. It publishes nothing:
+# release.yml still publishes the Tauri app and its updater manifest.
+#
+# Actions are pinned to the same SHAs as release.yml.
+
+on:
+  push:
+    branches: [master, gpui]
+    paths:
+      - 'apps/azalea-gpui/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/create-macos-dmg.sh'
+      - '.github/workflows/gpui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  AZALEA_GOOGLE_CLIENT_ID: ${{ vars.AZALEA_GOOGLE_CLIENT_ID }}
+  AZALEA_MICROSOFT_CLIENT_ID: ${{ vars.AZALEA_MICROSOFT_CLIENT_ID }}
+  AZALEA_DROPBOX_CLIENT_ID: ${{ vars.AZALEA_DROPBOX_CLIENT_ID }}
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: gpui-windows
+          cache-on-failure: true
+
+      - name: Build
+        run: cargo build -p azalea-gpui --release --locked
+
+      - name: Package
+        id: pkg
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/azalea-gpui/Cargo.toml | head -n1)
+          OUT="dist/Azalea_${VERSION}_windows_x64"
+          mkdir -p "$OUT"
+          cp target/release/azalea.exe "$OUT/Azalea.exe"
+          cp LICENSE "$OUT/" 2>/dev/null || true
+          (cd dist && 7z a -tzip "Azalea_${VERSION}_windows_x64.zip" "Azalea_${VERSION}_windows_x64" >/dev/null)
+          ls -la dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpui-windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+            deb_arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            deb_arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            cmake \
+            clang \
+            libclang-dev \
+            libasound2-dev \
+            libdbus-1-dev \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libvulkan-dev \
+            dpkg-dev
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: gpui-linux-${{ matrix.arch }}
+          cache-on-failure: true
+
+      - name: Build
+        run: cargo build -p azalea-gpui --release --locked
+
+      - name: Package (tar.gz and .deb)
+        env:
+          ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/azalea-gpui/Cargo.toml | head -n1)
+          APP=apps/azalea-gpui
+          DESKTOP=me.rexsystems.azalea.desktop.desktop
+          mkdir -p dist
+
+          # Portable archive
+          TAR_DIR="dist/Azalea_${VERSION}_linux_${ARCH}"
+          mkdir -p "$TAR_DIR"
+          install -m755 target/release/azalea "$TAR_DIR/azalea"
+          install -m644 "$APP/packaging/linux/$DESKTOP" "$TAR_DIR/$DESKTOP"
+          install -m644 "$APP/icons/256x256.png" "$TAR_DIR/azalea.png"
+          cp LICENSE "$TAR_DIR/" 2>/dev/null || true
+          tar -C dist -czf "dist/Azalea_${VERSION}_linux_${ARCH}.tar.gz" "Azalea_${VERSION}_linux_${ARCH}"
+
+          # Debian package
+          ROOT=$(mktemp -d)
+          install -Dm755 target/release/azalea "$ROOT/usr/bin/azalea"
+          install -Dm644 "$APP/packaging/linux/$DESKTOP" "$ROOT/usr/share/applications/$DESKTOP"
+          for size in 32 64 128 256; do
+            install -Dm644 "$APP/icons/${size}x${size}.png" \
+              "$ROOT/usr/share/icons/hicolor/${size}x${size}/apps/azalea.png"
+          done
+          WORK=$(mktemp -d)
+          mkdir -p "$WORK/debian"
+          printf 'Source: azalea\n\nPackage: azalea\nArchitecture: any\n' > "$WORK/debian/control"
+          SHLIBS=$(cd "$WORK" && dpkg-shlibdeps -O -e "$ROOT/usr/bin/azalea" | sed -n 's/^shlibs:Depends=//p')
+          # GPUI opens Vulkan at run time, so the linker doesn't list it.
+          DEPENDS="${SHLIBS}, libvulkan1"
+          mkdir -p "$ROOT/DEBIAN"
+          cat > "$ROOT/DEBIAN/control" <<CONTROL
+          Package: azalea
+          Version: ${VERSION}-${GITHUB_RUN_NUMBER}
+          Architecture: ${DEB_ARCH}
+          Maintainer: RexSystems
+          Depends: ${DEPENDS}
+          Section: net
+          Priority: optional
+          Homepage: https://github.com/rexsystems/azalea
+          Description: A modern open-source SSH terminal client
+          CONTROL
+          dpkg-deb --root-owner-group --build "$ROOT" "dist/azalea_${VERSION}-${GITHUB_RUN_NUMBER}_${DEB_ARCH}.deb"
+          dpkg-deb --info "dist/azalea_${VERSION}-${GITHUB_RUN_NUMBER}_${DEB_ARCH}.deb"
+          ls -la dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpui-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust_target: aarch64-apple-darwin
+            arch: arm64
+          - rust_target: x86_64-apple-darwin
+            arch: x64
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CMAKE_OSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      # GPUI compiles its Metal shaders at build time. Newer Xcode releases
+      # ship the Metal compiler as a separate download.
+      - name: Make sure the Metal compiler is installed
+        run: xcrun -f metal >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: gpui-macos-${{ matrix.rust_target }}
+          cache-on-failure: true
+
+      - name: Build
+        run: cargo build -p azalea-gpui --release --locked --target ${{ matrix.rust_target }}
+
+      - name: Package (.app and .dmg)
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/azalea-gpui/Cargo.toml | head -n1)
+          APP_DIR=dist/Azalea.app
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          install -m755 "target/$RUST_TARGET/release/azalea" "$APP_DIR/Contents/MacOS/azalea"
+          cp apps/azalea-gpui/icons/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
+          sed -e "s/@VERSION@/${VERSION}/" \
+              -e "s/@BUILD@/${GITHUB_RUN_NUMBER}/" \
+              -e "s/@MIN_MACOS@/${MACOSX_DEPLOYMENT_TARGET}/" \
+              apps/azalea-gpui/packaging/macos/Info.plist > "$APP_DIR/Contents/Info.plist"
+          plutil -lint "$APP_DIR/Contents/Info.plist"
+          # Ad-hoc signature so Apple silicon will launch it. It isn't
+          # notarized, so the first launch needs right-click > Open.
+          codesign --force --deep --sign - "$APP_DIR"
+          chmod +x .github/create-macos-dmg.sh
+          .github/create-macos-dmg.sh "$APP_DIR" "dist/Azalea_${VERSION}_macos_${ARCH}.dmg" "Azalea"
+          ls -la dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpui-macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error

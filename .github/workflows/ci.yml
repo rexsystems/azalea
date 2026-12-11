@@ -1,18 +1,20 @@
 name: CI
 
-# Checks every push and pull request to master. Builds nothing for release and
+# Checks every push and pull request to master and gpui. Builds nothing for release and
 # needs no secrets. Actions are pinned to the same SHAs as release.yml.
 #
 # Speed (free runners only):
 # - path filters skip unrelated jobs
 # - desktop uses a stub frontend dist (no npm) for tauri::generate_context!
 # - cargo test on desktop runs on master push only (clippy still on every run)
+# - the GPUI app (apps/azalea-gpui + crates/azalea-core) is checked on Linux,
+#   Windows and macOS; packaging lives in gpui.yml
 
 on:
   push:
-    branches: [master]
+    branches: [master, gpui]
   pull_request:
-    branches: [master]
+    branches: [master, gpui]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +33,7 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       server: ${{ steps.filter.outputs.server }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      gpui: ${{ steps.filter.outputs.gpui }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
 
@@ -52,6 +55,12 @@ jobs:
               - '.github/workflows/ci.yml'
             desktop:
               - 'apps/desktop/src-tauri/**'
+              - '.github/workflows/ci.yml'
+            gpui:
+              - 'apps/azalea-gpui/**'
+              - 'crates/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
               - '.github/workflows/ci.yml'
 
   web:
@@ -160,11 +169,78 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test
 
+  gpui:
+    name: GPUI app (${{ matrix.name }})
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.gpui == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-24.04
+          - name: Windows
+            runner: windows-2025
+          - name: macOS
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            cmake \
+            clang \
+            libclang-dev \
+            libasound2-dev \
+            libdbus-1-dev \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libvulkan-dev
+
+      # GPUI compiles its Metal shaders at build time. Newer Xcode releases
+      # ship the Metal compiler as a separate download.
+      - name: Make sure the Metal compiler is installed
+        if: runner.os == 'macOS'
+        run: xcrun -f metal >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: ci-gpui-${{ runner.os }}
+          cache-on-failure: true
+
+      - name: cargo fmt --check
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy -p azalea-core -p azalea-gpui --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test -p azalea-core -p azalea-gpui
+
   # Single required check for branch protection: skipped path-filtered jobs
   # count as OK; only failure/cancelled of a scheduled job fails the gate.
   ci:
     name: CI
-    needs: [changes, web, server, desktop]
+    needs: [changes, web, server, desktop, gpui]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -175,7 +251,8 @@ jobs:
             "${{ needs.changes.result }}" \
             "${{ needs.web.result }}" \
             "${{ needs.server.result }}" \
-            "${{ needs.desktop.result }}"
+            "${{ needs.desktop.result }}" \
+            "${{ needs.gpui.result }}"
           do
             case "$result" in
               success|skipped) ;;
