@@ -309,6 +309,7 @@ pub struct SettingToggle {
     description: Option<SharedString>,
     checked: bool,
     disabled: bool,
+    muted: Option<Hsla>,
     on_change: Option<Box<dyn Fn(bool, &mut Window, &mut App)>>,
 }
 
@@ -323,11 +324,17 @@ pub fn setting_toggle(
         description: None,
         checked,
         disabled: false,
+        muted: None,
         on_change: None,
     }
 }
 
 impl SettingToggle {
+    /// A parent's `[--text-muted:…]` override for the description.
+    pub fn muted(mut self, c: Hsla) -> Self {
+        self.muted = Some(c);
+        self
+    }
     pub fn description(mut self, d: impl Into<SharedString>) -> Self {
         self.description = Some(d.into());
         self
@@ -397,7 +404,7 @@ impl RenderOnce for SettingToggle {
             .min_w_0()
             .child(div().text_base_tw().medium().text_color(t.text).child(self.label));
         if let Some(desc) = self.description {
-            text = text.child(div().mt_1().text_sm_tw().text_color(t.text_muted).child(desc));
+            text = text.child(div().mt_1().text_sm_tw().text_color(self.muted.unwrap_or(t.text_muted)).child(desc));
         }
         if self.disabled {
             row = row.opacity(0.6).cursor_not_allowed();

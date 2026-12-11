@@ -321,7 +321,7 @@ impl AppState {
     }
 
     /// The settings page, kept mounted once opened.
-    pub fn render_settings_pane(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        None
+    pub fn render_settings_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.render_settings_pane_impl(window, cx)
     }
 }

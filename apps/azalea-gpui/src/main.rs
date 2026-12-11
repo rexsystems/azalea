@@ -7,6 +7,8 @@ mod assets;
 mod bridge;
 mod components;
 mod custom_css;
+mod settings_export;
+mod telemetry;
 mod integrations;
 mod kv;
 mod pages;
@@ -14,6 +16,7 @@ mod prefs;
 mod terminal;
 mod theme;
 mod ui;
+mod updater;
 mod util;
 
 use std::sync::Arc;

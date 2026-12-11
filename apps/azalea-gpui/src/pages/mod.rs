@@ -4,6 +4,7 @@ pub mod home;
 pub mod hosts;
 pub mod keys;
 pub mod logs;
+pub mod settings;
 pub mod snippets;
 
 use gpui::{div, prelude::*, AnyElement, Context, IntoElement, Window};
@@ -35,6 +36,7 @@ pub struct Pages {
     pub popovers: crate::app::popovers::PopoverUi,
     pub palette: crate::components::command_palette::PaletteUi,
     pub batch: crate::components::batch_command::BatchUi,
+    pub settings: settings::SettingsUi,
     /// openVaultDialog: Some(vault_exists) while the vault dialog is requested.
     pub vault_dialog: Option<bool>,
     pub keys_clear_name: bool,

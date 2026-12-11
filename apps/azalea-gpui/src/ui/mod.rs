@@ -8,6 +8,7 @@ pub mod overlay;
 pub mod scroll;
 pub mod select;
 pub mod select_host;
+pub mod slider;
 pub mod style;
 pub mod tooltip;
 

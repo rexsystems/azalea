@@ -268,3 +268,43 @@ pub async fn pick_text_file(app: &AppHandle, filters: Vec<DialogFilter>) -> R<Op
 pub async fn save_text_file(app: &AppHandle, default_name: String, filters: Vec<DialogFilter>, contents: String) -> R<Option<String>> {
     c::files::save_text_file(app.clone(), default_name, filters, contents).await
 }
+
+// ---------- backup ----------
+
+pub use c::backup::{ImportBackupResult, ImportResult};
+
+pub fn export_backup(app: &AppHandle, settings: Option<serde_json::Value>) -> R<String> {
+    c::backup::export_backup(db(app), settings)
+}
+pub fn import_backup(app: &AppHandle, data: String, replace: bool) -> R<ImportBackupResult> {
+    let input = serde_json::from_value(serde_json::json!({ "data": data, "replace": replace }))
+        .map_err(|e| e.to_string())?;
+    c::backup::import_backup(db(app), input)
+}
+pub fn import_data_file(app: &AppHandle, data: String, replace: bool) -> R<ImportResult> {
+    c::backup::import_data_file(db(app), data, replace)
+}
+
+// ---------- desktop preferences ----------
+
+pub use azalea_core::desktop_prefs::{DesktopPreferences, DesktopPrefsStatus};
+pub use azalea_core::discord::PresenceMode;
+
+pub fn desktop_prefs_get(app: &AppHandle) -> DesktopPrefsStatus {
+    azalea_core::desktop_prefs::desktop_prefs_get(
+        app.state::<azalea_core::desktop_prefs::DesktopPrefs>(),
+        app.state::<azalea_core::discord::DiscordPresence>(),
+    )
+}
+pub fn desktop_prefs_set(app: &AppHandle, preferences: DesktopPreferences) -> R<DesktopPrefsStatus> {
+    azalea_core::desktop_prefs::desktop_prefs_set(
+        app.clone(),
+        app.state::<azalea_core::desktop_prefs::DesktopPrefs>(),
+        app.state::<azalea_core::discord::DiscordPresence>(),
+        preferences,
+    )
+}
+
+pub fn set_crash_reporting_enabled(enabled: bool) {
+    azalea_core::crash_report::set_crash_reporting_enabled(enabled)
+}

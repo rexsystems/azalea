@@ -191,10 +191,11 @@ pub struct Icon {
     stroke: f32,
     color: Option<Hsla>,
     spin: bool,
+    pack: Option<IconPack>,
 }
 
 pub fn icon(name: IconName) -> Icon {
-    Icon { name, size: 18.0, stroke: 1.75, color: None, spin: false }
+    Icon { name, size: 18.0, stroke: 1.75, color: None, spin: false, pack: None }
 }
 
 impl Icon {
@@ -210,6 +211,11 @@ impl Icon {
         self.color = Some(color);
         self
     }
+    /// Draw from this pack instead of the active one (the Settings previews).
+    pub fn pack(mut self, pack: IconPack) -> Self {
+        self.pack = Some(pack);
+        self
+    }
     /// `animate-spin`, used on Loader2.
     pub fn spin(mut self) -> Self {
         self.spin = true;
@@ -217,7 +223,7 @@ impl Icon {
     }
 
     fn path_and_size(&self, cx: &App) -> (SharedString, f32) {
-        match icon_pack(cx) {
+        match self.pack.unwrap_or_else(|| icon_pack(cx)) {
             IconPack::Hugeicons => {
                 // Match the pixel pack's ~24px chrome size (hugeiconsPack.tsx).
                 let resolved = (self.size + 6.0).max(22.0);
