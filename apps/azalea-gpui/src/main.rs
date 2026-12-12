@@ -18,6 +18,7 @@ mod api;
 mod app;
 mod assets;
 mod bridge;
+mod clipboard;
 mod components;
 mod custom_css;
 mod integrations;

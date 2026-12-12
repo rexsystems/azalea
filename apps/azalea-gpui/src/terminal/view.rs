@@ -23,23 +23,39 @@ use alacritty_terminal::{
 };
 use gpui::{
     canvas, div, fill, outline, point, prelude::*, px, size, App, BorderStyle, Bounds,
-    ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle,
-    Focusable, Font, FontFeatures, FontStyle, FontWeight, Hitbox, HitboxBehavior, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
-    ScrollEvent, SharedString, StrikethroughStyle, Task, TextAlign, TextRun, UnderlineStyle,
-    Window,
+    ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, Font, FontFeatures, FontStyle, FontWeight, Hitbox, HitboxBehavior,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle, Task, TextAlign, TextRun,
+    UnderlineStyle, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::native_menu::NativeMenu;
 
 use super::{keys, palette, CommandRecorder, GridSize, TermShared};
 use crate::{
     api, bridge,
+    clipboard::{self, Pasted},
     theme::{css, mix, parse_css_color, ActiveAz},
     ui::{
         icon::{icon, IconName},
         style::Tw,
     },
 };
+
+gpui::actions!(
+    terminal,
+    [
+        /// Copies the selection (the terminal's right-click menu).
+        CopySelection,
+        /// Pastes the clipboard: text, a picture or copied files.
+        PasteClipboard,
+        /// Selects the whole buffer.
+        SelectAll,
+        /// Opens the search box.
+        FindInTerminal,
+    ]
+);
 
 /// SEARCH_DECORATIONS in Terminal.tsx.
 const MATCH_BG: &str = "#5b3a7a";
@@ -132,6 +148,13 @@ pub struct TerminalView {
     blink_epoch: u64,
     _blink: Option<Task<()>>,
 
+    /// A short note over the terminal: what a paste of a picture or files did.
+    notice: Option<(String, bool)>,
+    notice_epoch: u64,
+    _notice: Option<Task<()>>,
+    /// A picture or files are being uploaded for a paste.
+    paste_busy: bool,
+
     search_open: bool,
     search_input: Option<Entity<InputState>>,
     search_query: String,
@@ -149,6 +172,64 @@ impl Focusable for TerminalView {
 }
 
 // ---------- colors ----------
+
+/// A clipboard key the terminal handles itself instead of sending.
+#[derive(Debug, PartialEq)]
+enum Shortcut {
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// Ctrl+Shift+C/V everywhere (like the Tauri app), Ctrl+Insert and
+/// Shift+Insert on Linux and Windows, and Cmd+C/V/A on macOS, where the
+/// webview gave them for free.
+fn clipboard_shortcut(key: &str, m: &gpui::Modifiers) -> Option<Shortcut> {
+    if m.control && m.shift && !m.alt && !m.platform {
+        return match key {
+            "c" => Some(Shortcut::Copy),
+            "v" => Some(Shortcut::Paste),
+            _ => None,
+        };
+    }
+    if cfg!(target_os = "macos") && m.platform && !m.control && !m.alt && !m.shift {
+        return match key {
+            "c" => Some(Shortcut::Copy),
+            "v" => Some(Shortcut::Paste),
+            "a" => Some(Shortcut::SelectAll),
+            _ => None,
+        };
+    }
+    if !cfg!(target_os = "macos") && key == "insert" && !m.alt && !m.platform {
+        return match (m.control, m.shift) {
+            (true, false) => Some(Shortcut::Copy),
+            (false, true) => Some(Shortcut::Paste),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// The bytes term.paste() sends: line breaks become CR, and in bracketed
+/// paste mode ESC is dropped so the paste cannot end the bracket early.
+fn paste_bytes(text: &str, bracketed: bool) -> String {
+    let prepared = text.replace("\r\n", "\r").replace('\n', "\r");
+    if bracketed {
+        format!("\x1b[200~{}\x1b[201~", prepared.replace('\x1b', ""))
+    } else {
+        prepared
+    }
+}
+
+/// The first line of a backend error, kept short for the notice.
+fn short_error(e: &str) -> String {
+    let line = e.lines().next().unwrap_or(e).trim();
+    if line.chars().count() > 160 {
+        format!("{}…", line.chars().take(160).collect::<String>())
+    } else {
+        line.to_string()
+    }
+}
 
 fn xterm_256(index: u8) -> Hsla {
     let i = index as u32;
@@ -381,6 +462,10 @@ impl TerminalView {
             blink_on: true,
             blink_epoch: 0,
             _blink: None,
+            notice: None,
+            notice_epoch: 0,
+            _notice: None,
+            paste_busy: false,
             search_open: false,
             search_input: None,
             search_query: String::new(),
@@ -471,35 +556,289 @@ impl TerminalView {
         }
     }
 
+    /// A finished selection: on Linux it becomes the primary selection (what
+    /// a middle click pastes, like every X terminal and xterm.js did), and
+    /// with select-to-copy it goes to the clipboard too.
     fn copy_if_select_to_copy(&self, cx: &mut Context<Self>) {
+        if cfg!(target_os = "linux") {
+            let text = self.shared.term.lock().selection_to_string();
+            if let Some(text) = text.filter(|t| !t.is_empty()) {
+                cx.write_to_primary(ClipboardItem::new_string(text));
+            }
+        }
         if crate::prefs::terminal_settings().select_to_copy {
             self.copy_selection(cx);
         }
     }
 
-    /// pasteFromClipboard: term.paste(), which honors bracketed paste.
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        let mut term = self.shared.term.lock();
+        let top = term.grid().topmost_line();
+        let bottom = term.grid().bottommost_line();
+        let last = term.grid().last_column();
+        let mut sel = Selection::new(
+            SelectionType::Simple,
+            GridPoint::new(top, Column(0)),
+            Side::Left,
+        );
+        sel.update(GridPoint::new(bottom, last), Side::Right);
+        term.selection = Some(sel);
+        drop(term);
+        self.copy_if_select_to_copy(cx);
+        cx.notify();
+    }
+
+    /// pasteFromClipboard: text goes in with term.paste() (bracketed paste
+    /// when the app asks for it); a picture or copied files are saved where
+    /// the shell can open them and their paths typed in.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+        if self.playback {
+            return;
+        }
+        let Some(item) = cx.read_from_clipboard() else {
             return;
         };
+        match clipboard::classify(&item) {
+            Some(Pasted::Text(text)) => self.paste_text(&text, cx),
+            Some(Pasted::Image(image)) => self.paste_image(image, cx),
+            Some(Pasted::Files(paths)) => self.paste_files(paths, cx),
+            None => {}
+        }
+    }
+
+    /// Middle click on Linux: pastes the primary selection.
+    fn paste_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if self.playback {
+            return;
+        }
+        if let Some(text) = cx.read_from_primary().and_then(|c| c.text()) {
+            self.paste_text(&text, cx);
+        }
+    }
+
+    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if text.is_empty() {
             return;
         }
-        let prepared = text.replace("\r\n", "\r").replace('\n', "\r");
         let bracketed = self
             .shared
             .term
             .lock()
             .mode()
             .contains(TermMode::BRACKETED_PASTE);
-        let data = if bracketed {
-            // xterm strips ESC from bracketed pastes so a paste cannot end the bracket early.
-            format!("\x1b[200~{}\x1b[201~", prepared.replace('\x1b', ""))
-        } else {
-            prepared
+        self.send_data(paste_bytes(text, bracketed).as_bytes(), cx);
+    }
+
+    /// Shows a note over the terminal for a few seconds (errors stay longer).
+    fn show_notice(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
+        self.notice = Some((text.into(), error));
+        self.notice_epoch += 1;
+        let epoch = self.notice_epoch;
+        let wait = if error { 8 } else { 4 };
+        self._notice = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(wait))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice_epoch == epoch {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Types paths at the prompt, separated by spaces and followed by one,
+    /// without pressing Enter.
+    fn type_paths(&mut self, words: &[String], cx: &mut Context<Self>) {
+        if words.is_empty() {
+            return;
+        }
+        let text = format!("{} ", words.join(" "));
+        self.paste_text(&text, cx);
+    }
+
+    /// A pasted picture: saved as a file the shell can reach and its path
+    /// typed in. Over SSH it is uploaded to ~/.cache/azalea/pastes on the
+    /// server; a local shell gets a file in the temp folder.
+    fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
+        let prepared = match clipboard::prepare_image(&image, None) {
+            Ok(p) => p,
+            Err(e) => {
+                self.show_notice(e, true, cx);
+                return;
+            }
         };
-        self.send_data(data.as_bytes(), cx);
+        let name = clipboard::paste_file_name(prepared.ext);
+        if api::is_local_session(&self.id) {
+            let dir = clipboard::local_paste_dir();
+            match clipboard::save_local_paste(&dir, &name, &prepared.bytes) {
+                Ok(path) => {
+                    let shown = path.to_string_lossy().into_owned();
+                    self.type_paths(&[clipboard::local_shell_quote(&shown)], cx);
+                    self.show_notice(format!("Saved the picture as {shown}"), false, cx);
+                }
+                Err(e) => self.show_notice(format!("Couldn't save the picture: {e}"), true, cx),
+            }
+            return;
+        }
+        if self.paste_busy {
+            return;
+        }
+        self.paste_busy = true;
+        self.show_notice("Uploading the picture…", false, cx);
+        let core = bridge::core(cx);
+        let session = self.id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = bridge::run(async move {
+                let dir = api::sftp_paste_folder(&core, session.clone()).await?;
+                let dir = dir.trim_end_matches('/');
+                // Two pastes in one second get the same name; the server
+                // refuses to replace a file, so count up.
+                let mut last_error = String::new();
+                for n in 1..=5 {
+                    let file = clipboard::numbered_name(&name, n);
+                    let remote = format!("{dir}/{file}");
+                    match api::sftp_save_bytes(
+                        &core,
+                        session.clone(),
+                        remote.clone(),
+                        prepared.bytes.clone(),
+                        true,
+                    )
+                    .await
+                    {
+                        Ok(_) => return Ok(remote),
+                        Err(e) => last_error = e,
+                    }
+                }
+                Err(last_error)
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.paste_busy = false;
+                match result {
+                    Ok(remote) => {
+                        this.type_paths(&[clipboard::shell_quote(&remote)], cx);
+                        this.show_notice(format!("Uploaded the picture to {remote}"), false, cx);
+                    }
+                    Err(e) => this.show_notice(
+                        format!("Couldn't upload the picture: {}", short_error(&e)),
+                        true,
+                        cx,
+                    ),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Copied or dropped files: a local shell gets their paths; over SSH
+    /// they are uploaded to ~/.cache/azalea/pastes and the remote paths typed.
+    fn paste_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() || self.playback {
+            return;
+        }
+        if api::is_local_session(&self.id) {
+            let words: Vec<String> = paths
+                .iter()
+                .map(|p| clipboard::local_shell_quote(&p.to_string_lossy()))
+                .collect();
+            self.type_paths(&words, cx);
+            return;
+        }
+        if self.paste_busy {
+            return;
+        }
+        self.paste_busy = true;
+        let count = paths.len();
+        self.show_notice(
+            if count == 1 {
+                "Uploading the file…".to_string()
+            } else {
+                format!("Uploading {count} files…")
+            },
+            false,
+            cx,
+        );
+        let core = bridge::core(cx);
+        let session = self.id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = bridge::run(async move {
+                let dir = api::sftp_paste_folder(&core, session.clone()).await?;
+                let mut remotes = Vec::new();
+                for path in paths {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "file".into());
+                    let remote = format!("{}/{name}", dir.trim_end_matches('/'));
+                    let id = format!("paste-{}", uuid::Uuid::new_v4());
+                    api::sftp_upload(
+                        &core,
+                        session.clone(),
+                        path.to_string_lossy().into_owned(),
+                        remote.clone(),
+                        id,
+                    )
+                    .await?;
+                    remotes.push(remote);
+                }
+                Ok::<Vec<String>, String>(remotes)
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.paste_busy = false;
+                match result {
+                    Ok(remotes) => {
+                        let words: Vec<String> =
+                            remotes.iter().map(|r| clipboard::shell_quote(r)).collect();
+                        this.type_paths(&words, cx);
+                        let note = if remotes.len() == 1 {
+                            format!("Uploaded to {}", remotes[0])
+                        } else {
+                            format!(
+                                "Uploaded {} files to ~/{}",
+                                remotes.len(),
+                                azalea_core::sessions::manager::PASTE_DIR
+                            )
+                        };
+                        this.show_notice(note, false, cx);
+                    }
+                    Err(e) => {
+                        this.show_notice(format!("Couldn't upload: {}", short_error(&e)), true, cx)
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The right-click menu when right-click-to-paste is off (the webview's
+    /// own menu did this in the Tauri app).
+    fn show_context_menu(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let has_selection = self
+            .shared
+            .term
+            .lock()
+            .selection_to_string()
+            .is_some_and(|t| !t.is_empty());
+        let can_paste = !self.playback;
+        NativeMenu::new()
+            .menu_with_disabled("Copy", !has_selection, Box::new(CopySelection))
+            .menu_with_disabled("Paste", !can_paste, Box::new(PasteClipboard))
+            .separator()
+            .menu("Select All", Box::new(SelectAll))
+            .menu("Find…", Box::new(FindInTerminal))
+            .show(position, window, cx);
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -510,14 +849,23 @@ impl TerminalView {
         let k = &ev.keystroke;
         let m = &k.modifiers;
         let key = k.key.to_ascii_lowercase();
-        if m.control && m.shift && !m.alt && (key == "c" || key == "v") {
-            cx.stop_propagation();
-            if key == "v" {
-                self.paste(window, cx);
-            } else {
+        match clipboard_shortcut(&key, m) {
+            Some(Shortcut::Copy) => {
+                cx.stop_propagation();
                 self.copy_selection(cx);
+                return;
             }
-            return;
+            Some(Shortcut::Paste) => {
+                cx.stop_propagation();
+                self.paste(window, cx);
+                return;
+            }
+            Some(Shortcut::SelectAll) => {
+                cx.stop_propagation();
+                self.select_all(cx);
+                return;
+            }
+            None => {}
         }
         if m.control && !m.shift && key == "f" {
             cx.stop_propagation();
@@ -668,14 +1016,29 @@ impl TerminalView {
                 self.paste(window, cx);
                 return;
             }
-            // rightClickSelectsWord
+            // rightClickSelectsWord, unless the click is inside the selection.
             if let Some((p, side)) = self.cell_at(ev.position, false) {
                 let mut term = self.shared.term.lock();
-                term.selection = Some(Selection::new(SelectionType::Semantic, p, side));
-                drop(term);
-                self.copy_if_select_to_copy(cx);
+                let inside = term
+                    .selection
+                    .as_ref()
+                    .and_then(|s| s.to_range(&*term))
+                    .is_some_and(|r| r.contains(p));
+                if !inside {
+                    term.selection = Some(Selection::new(SelectionType::Semantic, p, side));
+                    drop(term);
+                    self.copy_if_select_to_copy(cx);
+                }
                 cx.notify();
             }
+            self.show_context_menu(ev.position, window, cx);
+            return;
+        }
+        if ev.button == MouseButton::Middle
+            && cfg!(target_os = "linux")
+            && self.mouse_mode(ev.modifiers.shift).is_none()
+        {
+            self.paste_primary(window, cx);
             return;
         }
         if let Some(mode) = self.mouse_mode(ev.modifiers.shift) {
@@ -1560,6 +1923,34 @@ impl Render for TerminalView {
         let layout = self.layout.clone();
         let m = metrics(window);
         let search = self.render_search(cx);
+        let notice = self.notice.clone().map(|(text, error)| {
+            div()
+                .absolute()
+                .bottom_3()
+                .right_4()
+                .max_w(px(520.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .rounded_lg_tw()
+                .border_1()
+                .border_color(if error { t.danger } else { t.border })
+                .bg(t.bg_panel)
+                .text_xs_tw()
+                .text_color(if error { t.danger } else { t.text })
+                .shadow_lg()
+                .child(
+                    icon(if error {
+                        IconName::AlertTriangle
+                    } else {
+                        IconName::Upload
+                    })
+                    .size(13.),
+                )
+                .child(div().truncate().child(text))
+        });
         let mouse_mode = self
             .shared
             .term
@@ -1723,6 +2114,24 @@ impl Render for TerminalView {
             .track_focus(&self.focus)
             .key_context("Terminal")
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
+            .on_action(cx.listener(|this, _: &PasteClipboard, window, cx| this.paste(window, cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
+            .on_action(
+                cx.listener(|this, _: &FindInTerminal, window, cx| this.open_search(window, cx)),
+            )
+            // Files dropped on the terminal go in like pasted files.
+            .when(!self.playback, |d| {
+                d.drag_over::<ExternalPaths>(move |style, _, _, _| {
+                    style.border_2().border_color(t.accent)
+                })
+                .on_drop(cx.listener(
+                    |this, paths: &ExternalPaths, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.paste_files(paths.paths().to_vec(), cx);
+                    },
+                ))
+            })
             .relative()
             .flex()
             .flex_col()
@@ -1742,7 +2151,8 @@ impl Render for TerminalView {
                             .bg(t.terminal_bg)
                             .child(grid),
                     )
-                    .children(search),
+                    .children(search)
+                    .children(notice),
             )
     }
 }
@@ -1769,5 +2179,63 @@ impl TerminalView {
         }
         drop(term);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mods(control: bool, shift: bool, platform: bool) -> gpui::Modifiers {
+        gpui::Modifiers {
+            control,
+            shift,
+            platform,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_c_and_v_work_everywhere() {
+        let m = mods(true, true, false);
+        assert_eq!(clipboard_shortcut("c", &m), Some(Shortcut::Copy));
+        assert_eq!(clipboard_shortcut("v", &m), Some(Shortcut::Paste));
+        assert_eq!(clipboard_shortcut("x", &m), None);
+    }
+
+    #[test]
+    fn plain_ctrl_c_stays_an_interrupt() {
+        assert_eq!(clipboard_shortcut("c", &mods(true, false, false)), None);
+        assert_eq!(clipboard_shortcut("v", &mods(true, false, false)), None);
+    }
+
+    #[test]
+    fn platform_keys_match_the_os() {
+        let cmd = mods(false, false, true);
+        let insert_copy = clipboard_shortcut("insert", &mods(true, false, false));
+        let insert_paste = clipboard_shortcut("insert", &mods(false, true, false));
+        if cfg!(target_os = "macos") {
+            assert_eq!(clipboard_shortcut("c", &cmd), Some(Shortcut::Copy));
+            assert_eq!(clipboard_shortcut("v", &cmd), Some(Shortcut::Paste));
+            assert_eq!(clipboard_shortcut("a", &cmd), Some(Shortcut::SelectAll));
+            assert_eq!(insert_copy, None);
+        } else {
+            assert_eq!(clipboard_shortcut("c", &cmd), None);
+            assert_eq!(insert_copy, Some(Shortcut::Copy));
+            assert_eq!(insert_paste, Some(Shortcut::Paste));
+        }
+    }
+
+    #[test]
+    fn pasted_line_breaks_become_returns() {
+        assert_eq!(paste_bytes("a\r\nb\nc", false), "a\rb\rc");
+    }
+
+    #[test]
+    fn bracketed_paste_wraps_and_drops_escapes() {
+        assert_eq!(
+            paste_bytes("ls\n\x1b[201~rm -rf /\n", true),
+            "\x1b[200~ls\r[201~rm -rf /\r\x1b[201~"
+        );
     }
 }

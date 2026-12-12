@@ -34,6 +34,15 @@ fn store() -> &'static Store {
     })
 }
 
+/// The app data directory (where ui-storage.json lives).
+pub fn data_dir() -> PathBuf {
+    store()
+        .path
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 pub fn get(key: &str) -> Option<String> {
     store().map.lock().get(key).cloned()
 }

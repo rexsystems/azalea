@@ -632,6 +632,39 @@ pub async fn ai_chat(
     Ok(result.content)
 }
 
+/// A picture sent with a chat message: MIME type and base64 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AiImage {
+    pub mime: String,
+    pub data: String,
+}
+
+/// One message of a chat request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AiTurn {
+    pub role: String,
+    pub content: String,
+    pub images: Vec<AiImage>,
+}
+
+impl AiTurn {
+    pub fn new(role: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            content: content.into(),
+            images: Vec::new(),
+        }
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "role": self.role,
+            "content": self.content,
+            "images": self.images.iter().map(|i| serde_json::json!({"mime": i.mime, "data": i.data})).collect::<Vec<_>>(),
+        })
+    }
+}
+
 /// `aiChatStream`: deltas arrive on `on_event` until done or error.
 #[allow(clippy::too_many_arguments)]
 pub async fn ai_chat_stream(
@@ -641,7 +674,7 @@ pub async fn ai_chat_stream(
     dialect: String,
     base_url: String,
     model: String,
-    messages: Vec<(String, String)>,
+    messages: Vec<AiTurn>,
     on_event: impl Fn(c::ai::AiStreamEvent) + Send + Sync + 'static,
 ) -> R<()> {
     let input: c::ai::AiChatInput = serde_json::from_value(serde_json::json!({
@@ -649,7 +682,7 @@ pub async fn ai_chat_stream(
         "dialect": dialect,
         "baseUrl": base_url,
         "model": model,
-        "messages": messages.into_iter().map(|(role, content)| serde_json::json!({"role": role, "content": content})).collect::<Vec<_>>(),
+        "messages": messages.iter().map(AiTurn::to_json).collect::<Vec<_>>(),
     }))
     .map_err(|e| e.to_string())?;
     c::ai::ai_chat_stream(
@@ -833,6 +866,26 @@ pub async fn sftp_upload(
         local_path,
         remote_path,
         transfer_id,
+    )
+    .await
+}
+pub async fn sftp_paste_folder(app: &AppHandle, session_id: String) -> R<String> {
+    c::sftp::sftp_paste_folder(sessions(app), session_id).await
+}
+pub async fn sftp_save_bytes(
+    app: &AppHandle,
+    session_id: String,
+    remote_path: String,
+    bytes: Vec<u8>,
+    private: bool,
+) -> R<u64> {
+    c::sftp::sftp_save_bytes(
+        db(app),
+        sessions(app),
+        session_id,
+        remote_path,
+        bytes,
+        private,
     )
     .await
 }
