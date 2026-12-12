@@ -10,6 +10,10 @@ name: Release
 # Installed Tauri builds therefore update into the GPUI app through their
 # normal in-app updater, and the GPUI app keeps updating from the same feed.
 #
+# The phone app (unsigned Android APK and iOS IPA, see mobile.yml) is built
+# next to it and attached to the same GitHub release once that is published;
+# it is not uploaded to R2 or listed in latest.json.
+#
 # All third-party actions are pinned to a full commit SHA rather than a
 # floating tag so a hijacked tag on the upstream action cannot silently
 # execute new code with our TAURI_SIGNING_PRIVATE_KEY. Bumping a pin is a
@@ -475,6 +479,15 @@ jobs:
             ${{ steps.fragment.outputs.bundle_dir }}/macos/*.sig
             ${{ steps.fragment.outputs.bundle_dir }}/latest-fragment.json
 
+  # Phone app (unsigned APK and IPA). Built alongside the desktop apps but kept
+  # out of the publish job, so a mobile failure never holds back the desktop
+  # release or latest.json; mobile-assets adds the files to the release after.
+  build-mobile:
+    needs: [version]
+    uses: ./.github/workflows/mobile.yml
+    with:
+      version: ${{ needs.version.outputs.stamped }}
+
   publish:
     needs: [version, build-windows, build-linux, build-macos]
     if: ${{ !inputs.dry_run }}
@@ -595,3 +608,23 @@ jobs:
           draft: false
           prerelease: false
 
+  mobile-assets:
+    needs: [version, publish, build-mobile]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download mobile packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: mobile-*
+          path: mobile
+          merge-multiple: true
+
+      - name: Attach APK and IPA to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          ls -la mobile
+          gh release upload "$TAG" mobile/*.apk mobile/*.ipa \
+            --repo "$GITHUB_REPOSITORY" --clobber
