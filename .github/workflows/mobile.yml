@@ -1,0 +1,222 @@
+name: Mobile app
+
+# Builds the phone app (the Tauri app in apps/desktop, which also targets
+# Android and iOS) and keeps the packages as workflow artifacts:
+#
+# - Android: a universal release APK (arm64, armv7, x86_64), unsigned, plus a
+#   copy signed with a throwaway key made in the job so it installs when
+#   sideloaded. The key changes on every run, so going from one build to the
+#   next means uninstalling first.
+# - iOS: an unsigned IPA (no certificate, no provisioning profile), for
+#   sideloading tools that sign it on the device side.
+#
+# The Android and Xcode projects (src-tauri/gen) are not committed; each run
+# generates them with `tauri android init` / `tauri ios init`.
+#
+# Only GitHub-hosted standard runners are used, which are free for this
+# public repository. release.yml calls this workflow and attaches the
+# packages to the GitHub release. Actions are pinned to the same SHAs as
+# release.yml.
+
+on:
+  push:
+    branches: [master, gpui]
+    paths:
+      - 'apps/desktop/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version used in the package file names (defaults to tauri.conf.json)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # github.workflow is the caller's name when release.yml calls this file,
+  # so a release never cancels the push-triggered run or the other way round.
+  group: ${{ github.workflow }}-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CI: "true"
+  AZALEA_GOOGLE_CLIENT_ID: ${{ vars.AZALEA_GOOGLE_CLIENT_ID }}
+  AZALEA_MICROSOFT_CLIENT_ID: ${{ vars.AZALEA_MICROSOFT_CLIENT_ID }}
+  AZALEA_DROPBOX_CLIENT_ID: ${{ vars.AZALEA_DROPBOX_CLIENT_ID }}
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          shared-key: mobile-android
+          cache-on-failure: true
+
+      - name: Gradle cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # The runner image ships the Android SDK, an NDK and JDK 17.
+      - name: Point Tauri at the Android SDK, NDK and JDK 17
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+
+      - name: Upgrade npm (optional native binding install fix)
+        run: npm install -g npm@11
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Reinstall platform-native bindings
+        # npm#4828 / workspaces: optional rollup/esbuild/cli binaries can be skipped
+        run: |
+          npm install --workspace @azalea/desktop --no-save --force \
+            rollup esbuild @tauri-apps/cli
+          node -e "require('rollup'); require('@tauri-apps/cli'); console.log('native bindings ok')"
+
+      - name: Generate the Android project
+        run: npm exec --workspace @azalea/desktop -- tauri android init --ci
+
+      - name: Build the APK
+        run: |
+          npm exec --workspace @azalea/desktop -- tauri android build --ci --apk \
+            --target aarch64 armv7 x86_64
+
+      - name: Package (unsigned APK and sideload copy)
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_VERSION:-$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")}"
+          OUT=apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/release
+          ls -la "$OUT"
+          UNSIGNED="$OUT/app-universal-release-unsigned.apk"
+          test -f "$UNSIGNED"
+          mkdir -p dist
+          cp "$UNSIGNED" "dist/Azalea_${VERSION}_android-unsigned.apk"
+
+          # Android refuses to install an APK with no signature at all, so
+          # also ship a copy signed with a key made just for this run.
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)"
+          KEYSTORE="$RUNNER_TEMP/throwaway.jks"
+          PASS=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore "$KEYSTORE" -alias azalea \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PASS" -keypass "$PASS" \
+            -dname "CN=Azalea sideload build" >/dev/null
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias azalea \
+            --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
+            --out "dist/Azalea_${VERSION}_android.apk" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify "dist/Azalea_${VERSION}_android.apk"
+          rm -f "$KEYSTORE"
+          ls -la dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mobile-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  ios:
+    name: iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          shared-key: mobile-ios
+          cache-on-failure: true
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Upgrade npm (optional native binding install fix)
+        run: npm install -g npm@11
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Reinstall platform-native bindings
+        run: |
+          npm install --workspace @azalea/desktop --no-save --force \
+            rollup esbuild @tauri-apps/cli
+          node -e "require('rollup'); require('@tauri-apps/cli'); console.log('native bindings ok')"
+
+      - name: Generate the Xcode project
+        run: npm exec --workspace @azalea/desktop -- tauri ios init --ci
+
+      - name: Build the IPA (no code signing)
+        run: |
+          npm exec --workspace @azalea/desktop -- tauri ios build --ci --no-sign \
+            --target aarch64
+
+      - name: Package
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_VERSION:-$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")}"
+          IPA=$(find apps/desktop/src-tauri/gen/apple/build -name '*.ipa' -print -quit)
+          test -n "$IPA"
+          mkdir -p dist
+          cp "$IPA" "dist/Azalea_${VERSION}_ios-unsigned.ipa"
+          unzip -l "dist/Azalea_${VERSION}_ios-unsigned.ipa" | head -n 20
+          ls -la dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mobile-ios
+          path: dist/*.ipa
+          if-no-files-found: error
