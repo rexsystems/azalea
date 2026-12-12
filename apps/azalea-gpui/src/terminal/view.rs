@@ -609,12 +609,12 @@ impl TerminalView {
     }
 
     /// Middle click on Linux: pastes the primary selection.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn paste_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if self.playback {
             return;
         }
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         if let Some(text) = cx.read_from_primary().and_then(|c| c.text()) {
             self.paste_text(&text, cx);
         }
@@ -1036,10 +1036,8 @@ impl TerminalView {
             self.show_context_menu(ev.position, window, cx);
             return;
         }
-        if ev.button == MouseButton::Middle
-            && cfg!(any(target_os = "linux", target_os = "freebsd"))
-            && self.mouse_mode(ev.modifiers.shift).is_none()
-        {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if ev.button == MouseButton::Middle && self.mouse_mode(ev.modifiers.shift).is_none() {
             self.paste_primary(window, cx);
             return;
         }
