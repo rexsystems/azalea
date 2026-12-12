@@ -139,6 +139,7 @@ pub fn start_local_terminal(
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
+                            crate::recording::on_output(&session_id, &buf[..n]);
                             let _ = app.emit(
                                 "terminal-output",
                                 json!({
@@ -151,6 +152,7 @@ pub fn start_local_terminal(
                 }
                 let _ = child.wait();
                 manager.lock().sessions.remove(&session_id);
+                crate::recording::stop_and_notify(&app, &session_id);
                 let _ = app.emit(
                     "terminal-status",
                     json!({ "session_id": session_id, "status": "exited" }),
@@ -205,6 +207,7 @@ impl LocalTerminalManager {
                 pixel_width: 0,
                 pixel_height: 0,
             })?;
+            crate::recording::on_resize(session_id, cols as u32, rows as u32);
 
             Ok(())
         }

@@ -15,6 +15,9 @@ pub struct RenderedHost<'a> {
     pub host: &'a Host,
     /// `IdentityFile` target; the private half stays in Azalea and signs through the agent.
     pub public_key_file: Option<String>,
+    /// `ProxyJump` value: the alias of a saved jump host, or the host's own
+    /// `user@host:port` hops.
+    pub proxy_jump: Option<String>,
 }
 
 /// Host values come from sync, so anything that could start a new ssh_config
@@ -65,7 +68,27 @@ pub fn plan_hosts<'a>(
             alias,
             host,
             public_key_file: host.key_id.as_deref().and_then(&mut public_key_file),
+            proxy_jump: None,
         });
+    }
+    // Second pass: jump hosts point at aliases, so every alias must exist first.
+    let aliases: std::collections::HashMap<&str, String> = out
+        .iter()
+        .map(|entry| (entry.host.id.as_str(), entry.alias.clone()))
+        .collect();
+    for entry in &mut out {
+        let options = &entry.host.options;
+        entry.proxy_jump = match options.jump_host_id.as_deref() {
+            Some(id) => aliases.get(id).cloned(),
+            None => options
+                .proxy_jump
+                .as_deref()
+                .filter(|spec| {
+                    safe_value(spec)
+                        && crate::sessions::connect::parse_proxy_jump(spec, "root").is_ok()
+                })
+                .map(str::to_string),
+        };
     }
     out
 }
@@ -82,6 +105,9 @@ pub fn render_block(hosts: &[RenderedHost<'_>], agent_socket: Option<&str>) -> S
             block.push_str(&format!("  Port {}\n", host.port));
         }
         block.push_str(&format!("  User {}\n", host.username));
+        if let Some(jump) = &entry.proxy_jump {
+            block.push_str(&format!("  ProxyJump {jump}\n"));
+        }
         if let (Some(key_file), Some(socket)) = (&entry.public_key_file, agent_socket) {
             block.push_str(&format!("  IdentityAgent \"{socket}\"\n"));
             block.push_str(&format!("  IdentityFile \"{key_file}\"\n"));
@@ -216,6 +242,22 @@ mod tests {
         let plan = plan_hosts(&hosts, |_| None);
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].alias, "ok");
+    }
+
+    #[test]
+    fn jump_hosts_are_written_as_proxy_jump() {
+        let bastion = host("Bastion", "bastion.example", None);
+        let mut app = host("app", "10.1.0.5", None);
+        app.options.jump_host_id = Some(bastion.id.clone());
+        let mut edge = host("edge", "10.2.0.5", None);
+        edge.options.proxy_jump = Some("ops@gw.example:2222,inner".into());
+        let mut evil = host("evil2", "10.3.0.5", None);
+        evil.options.proxy_jump = Some("x\n  ProxyCommand touch /tmp/x".into());
+        let hosts = vec![bastion, app, edge, evil];
+        let block = render_block(&plan_hosts(&hosts, |_| None), None);
+        assert!(block.contains("Host app\n  HostName 10.1.0.5\n  User root\n  ProxyJump bastion\n"));
+        assert!(block.contains("  ProxyJump ops@gw.example:2222,inner\n"));
+        assert!(!block.contains("ProxyCommand"));
     }
 
     #[test]

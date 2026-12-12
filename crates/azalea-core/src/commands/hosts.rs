@@ -23,7 +23,9 @@ pub fn create_host(
     let has_password = input.password.as_ref().is_some_and(|p| !p.is_empty());
     let auth_type = resolve_auth_type(&input.auth_type, key_id.is_some(), has_password);
 
-    let options = input.options.unwrap_or_default().normalized();
+    let raw_options = input.options.unwrap_or_default();
+    check_proxy_jump(&raw_options)?;
+    let options = raw_options.normalized();
     validate_jump(&db, &id, &options)?;
 
     let host = Host {
@@ -83,6 +85,7 @@ pub fn update_host(
         host.mac_address = normalize_mac(mac_address);
     }
     if let Some(options) = input.options {
+        check_proxy_jump(&options)?;
         let options = options.normalized();
         validate_jump(&db, &id, &options)?;
         host.options = options;
@@ -106,6 +109,18 @@ pub fn update_host(
         .map_err(|err| err.to_string())?;
 
     Ok(host)
+}
+
+/// Explains a bad `ProxyJump` value instead of silently dropping it.
+fn check_proxy_jump(options: &crate::models::HostOptions) -> Result<(), String> {
+    match options.proxy_jump.as_deref().map(str::trim) {
+        Some(spec) if !spec.is_empty() && options.jump_host_id.is_none() => {
+            crate::sessions::connect::parse_proxy_jump(spec, "root")
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Rejects a jump host that is missing or that would loop back to this host.

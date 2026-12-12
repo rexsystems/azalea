@@ -8,6 +8,7 @@ pub mod keys;
 pub mod mcp;
 pub mod models;
 pub mod openssh;
+pub mod recording;
 pub mod sessions;
 pub mod store;
 pub mod sync;

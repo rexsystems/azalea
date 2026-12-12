@@ -6,8 +6,8 @@ use rusqlite::{params, Connection};
 use uuid::Uuid;
 
 use crate::models::{
-    ActivityEntry, ActivityQuery, Host, HostGroup, HostOptions, KnownHostRecord, PortForward,
-    Snippet, SshKeyRecord,
+    ActivityEntry, ActivityQuery, ForwardKind, Host, HostGroup, HostOptions, KnownHostRecord,
+    PortForward, Snippet, SshKeyRecord,
 };
 
 const MIGRATIONS: &str = "
@@ -146,6 +146,13 @@ impl Database {
         if !Self::column_exists(&self.conn, "hosts", "os_id") {
             self.conn
                 .execute("ALTER TABLE hosts ADD COLUMN os_id TEXT", [])?;
+        }
+
+        if !Self::column_exists(&self.conn, "port_forwards", "kind") {
+            self.conn.execute(
+                "ALTER TABLE port_forwards ADD COLUMN kind TEXT NOT NULL DEFAULT 'local'",
+                [],
+            )?;
         }
 
         if !Self::column_exists(&self.conn, "hosts", "options") {
@@ -602,12 +609,12 @@ impl Database {
     pub fn list_port_forwards(&self, host_id: Option<&str>) -> anyhow::Result<Vec<PortForward>> {
         let (sql, use_filter) = match host_id {
             Some(_) => (
-                "SELECT id, host_id, label, local_port, remote_host, remote_port, created_at
+                "SELECT id, host_id, label, local_port, remote_host, remote_port, created_at, kind
                  FROM port_forwards WHERE host_id = ?1 ORDER BY created_at ASC",
                 true,
             ),
             None => (
-                "SELECT id, host_id, label, local_port, remote_host, remote_port, created_at
+                "SELECT id, host_id, label, local_port, remote_host, remote_port, created_at, kind
                  FROM port_forwards ORDER BY created_at ASC",
                 false,
             ),
@@ -623,6 +630,9 @@ impl Database {
                 remote_host: row.get(4)?,
                 remote_port: row.get(5)?,
                 created_at: row.get(6)?,
+                kind: row
+                    .get::<_, Option<String>>(7)?
+                    .unwrap_or_else(|| ForwardKind::Local.as_str().to_string()),
             })
         };
 
@@ -638,8 +648,8 @@ impl Database {
 
     pub fn insert_port_forward(&self, fwd: &PortForward) -> anyhow::Result<()> {
         self.conn.execute(
-            "INSERT INTO port_forwards (id, host_id, label, local_port, remote_host, remote_port, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO port_forwards (id, host_id, label, local_port, remote_host, remote_port, created_at, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 fwd.id,
                 fwd.host_id,
@@ -648,6 +658,7 @@ impl Database {
                 fwd.remote_host,
                 fwd.remote_port,
                 fwd.created_at,
+                fwd.kind,
             ],
         )?;
         Ok(())

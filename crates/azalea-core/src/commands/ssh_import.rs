@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,9 @@ pub struct SshDirHostCandidate {
     pub username: String,
     pub identity_file: Option<String>,
     pub already_imported: bool,
+    /// The block's `ProxyJump`, as written (aliases resolved on import).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_jump: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -383,13 +387,15 @@ fn parse_config_hosts(config: &str) -> Vec<SshDirHostCandidate> {
     let mut current_user = "root".to_string();
     let mut current_port = 22i64;
     let mut current_identity: Option<String> = None;
+    let mut current_jump: Option<String> = None;
 
     let flush = |out: &mut Vec<SshDirHostCandidate>,
                  name: &str,
                  hostname: &str,
                  user: &str,
                  port: i64,
-                 identity: Option<String>| {
+                 identity: Option<String>,
+                 jump: Option<String>| {
         if hostname.is_empty() {
             return;
         }
@@ -406,6 +412,7 @@ fn parse_config_hosts(config: &str) -> Vec<SshDirHostCandidate> {
             username: user.to_string(),
             identity_file: identity,
             already_imported: false,
+            proxy_jump: jump.filter(|j| !j.eq_ignore_ascii_case("none")),
         });
     };
 
@@ -427,6 +434,7 @@ fn parse_config_hosts(config: &str) -> Vec<SshDirHostCandidate> {
                     &current_user,
                     current_port,
                     current_identity.clone(),
+                    current_jump.clone(),
                 );
             }
             current_name = format_host_aliases(&value);
@@ -434,6 +442,7 @@ fn parse_config_hosts(config: &str) -> Vec<SshDirHostCandidate> {
             current_user = "root".to_string();
             current_port = 22;
             current_identity = None;
+            current_jump = None;
             continue;
         }
 
@@ -444,6 +453,7 @@ fn parse_config_hosts(config: &str) -> Vec<SshDirHostCandidate> {
             "identityfile" => {
                 current_identity = Some(normalize_ssh_path(&value).display().to_string())
             }
+            "proxyjump" => current_jump = Some(value),
             _ => {}
         }
     }
@@ -456,10 +466,93 @@ fn parse_config_hosts(config: &str) -> Vec<SshDirHostCandidate> {
             &current_user,
             current_port,
             current_identity,
+            current_jump,
         );
     }
 
     out
+}
+
+/// Every alias in the config, mapped to the address it stands for.
+fn alias_table(candidates: &[SshDirHostCandidate]) -> HashMap<String, (String, i64, String)> {
+    let mut table = HashMap::new();
+    for c in candidates {
+        for alias in c.name.split(" | ") {
+            table
+                .entry(alias.trim().to_ascii_lowercase())
+                .or_insert_with(|| (c.hostname.clone(), c.port, c.username.clone()));
+        }
+    }
+    table
+}
+
+/// What a config `ProxyJump` becomes on an Azalea host: a saved jump host when
+/// it names one alias of a saved host, otherwise `user@host:port` hops with
+/// aliases replaced by their addresses.
+fn resolve_config_jump(
+    raw: &str,
+    aliases: &HashMap<String, (String, i64, String)>,
+    saved: &[Host],
+    self_id: &str,
+) -> crate::models::HostOptions {
+    use crate::sessions::connect::{parse_proxy_jump, JumpSpec};
+    let mut options = crate::models::HostOptions::default();
+    let raw = raw.trim();
+    // A bare alias that is a saved host becomes a real jump host link.
+    if !raw.contains([',', '@', ':']) {
+        if let Some((hostname, port, user)) = aliases.get(&raw.to_ascii_lowercase()) {
+            if let Some(jump) = saved.iter().find(|h| {
+                h.id != self_id
+                    && h.hostname.eq_ignore_ascii_case(hostname)
+                    && h.port == *port
+                    && &h.username == user
+            }) {
+                options.jump_host_id = Some(jump.id.clone());
+                return options;
+            }
+        }
+    }
+    let Ok(hops) = parse_proxy_jump(raw, "%u") else {
+        return options;
+    };
+    let resolved: Vec<String> = hops
+        .into_iter()
+        .map(|hop| {
+            let explicit_user = hop.user != "%u";
+            match aliases.get(&hop.host.to_ascii_lowercase()) {
+                Some((hostname, port, user)) => JumpSpec {
+                    user: if explicit_user {
+                        hop.user
+                    } else {
+                        user.clone()
+                    },
+                    host: hostname.clone(),
+                    port: if hop.port == 22 {
+                        *port as u16
+                    } else {
+                        hop.port
+                    },
+                }
+                .display(),
+                None => JumpSpec {
+                    user: if explicit_user { hop.user } else { whoami() },
+                    ..hop
+                }
+                .display(),
+            }
+        })
+        .collect();
+    options.proxy_jump = Some(resolved.join(","));
+    options
+}
+
+/// The local user name, which `ssh -J host` would sign in as.
+fn whoami() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "root".to_string())
 }
 
 fn scan_ssh_dir_inner(db: &SharedDatabase) -> Result<SshDirScanResult, String> {
@@ -804,6 +897,37 @@ pub fn import_ssh_dir(
         hosts_imported += 1;
     }
 
+    // ProxyJump: link to saved jump hosts once every host exists.
+    if input.hosts.iter().any(|h| h.proxy_jump.is_some()) {
+        let aliases = alias_table(&input.hosts);
+        let saved = db.lock().list_hosts().map_err(|e| e.to_string())?;
+        for candidate in &input.hosts {
+            let Some(raw) = candidate.proxy_jump.as_deref() else {
+                continue;
+            };
+            let Some(host) = saved.iter().find(|h| {
+                h.hostname.eq_ignore_ascii_case(&candidate.hostname)
+                    && h.port == candidate.port
+                    && h.username == candidate.username
+            }) else {
+                continue;
+            };
+            if host.options.jump_host_id.is_some() || host.options.proxy_jump.is_some() {
+                continue;
+            }
+            let jump = resolve_config_jump(raw, &aliases, &saved, &host.id);
+            if jump.jump_host_id.is_none() && jump.proxy_jump.is_none() {
+                continue;
+            }
+            let mut updated = host.clone();
+            updated.options.jump_host_id = jump.jump_host_id;
+            updated.options.proxy_jump = jump.proxy_jump;
+            updated.options = updated.options.normalized();
+            updated.updated_at = chrono::Utc::now().timestamp();
+            db.lock().update_host(&updated).map_err(|e| e.to_string())?;
+        }
+    }
+
     // Repair any vault host still missing a key when ~/.ssh/config has IdentityFile.
     let config_path = default_ssh_dir().join("config");
     if config_path.is_file() {
@@ -860,4 +984,60 @@ pub fn import_ssh_dir(
         hosts_imported,
         hosts_skipped,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(id: &str, hostname: &str, user: &str) -> Host {
+        Host {
+            id: id.into(),
+            name: id.into(),
+            hostname: hostname.into(),
+            port: 22,
+            username: user.into(),
+            auth_type: "none".into(),
+            key_id: None,
+            group_id: None,
+            mac_address: None,
+            os_id: None,
+            last_connected_at: None,
+            created_at: 0,
+            updated_at: 0,
+            options: Default::default(),
+        }
+    }
+
+    #[test]
+    fn config_proxy_jump_is_read_and_linked() {
+        let config = "Host bastion jump\n  HostName bastion.example\n  User ops\n\n\
+                      Host app\n  HostName 10.0.0.5\n  User deploy\n  ProxyJump jump\n\n\
+                      Host db\n  HostName 10.0.0.6\n  ProxyJump bastion,admin@10.9.9.9:2200\n\n\
+                      Host plain\n  HostName 10.0.0.7\n  ProxyJump none\n";
+        let hosts = parse_config_hosts(config);
+        assert_eq!(hosts.len(), 4);
+        assert_eq!(hosts[1].proxy_jump.as_deref(), Some("jump"));
+        assert_eq!(hosts[3].proxy_jump, None);
+
+        let aliases = alias_table(&hosts);
+        let bastion = saved("b1", "bastion.example", "ops");
+        let app = saved("a1", "10.0.0.5", "deploy");
+        let vault = vec![bastion.clone(), app.clone()];
+
+        let linked = resolve_config_jump("jump", &aliases, &vault, &app.id);
+        assert_eq!(linked.jump_host_id.as_deref(), Some("b1"));
+        assert_eq!(linked.proxy_jump, None);
+
+        let chain = resolve_config_jump("bastion,admin@10.9.9.9:2200", &aliases, &vault, "x");
+        assert_eq!(chain.jump_host_id, None);
+        assert_eq!(
+            chain.proxy_jump.as_deref(),
+            Some("ops@bastion.example,admin@10.9.9.9:2200")
+        );
+
+        // Not saved: kept as hops, with the alias resolved.
+        let unsaved = resolve_config_jump("jump", &aliases, std::slice::from_ref(&app), &app.id);
+        assert_eq!(unsaved.proxy_jump.as_deref(), Some("ops@bastion.example"));
+    }
 }

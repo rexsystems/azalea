@@ -99,7 +99,7 @@ use uuid::Uuid;
 
 use crate::keys::public_key_identity;
 use crate::models::{
-    ConnectionLogEvent, FileEntry, Host, HostKeyMismatchEvent, HostKeyUnknownEvent,
+    ConnectionLogEvent, FileEntry, ForwardKind, Host, HostKeyMismatchEvent, HostKeyUnknownEvent,
     HostOsUpdatedEvent, InstallPublicKeyResult, KnownHostRecord, PortForward, PortForwardStatus,
     SftpListResult, SftpTransferProgress, TerminalOutputEvent, TerminalStatusEvent,
 };
@@ -389,6 +389,34 @@ impl client::Handler for SshClientHandler {
         tokio::spawn(bridge_agent_channel(self.app.clone(), channel));
         Ok(())
     }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let route = remote_routes()
+            .lock()
+            .get(&(self.session_id.clone(), connected_port))
+            .cloned();
+        match route {
+            Some(route) => {
+                reply.accept().await;
+                tokio::spawn(serve_remote_connection(route, channel));
+            }
+            None => {
+                reply
+                    .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                    .await;
+            }
+        }
+        Ok(())
+    }
 }
 
 struct ActiveSession {
@@ -401,42 +429,124 @@ struct ActiveSession {
     forwards: HashMap<String, ForwardRuntime>,
 }
 
-struct ForwardRuntime {
-    forward_id: String,
-    label: String,
-    local_port: i64,
-    remote_host: String,
-    remote_port: i64,
-    task: JoinHandle<()>,
-    connections: Arc<AtomicUsize>,
-    listening: Arc<AtomicBool>,
-    last_error: Arc<parking_lot::Mutex<Option<String>>>,
+/// Counters and state a running forward shares with its connection tasks.
+struct ForwardShared {
+    app: AppHandle,
+    session_id: String,
+    forward: PortForward,
+    connections: AtomicUsize,
+    listening: AtomicBool,
+    last_error: parking_lot::Mutex<Option<String>>,
 }
 
-impl ForwardRuntime {
-    fn to_status(&self, session_id: &str) -> PortForwardStatus {
+impl ForwardShared {
+    fn new(app: AppHandle, session_id: &str, forward: PortForward) -> Arc<Self> {
+        Arc::new(Self {
+            app,
+            session_id: session_id.to_string(),
+            forward,
+            connections: AtomicUsize::new(0),
+            listening: AtomicBool::new(true),
+            last_error: parking_lot::Mutex::new(None),
+        })
+    }
+
+    fn status(&self) -> PortForwardStatus {
         let connections = self.connections.load(Ordering::SeqCst) as u32;
-        let listening = self.listening.load(Ordering::SeqCst);
-        let error = self.last_error.lock().clone();
-        let state = if !listening {
+        let state = if !self.listening.load(Ordering::SeqCst) {
             "failed"
         } else if connections > 0 {
             "connected"
         } else {
             "listening"
         };
+        let f = &self.forward;
         PortForwardStatus {
-            session_id: session_id.to_string(),
-            forward_id: self.forward_id.clone(),
-            label: self.label.clone(),
-            local_port: self.local_port,
-            remote_host: self.remote_host.clone(),
-            remote_port: self.remote_port,
+            session_id: self.session_id.clone(),
+            forward_id: f.id.clone(),
+            label: f.label.clone(),
+            local_port: f.local_port,
+            remote_host: f.remote_host.clone(),
+            remote_port: f.remote_port,
+            kind: f.kind.clone(),
             state: state.to_string(),
             connections,
-            error,
+            error: self.last_error.lock().clone(),
         }
     }
+
+    fn emit(&self) {
+        emit_forward_status(&self.app, &self.status());
+    }
+
+    /// Emits only while the forward is still meant to run.
+    fn emit_if_running(&self) {
+        if self.listening.load(Ordering::SeqCst) {
+            self.emit();
+        }
+    }
+
+    fn fail(&self, message: String) {
+        self.listening.store(false, Ordering::SeqCst);
+        *self.last_error.lock() = Some(message);
+        self.emit();
+    }
+
+    fn connection_error(&self, message: String) {
+        *self.last_error.lock() = Some(message);
+        self.emit_if_running();
+    }
+
+    /// Copies both ways for one connection, keeping the count up to date.
+    async fn pipe<A, B>(&self, mut a: A, mut b: B)
+    where
+        A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+        B: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        *self.last_error.lock() = None;
+        self.connections.fetch_add(1, Ordering::SeqCst);
+        self.emit();
+        let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;
+        self.connections.fetch_sub(1, Ordering::SeqCst);
+        self.emit_if_running();
+    }
+}
+
+struct ForwardRuntime {
+    shared: Arc<ForwardShared>,
+    task: JoinHandle<()>,
+    /// Extra cleanup, such as cancelling a server-side listener.
+    on_stop: Option<Box<dyn FnOnce() + Send + Sync>>,
+}
+
+impl ForwardRuntime {
+    fn to_status(&self, _session_id: &str) -> PortForwardStatus {
+        self.shared.status()
+    }
+
+    fn shutdown(mut self) -> PortForwardStatus {
+        self.shared.listening.store(false, Ordering::SeqCst);
+        self.task.abort();
+        if let Some(stop) = self.on_stop.take() {
+            stop();
+        }
+        self.shared.status()
+    }
+}
+
+/// Where connections for a running remote (`-R`) forward go, by session and
+/// the port the server listens on.
+struct RemoteRoute {
+    shared: Arc<ForwardShared>,
+    target_host: String,
+    target_port: u16,
+}
+
+type RemoteRoutes = parking_lot::Mutex<HashMap<(String, u32), Arc<RemoteRoute>>>;
+
+fn remote_routes() -> &'static RemoteRoutes {
+    static ROUTES: std::sync::OnceLock<RemoteRoutes> = std::sync::OnceLock::new();
+    ROUTES.get_or_init(Default::default)
 }
 
 fn emit_forward_status(app: &AppHandle, status: &PortForwardStatus) {
@@ -572,6 +682,7 @@ impl SshSessionManager {
             .await;
 
             manager.lock().await.on_session_ended(&sid, generation);
+            crate::recording::stop_and_notify(&app_handle, &sid);
 
             let started = connected_at.load(Ordering::SeqCst);
             let entry = match (&result, started) {
@@ -649,8 +760,7 @@ impl SshSessionManager {
     fn remove_session(&mut self, session_id: &str) {
         if let Some(mut session) = self.sessions.remove(session_id) {
             for (_, runtime) in session.forwards.drain() {
-                runtime.listening.store(false, Ordering::SeqCst);
-                runtime.task.abort();
+                runtime.shutdown();
             }
             if let Some(cancel_tx) = session.cancel_tx.take() {
                 let _ = cancel_tx.send(());
@@ -741,10 +851,9 @@ impl SshSessionManager {
             .sessions
             .get_mut(session_id)
             .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
-        let forward_id = runtime.forward_id.clone();
+        let forward_id = runtime.shared.forward.id.clone();
         if let Some(old) = session.forwards.insert(forward_id, runtime) {
-            old.listening.store(false, Ordering::SeqCst);
-            old.task.abort();
+            old.shutdown();
         }
         Ok(())
     }
@@ -756,9 +865,7 @@ impl SshSessionManager {
     ) -> Option<PortForwardStatus> {
         let session = self.sessions.get_mut(session_id)?;
         let runtime = session.forwards.remove(forward_id)?;
-        runtime.listening.store(false, Ordering::SeqCst);
-        runtime.task.abort();
-        let mut status = runtime.to_status(session_id);
+        let mut status = runtime.shutdown();
         status.state = "stopped".to_string();
         status.connections = 0;
         status.error = None;
@@ -1165,201 +1272,198 @@ pub async fn start_port_forward(
     forward: PortForward,
 ) -> anyhow::Result<()> {
     let handle = manager.lock().await.session_handle(session_id)?;
-
-    let listener = TcpListener::bind(("127.0.0.1", forward.local_port as u16))
-        .await
-        .map_err(|err| anyhow::anyhow!("Cannot listen on port {}: {err}", forward.local_port))?;
-
-    let remote_host = forward.remote_host.clone();
-    let remote_port = forward.remote_port as u32;
-    let connections = Arc::new(AtomicUsize::new(0));
-    let listening = Arc::new(AtomicBool::new(true));
-    let last_error: Arc<parking_lot::Mutex<Option<String>>> =
-        Arc::new(parking_lot::Mutex::new(None));
-
-    let session_id_task = session_id.to_string();
-    let forward_id = forward.id.clone();
-    let label = forward.label.clone();
-    let local_port = forward.local_port;
-    let remote_host_status = forward.remote_host.clone();
-    let remote_port_status = forward.remote_port;
-    let connections_loop = connections.clone();
-    let listening_loop = listening.clone();
-    let last_error_loop = last_error.clone();
-    let app_loop = app.clone();
-
-    let make_status = {
-        let session_id = session_id_task.clone();
-        let forward_id = forward_id.clone();
-        let label = label.clone();
-        let remote_host_status = remote_host_status.clone();
-        let connections = connections.clone();
-        let listening = listening.clone();
-        let last_error = last_error.clone();
-        move || {
-            let n = connections.load(Ordering::SeqCst) as u32;
-            let is_listening = listening.load(Ordering::SeqCst);
-            let error = last_error.lock().clone();
-            let state = if !is_listening {
-                "failed"
-            } else if n > 0 {
-                "connected"
-            } else {
-                "listening"
-            };
-            PortForwardStatus {
-                session_id: session_id.clone(),
-                forward_id: forward_id.clone(),
-                label: label.clone(),
-                local_port,
-                remote_host: remote_host_status.clone(),
-                remote_port: remote_port_status,
-                state: state.to_string(),
-                connections: n,
-                error,
-            }
-        }
+    let shared = ForwardShared::new(app, session_id, forward.clone());
+    let (task, on_stop) = match forward.kind() {
+        ForwardKind::Local => (start_local_forward(handle, shared.clone()).await?, None),
+        ForwardKind::Dynamic => (start_dynamic_forward(handle, shared.clone()).await?, None),
+        ForwardKind::Remote => start_remote_forward(handle, shared.clone()).await?,
     };
+    shared.emit();
+    let abort = task.abort_handle();
+    let runtime = ForwardRuntime {
+        shared: shared.clone(),
+        task,
+        on_stop,
+    };
+    if let Err(err) = manager.lock().await.register_forward(session_id, runtime) {
+        shared.listening.store(false, Ordering::SeqCst);
+        abort.abort();
+        return Err(err);
+    }
+    Ok(())
+}
 
-    emit_forward_status(&app, &make_status());
+async fn bind_loopback(port: i64) -> anyhow::Result<TcpListener> {
+    let port = u16::try_from(port)
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(|| anyhow::anyhow!("{port} is not a port number"))?;
+    TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|err| anyhow::anyhow!("Cannot listen on port {port}: {err}"))
+}
 
-    let task = tokio::spawn(async move {
+/// `-L`: each local connection becomes a direct-tcpip channel.
+async fn start_local_forward(
+    handle: Arc<client::Handle<SshClientHandler>>,
+    shared: Arc<ForwardShared>,
+) -> anyhow::Result<JoinHandle<()>> {
+    let listener = bind_loopback(shared.forward.local_port).await?;
+    Ok(tokio::spawn(async move {
         loop {
-            let Ok((mut tcp, peer)) = listener.accept().await else {
-                listening_loop.store(false, Ordering::SeqCst);
-                *last_error_loop.lock() = Some("Listener closed unexpectedly".to_string());
-                emit_forward_status(&app_loop, &{
-                    let n = connections_loop.load(Ordering::SeqCst) as u32;
-                    PortForwardStatus {
-                        session_id: session_id_task.clone(),
-                        forward_id: forward_id.clone(),
-                        label: label.clone(),
-                        local_port,
-                        remote_host: remote_host_status.clone(),
-                        remote_port: remote_port_status,
-                        state: "failed".to_string(),
-                        connections: n,
-                        error: last_error_loop.lock().clone(),
-                    }
-                });
+            let Ok((tcp, peer)) = listener.accept().await else {
+                shared.fail("Listener closed unexpectedly".into());
                 break;
             };
-
             let handle = handle.clone();
-            let remote_host = remote_host.clone();
-            let connections = connections_loop.clone();
-            let listening = listening_loop.clone();
-            let last_error = last_error_loop.clone();
-            let app = app_loop.clone();
-            let session_id = session_id_task.clone();
-            let forward_id = forward_id.clone();
-            let label = label.clone();
-            let remote_host_status = remote_host_status.clone();
-
+            let shared = shared.clone();
             tokio::spawn(async move {
+                let f = &shared.forward;
                 match handle
                     .channel_open_direct_tcpip(
-                        remote_host,
-                        remote_port,
+                        f.remote_host.clone(),
+                        f.remote_port as u32,
+                        peer.ip().to_string(),
+                        peer.port() as u32,
+                    )
+                    .await
+                {
+                    Ok(channel) => shared.pipe(tcp, channel.into_stream()).await,
+                    Err(err) => shared.connection_error(format!("Remote tunnel failed: {err}")),
+                }
+            });
+        }
+    }))
+}
+
+/// `-D`: a SOCKS proxy whose connections the server makes.
+async fn start_dynamic_forward(
+    handle: Arc<client::Handle<SshClientHandler>>,
+    shared: Arc<ForwardShared>,
+) -> anyhow::Result<JoinHandle<()>> {
+    let listener = bind_loopback(shared.forward.local_port).await?;
+    Ok(tokio::spawn(async move {
+        loop {
+            let Ok((mut tcp, peer)) = listener.accept().await else {
+                shared.fail("Listener closed unexpectedly".into());
+                break;
+            };
+            let handle = handle.clone();
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let request = match tokio::time::timeout(
+                    std::time::Duration::from_secs(20),
+                    super::socks::accept(&mut tcp),
+                )
+                .await
+                {
+                    Ok(Ok(request)) => request,
+                    Ok(Err(err)) => {
+                        shared.connection_error(format!("SOCKS: {err}"));
+                        return;
+                    }
+                    Err(_) => return,
+                };
+                match handle
+                    .channel_open_direct_tcpip(
+                        request.host.clone(),
+                        request.port as u32,
                         peer.ip().to_string(),
                         peer.port() as u32,
                     )
                     .await
                 {
                     Ok(channel) => {
-                        *last_error.lock() = None;
-                        connections.fetch_add(1, Ordering::SeqCst);
-                        let n = connections.load(Ordering::SeqCst) as u32;
-                        emit_forward_status(
-                            &app,
-                            &PortForwardStatus {
-                                session_id: session_id.clone(),
-                                forward_id: forward_id.clone(),
-                                label: label.clone(),
-                                local_port,
-                                remote_host: remote_host_status.clone(),
-                                remote_port: remote_port_status,
-                                state: "connected".to_string(),
-                                connections: n,
-                                error: None,
-                            },
-                        );
-
-                        let mut stream = channel.into_stream();
-                        let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
-
-                        let prev = connections.fetch_sub(1, Ordering::SeqCst);
-                        let n = prev.saturating_sub(1) as u32;
-                        if listening.load(Ordering::SeqCst) {
-                            emit_forward_status(
-                                &app,
-                                &PortForwardStatus {
-                                    session_id,
-                                    forward_id,
-                                    label,
-                                    local_port,
-                                    remote_host: remote_host_status,
-                                    remote_port: remote_port_status,
-                                    state: if n > 0 {
-                                        "connected".to_string()
-                                    } else {
-                                        "listening".to_string()
-                                    },
-                                    connections: n,
-                                    error: last_error.lock().clone(),
-                                },
-                            );
+                        if super::socks::reply(&mut tcp, request.version, true)
+                            .await
+                            .is_ok()
+                        {
+                            shared.pipe(tcp, channel.into_stream()).await;
                         }
                     }
                     Err(err) => {
-                        let message = format!("Remote tunnel failed: {err}");
-                        *last_error.lock() = Some(message.clone());
-                        if listening.load(Ordering::SeqCst) {
-                            let n = connections.load(Ordering::SeqCst) as u32;
-                            emit_forward_status(
-                                &app,
-                                &PortForwardStatus {
-                                    session_id,
-                                    forward_id,
-                                    label,
-                                    local_port,
-                                    remote_host: remote_host_status,
-                                    remote_port: remote_port_status,
-                                    state: if n > 0 {
-                                        "connected".to_string()
-                                    } else {
-                                        "listening".to_string()
-                                    },
-                                    connections: n,
-                                    error: Some(message),
-                                },
-                            );
-                        }
+                        let _ = super::socks::reply(&mut tcp, request.version, false).await;
+                        shared.connection_error(format!(
+                            "Could not reach {}:{}: {err}",
+                            request.host, request.port
+                        ));
                     }
                 }
             });
         }
-    });
+    }))
+}
 
-    let abort_handle = task.abort_handle();
-    let runtime = ForwardRuntime {
-        forward_id: forward.id.clone(),
-        label: forward.label.clone(),
-        local_port: forward.local_port,
-        remote_host: forward.remote_host.clone(),
-        remote_port: forward.remote_port,
-        task,
-        connections,
-        listening: listening.clone(),
-        last_error,
+type StopHook = Option<Box<dyn FnOnce() + Send + Sync>>;
+
+/// `-R`: asks the server to listen; its connections arrive through
+/// `server_channel_open_forwarded_tcpip` and go to the local target.
+async fn start_remote_forward(
+    handle: Arc<client::Handle<SshClientHandler>>,
+    shared: Arc<ForwardShared>,
+) -> anyhow::Result<(JoinHandle<()>, StopHook)> {
+    let f = &shared.forward;
+    let requested = u32::try_from(f.remote_port)
+        .ok()
+        .filter(|p| *p != 0 && *p <= 65535)
+        .ok_or_else(|| anyhow::anyhow!("{} is not a port number", f.remote_port))?;
+    let target_port = u16::try_from(f.local_port)
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(|| anyhow::anyhow!("{} is not a port number", f.local_port))?;
+    let target_host = if f.remote_host.trim().is_empty() {
+        "localhost".to_string()
+    } else {
+        f.remote_host.trim().to_string()
     };
-
-    if let Err(err) = manager.lock().await.register_forward(session_id, runtime) {
-        listening.store(false, Ordering::SeqCst);
-        abort_handle.abort();
-        return Err(err);
+    let key = (shared.session_id.clone(), requested);
+    if remote_routes().lock().contains_key(&key) {
+        anyhow::bail!("Another forward already uses server port {requested}");
     }
-    Ok(())
+    let bound = handle
+        .tcpip_forward(REMOTE_BIND, requested)
+        .await
+        .map_err(|err| {
+            anyhow::anyhow!("The server refused to listen on port {requested}: {err}")
+        })?;
+    let port = if bound == 0 { requested } else { bound };
+    let key = (shared.session_id.clone(), port);
+    remote_routes().lock().insert(
+        key.clone(),
+        Arc::new(RemoteRoute {
+            shared: shared.clone(),
+            target_host,
+            target_port,
+        }),
+    );
+    // Nothing to poll; the task only marks the forward's lifetime.
+    let task = tokio::spawn(std::future::pending::<()>());
+    let stop: StopHook = Some(Box::new(move || {
+        remote_routes().lock().remove(&key);
+        let port = key.1;
+        tokio::spawn(async move {
+            let _ = handle.cancel_tcpip_forward(REMOTE_BIND, port).await;
+        });
+    }));
+    Ok((task, stop))
+}
+
+/// Remote forwards listen on the server's loopback only, like ssh without
+/// GatewayPorts.
+const REMOTE_BIND: &str = "localhost";
+
+/// Connects a server-opened forwarded-tcpip channel to its local target.
+async fn serve_remote_connection(route: Arc<RemoteRoute>, channel: Channel<client::Msg>) {
+    match tokio::net::TcpStream::connect((route.target_host.as_str(), route.target_port)).await {
+        Ok(tcp) => route.shared.pipe(channel.into_stream(), tcp).await,
+        Err(err) => {
+            let _ = channel.close().await;
+            route.shared.connection_error(format!(
+                "Could not reach {}:{} on this computer: {err}",
+                route.target_host, route.target_port
+            ));
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1420,7 +1524,7 @@ async fn run_session(
         }
     };
     // Jump sessions carry the tunnel; keep them until this session ends.
-    let _jumps = chain.jumps;
+    let jumps = chain.jumps;
     let session = chain.session;
     emit_log(&app, &session_id, "Authentication successful");
     connected_at.store(chrono::Utc::now().timestamp(), Ordering::SeqCst);
@@ -1459,6 +1563,41 @@ async fn run_session(
         },
     );
 
+    #[cfg(desktop)]
+    if host.options.mosh {
+        match prepare_mosh(&session, &host, jumps.is_empty(), cols, rows, &|line| {
+            emit_log(&app, &session_id, &line)
+        })
+        .await
+        {
+            Ok(client) => {
+                manager
+                    .lock()
+                    .await
+                    .set_session_handle(&session_id, generation, session.clone());
+                maybe_record(&app, &session_id, &host, cols, rows);
+                emit_status(&app, &session_id, "connected", None);
+                let result = run_mosh(
+                    &app,
+                    &db,
+                    &session_id,
+                    &host,
+                    client,
+                    input_rx,
+                    resize_rx,
+                    cancel_rx,
+                )
+                .await;
+                let _ = session
+                    .disconnect(Disconnect::ByApplication, "Session closed", "en")
+                    .await;
+                drop(jumps);
+                return result;
+            }
+            Err(reason) => emit_log(&app, &session_id, &format!("{reason}. Using SSH instead.")),
+        }
+    }
+
     emit_log(&app, &session_id, "Opening shell...");
     let mut channel = session.channel_open_session().await?;
     request_pty(&mut channel, cols, rows).await?;
@@ -1489,6 +1628,8 @@ async fn run_session(
         .lock()
         .await
         .set_session_handle(&session_id, generation, session.clone());
+
+    maybe_record(&app, &session_id, &host, cols, rows);
 
     emit_status(&app, &session_id, "connected", None);
 
@@ -1530,6 +1671,7 @@ async fn run_session(
                 if let Some((new_cols, new_rows)) = maybe_resize {
                     cols = new_cols;
                     rows = new_rows;
+                    crate::recording::on_resize(&session_id, cols, rows);
                     channel.window_change(cols, rows, 0, 0).await?;
                 }
             }
@@ -1553,7 +1695,133 @@ async fn run_session(
     Ok(())
 }
 
+fn maybe_record(app: &AppHandle, session_id: &str, host: &Host, cols: u32, rows: u32) {
+    if host.options.record_sessions {
+        match crate::recording::start(app, session_id, &host.name, cols, rows) {
+            Ok(_) => emit_log(app, session_id, "Recording this session"),
+            Err(err) => emit_log(app, session_id, &format!("Could not record: {err}")),
+        }
+    }
+}
+
+/// Starts mosh-server over the signed-in session and mosh-client here.
+#[cfg(desktop)]
+async fn prepare_mosh(
+    session: &client::Handle<SshClientHandler>,
+    host: &Host,
+    direct: bool,
+    cols: u32,
+    rows: u32,
+    log: &(dyn Fn(String) + Send + Sync),
+) -> Result<super::mosh::MoshClient, super::mosh::MoshUnavailable> {
+    use super::mosh::{self, MoshUnavailable};
+    if !direct {
+        return Err(MoshUnavailable::JumpHost);
+    }
+    let client = mosh::find_client().ok_or(MoshUnavailable::NoClient)?;
+    log("Starting mosh-server...".to_string());
+    let (port, key) = mosh::start_server(session).await?;
+    let ip = mosh::resolve(&host.hostname, host.port)
+        .await
+        .map_err(|e| MoshUnavailable::Failed(e.to_string()))?;
+    log(format!("Connecting with Mosh to {ip} (UDP {port})..."));
+    if host.options.forward_agent {
+        log("Agent forwarding is not available over Mosh".to_string());
+    }
+    mosh::spawn_client(&client, ip, port, &key, cols, rows)
+        .map_err(|e| MoshUnavailable::Failed(format!("mosh-client: {e}")))
+}
+
+/// Pumps a mosh-client pseudo-terminal like an SSH shell channel.
+#[cfg(desktop)]
+#[allow(clippy::too_many_arguments)]
+async fn run_mosh(
+    app: &AppHandle,
+    db: &SharedDatabase,
+    session_id: &str,
+    host: &Host,
+    client: super::mosh::MoshClient,
+    mut input_rx: mpsc::Receiver<Vec<u8>>,
+    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut cancel_rx: oneshot::Receiver<()>,
+) -> anyhow::Result<()> {
+    use std::io::{Read, Write};
+    let super::mosh::MoshClient {
+        master,
+        mut writer,
+        mut reader,
+        mut child,
+    } = client;
+    let mut killer = child.clone_killer();
+    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if out_tx.blocking_send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    emit_log(app, session_id, "Shell ready (Mosh)");
+    if let Some(command) = host.options.startup_command.as_deref() {
+        let _ = writer.write_all(format!("{}\r", command.trim_end()).as_bytes());
+        let _ = writer.flush();
+        crate::activity::record(db, {
+            let mut entry = crate::activity::entry("command", host, session_id, command.into());
+            entry.source = Some("startup".into());
+            entry
+        });
+    }
+    let mut cancelled = false;
+    loop {
+        tokio::select! {
+            _ = &mut cancel_rx => {
+                cancelled = true;
+                break;
+            }
+            chunk = out_rx.recv() => match chunk {
+                Some(data) => emit_output(app, session_id, &data),
+                None => break,
+            },
+            input = input_rx.recv() => match input {
+                Some(data) => {
+                    writer.write_all(&data)?;
+                    writer.flush()?;
+                }
+                None => break,
+            },
+            size = resize_rx.recv() => {
+                if let Some((cols, rows)) = size {
+                    crate::recording::on_resize(session_id, cols, rows);
+                    let _ = master.resize(portable_pty::PtySize {
+                        rows: rows.clamp(1, u16::MAX as u32) as u16,
+                        cols: cols.clamp(1, u16::MAX as u32) as u16,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    });
+                }
+            }
+        }
+    }
+    let _ = killer.kill();
+    let status = tokio::task::spawn_blocking(move || child.wait()).await;
+    let clean = !cancelled && matches!(status, Ok(Ok(ref s)) if s.success());
+    emit_status(
+        app,
+        session_id,
+        if clean { "exited" } else { "disconnected" },
+        None,
+    );
+    Ok(())
+}
+
 fn emit_output(app: &AppHandle, session_id: &str, data: &[u8]) {
+    crate::recording::on_output(session_id, data);
     let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data);
     let _ = app.emit(
         "terminal-output",

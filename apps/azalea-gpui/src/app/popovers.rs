@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::input::InputState;
 
 use crate::api::{
-    self, CreatePortForwardInput, CreateSnippetInput, PortForward, PortForwardStatus,
+    self, CreatePortForwardInput, CreateSnippetInput, ForwardKind, PortForward, PortForwardStatus,
 };
 use crate::app::AppState;
 use crate::bridge;
@@ -38,6 +38,10 @@ pub struct PopoverUi {
     fw_remote_host: Option<Entity<InputState>>,
     fw_remote_port: Option<Entity<InputState>>,
     fw_reset: bool,
+    /// `local` | `remote` | `dynamic`; empty means `local`.
+    fw_kind: String,
+    /// The kind the placeholders were last written for.
+    fw_placeholders_for: String,
     snippet_reset: bool,
     poll_generation: u64,
 }
@@ -270,30 +274,34 @@ impl AppState {
         ) else {
             return;
         };
+        let kind = ForwardKind::parse(&p.fw_kind);
         let lp: i64 = value(lp, cx).parse().unwrap_or(0);
         let rp: i64 = value(rp, cx).parse().unwrap_or(0);
         let remote_host = value(rh, cx).trim().to_string();
-        if lp == 0 || rp == 0 || remote_host.is_empty() {
+        let missing = match kind {
+            ForwardKind::Dynamic => lp == 0,
+            _ => lp == 0 || rp == 0 || remote_host.is_empty(),
+        };
+        if missing {
             return;
         }
-        let label = value(l, cx).trim().to_string();
-        let label = if label.is_empty() {
-            format!("{lp} → {remote_host}:{rp}")
-        } else {
-            label
-        };
         let core = bridge::core(cx);
         let input = CreatePortForwardInput {
             host_id: host_id.clone(),
-            label,
+            // An empty label gets the forward's own description from core.
+            label: value(l, cx).trim().to_string(),
             local_port: lp,
             remote_host,
             remote_port: rp,
+            kind: kind.as_str().to_string(),
         };
-        if api::create_port_forward(&core, input).is_ok() {
-            self.pages.popovers.fw_reset = true;
-            self.pages.popovers.forwards_adding = false;
-            self.forwards_refresh(&host_id, &session_id, cx);
+        match api::create_port_forward(&core, input) {
+            Ok(_) => {
+                self.pages.popovers.fw_reset = true;
+                self.pages.popovers.forwards_adding = false;
+                self.forwards_refresh(&host_id, &session_id, cx);
+            }
+            Err(err) => self.set_status(err.to_string(), cx),
         }
     }
 
@@ -332,13 +340,12 @@ impl AppState {
                             .popovers
                             .statuses
                             .insert(forward.id.clone(), started);
-                        this.set_status(
-                            format!(
-                                "Listening on 127.0.0.1:{} → {}:{}",
-                                forward.local_port, forward.remote_host, forward.remote_port
-                            ),
-                            cx,
-                        );
+                        let message = match forward.kind() {
+                            ForwardKind::Local => format!("Listening on {}", forward.describe()),
+                            ForwardKind::Remote => format!("Forwarding {}", forward.describe()),
+                            ForwardKind::Dynamic => format!("{} is ready", forward.describe()),
+                        };
+                        this.set_status(message, cx);
                     }
                     Err(err) => {
                         let message = err
@@ -355,6 +362,7 @@ impl AppState {
                                 local_port: forward.local_port,
                                 remote_host: forward.remote_host.clone(),
                                 remote_port: forward.remote_port,
+                                kind: forward.kind.clone(),
                                 state: "failed".into(),
                                 connections: 0,
                                 error: Some(message.clone()),
@@ -650,6 +658,18 @@ impl AppState {
             set_value(&remote_host, "localhost", window, cx);
             set_value(&remote_port, "", window, cx);
         }
+        let kind_now = ForwardKind::parse(&self.pages.popovers.fw_kind);
+        if self.pages.popovers.fw_placeholders_for != kind_now.as_str() {
+            self.pages.popovers.fw_placeholders_for = kind_now.as_str().to_string();
+            let (lp, rh, rp) = match kind_now {
+                ForwardKind::Local => ("Local port", "Remote host", "Port"),
+                ForwardKind::Remote => ("Port", "Local host", "Port"),
+                ForwardKind::Dynamic => ("1080", "", ""),
+            };
+            local.update(cx, |s, cx| s.set_placeholder(lp, window, cx));
+            remote_host.update(cx, |s, cx| s.set_placeholder(rh, window, cx));
+            remote_port.update(cx, |s, cx| s.set_placeholder(rp, window, cx));
+        }
         // `replace(/\D/g, "")` on the two port fields.
         for port in [&local, &remote_port] {
             let v = value(port, cx);
@@ -680,6 +700,88 @@ impl AppState {
         ));
         if adding {
             let (h, s) = (host_id.clone(), session_id.clone());
+            let kind = ForwardKind::parse(&self.pages.popovers.fw_kind);
+            let mut chips = div().flex().items_center().gap(r(0.25));
+            for (k, name, tip) in [
+                (
+                    ForwardKind::Local,
+                    "Local",
+                    "Open a port here that reaches a host from the server (ssh -L)",
+                ),
+                (
+                    ForwardKind::Remote,
+                    "Remote",
+                    "Open a port on the server that reaches this computer (ssh -R)",
+                ),
+                (
+                    ForwardKind::Dynamic,
+                    "SOCKS",
+                    "A SOCKS proxy here that sends traffic through the server (ssh -D)",
+                ),
+            ] {
+                let on = k == kind;
+                chips = chips.child(
+                    div()
+                        .id(ElementId::Name(format!("fw-kind-{}", k.as_str()).into()))
+                        .rounded_md_tw()
+                        .px_2()
+                        .py(r(0.125))
+                        .text_xs_tw()
+                        .medium()
+                        .cursor_pointer()
+                        .border_1()
+                        .border_color(if on { t.accent } else { t.border_subtle })
+                        .text_color(if on { t.accent } else { t.text_muted })
+                        .tooltip(crate::ui::tooltip::text(tip))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pages.popovers.fw_kind = k.as_str().to_string();
+                            cx.notify();
+                        }))
+                        .child(name),
+                );
+            }
+            let arrow = || div().text_xs_tw().text_color(t.text_muted).child("→");
+            let tag = |s: &'static str| {
+                div()
+                    .flex_none()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child(s)
+            };
+            let row = div().flex().items_center().gap(r(0.375));
+            let fields = match kind {
+                ForwardKind::Local => row
+                    .child(small_input(&local, false, window, cx).w(r(5.)))
+                    .child(arrow())
+                    .child(
+                        small_input(&remote_host, false, window, cx)
+                            .min_w_0()
+                            .flex_1(),
+                    )
+                    .child(small_input(&remote_port, false, window, cx).w(r(4.))),
+                ForwardKind::Remote => row
+                    .child(tag("Server"))
+                    .child(small_input(&remote_port, false, window, cx).w(r(4.5)))
+                    .child(arrow())
+                    .child(
+                        small_input(&remote_host, false, window, cx)
+                            .min_w_0()
+                            .flex_1(),
+                    )
+                    .child(small_input(&local, false, window, cx).w(r(4.))),
+                ForwardKind::Dynamic => row
+                    .child(tag("SOCKS port"))
+                    .child(small_input(&local, false, window, cx).w(r(5.))),
+            };
+            let hint = match kind {
+                ForwardKind::Local => {
+                    "Port on this computer → host and port as the server sees them"
+                }
+                ForwardKind::Remote => {
+                    "Port on the server (loopback) → host and port on this computer"
+                }
+                ForwardKind::Dynamic => "Point a browser or app at 127.0.0.1 and this port",
+            };
             panel_el = panel_el.child(
                 div()
                     .flex()
@@ -689,21 +791,10 @@ impl AppState {
                     .border_color(t.border_subtle)
                     .px_3()
                     .py_2()
+                    .child(chips)
                     .child(small_input(&label, false, window, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(r(0.375))
-                            .child(small_input(&local, false, window, cx).w(r(5.)))
-                            .child(div().text_xs_tw().text_color(t.text_muted).child("→"))
-                            .child(
-                                small_input(&remote_host, false, window, cx)
-                                    .min_w_0()
-                                    .flex_1(),
-                            )
-                            .child(small_input(&remote_port, false, window, cx).w(r(4.))),
-                    )
+                    .child(fields)
+                    .child(div().text_xs_tw().text_color(t.text_muted).child(hint))
                     .child(
                         save_button("forward-save", "Save forward", cx).on_click(cx.listener(
                             move |this, _, _, cx| this.forwards_submit(h.clone(), s.clone(), cx),
@@ -791,10 +882,7 @@ impl AppState {
                         .mono()
                         .text_xs_tw()
                         .text_color(t.text_muted)
-                        .child(format!(
-                            "127.0.0.1:{} → {}:{}",
-                            forward.local_port, forward.remote_host, forward.remote_port
-                        )),
+                        .child(forward.describe()),
                 );
             if let Some(err) = status.as_ref().and_then(|s| s.error.clone()) {
                 text = text.child(

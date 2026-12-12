@@ -77,27 +77,150 @@ pub struct Chain<H: client::Handler> {
     pub jumps: Vec<Arc<client::Handle<H>>>,
 }
 
+/// One hop of an OpenSSH `ProxyJump` value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JumpSpec {
+    pub user: String,
+    pub host: String,
+    pub port: u16,
+}
+
+impl JumpSpec {
+    /// `user@host:port`, bracketing IPv6 addresses.
+    pub fn display(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if self.port == 22 {
+            format!("{}@{host}", self.user)
+        } else {
+            format!("{}@{host}:{}", self.user, self.port)
+        }
+    }
+}
+
+/// Prefix of the ids given to jump hops that are not saved hosts.
+pub const ADHOC_HOP_PREFIX: &str = "jump:";
+
+/// Parses `[user@]host[:port]` hops separated by commas, as in OpenSSH's
+/// `ProxyJump` (also `ssh://user@host:port` and `[v6::addr]:port`).
+/// Hops without a user use `default_user`.
+pub fn parse_proxy_jump(spec: &str, default_user: &str) -> anyhow::Result<Vec<JumpSpec>> {
+    let mut hops = Vec::new();
+    for raw in spec.split(',') {
+        let raw = raw.trim();
+        let raw = raw
+            .strip_prefix("ssh://")
+            .unwrap_or(raw)
+            .trim_end_matches('/');
+        if raw.is_empty() {
+            anyhow::bail!("Empty jump host in \"{spec}\".");
+        }
+        let (user, rest) = match raw.rsplit_once('@') {
+            Some((user, rest)) => (user.to_string(), rest),
+            None => (default_user.to_string(), raw),
+        };
+        let (host, port) = if let Some(after) = rest.strip_prefix('[') {
+            let (host, tail) = after
+                .split_once(']')
+                .ok_or_else(|| anyhow::anyhow!("Unclosed [ in jump host \"{raw}\"."))?;
+            let port = match tail.strip_prefix(':') {
+                Some(port) => port.parse::<u16>().ok(),
+                None if tail.is_empty() => Some(22),
+                None => None,
+            };
+            (host.to_string(), port)
+        } else {
+            match rest.split_once(':') {
+                Some((host, port)) => (host.to_string(), port.parse::<u16>().ok()),
+                None => (rest.to_string(), Some(22)),
+            }
+        };
+        let port = port
+            .filter(|p| *p != 0)
+            .ok_or_else(|| anyhow::anyhow!("Bad port in jump host \"{raw}\"."))?;
+        let ok = |value: &str| {
+            !value.is_empty()
+                && value.len() <= 255
+                && !value
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace() || "\"'#\\,@".contains(c))
+        };
+        if !ok(&user) || !ok(&host) {
+            anyhow::bail!("Jump host \"{raw}\" is not user@host:port.");
+        }
+        hops.push(JumpSpec { user, host, port });
+    }
+    if hops.len() > MAX_JUMPS {
+        anyhow::bail!("Jump chains can be at most {MAX_JUMPS} hosts long.");
+    }
+    Ok(hops)
+}
+
+/// A stand-in host for a `ProxyJump` hop. It borrows `via`'s key and always
+/// tries the system agent, like `ssh -J` would.
+fn adhoc_hop(spec: &JumpSpec, via: &Host) -> Host {
+    let mut hop = via.clone();
+    hop.id = format!("{ADHOC_HOP_PREFIX}{}", spec.display());
+    hop.name = spec.display();
+    hop.hostname = spec.host.clone();
+    hop.port = spec.port as i64;
+    hop.username = spec.user.clone();
+    hop.group_id = None;
+    hop.mac_address = None;
+    hop.os_id = None;
+    hop.options = crate::models::HostOptions {
+        use_agent: true,
+        ..Default::default()
+    };
+    hop
+}
+
+/// Whether `host` is a `ProxyJump` stand-in rather than a saved host.
+pub fn is_adhoc_hop(host: &Host) -> bool {
+    host.id.starts_with(ADHOC_HOP_PREFIX)
+}
+
 /// Hosts to connect through, outermost first, ending with `host`.
 pub fn resolve_route(db: &SharedDatabase, host: &Host) -> anyhow::Result<Vec<Host>> {
     let mut route = vec![host.clone()];
     let mut seen = HashSet::from([host.id.clone()]);
-    let mut next = host.options.jump_host_id.clone();
-    while let Some(id) = next {
-        if route.len() > MAX_JUMPS {
-            anyhow::bail!(
-                "Jump chain for {} is longer than {MAX_JUMPS} hosts.",
-                host.name
-            );
+    let mut current = host.clone();
+    loop {
+        if let Some(id) = current.options.jump_host_id.clone() {
+            if route.len() > MAX_JUMPS {
+                anyhow::bail!(
+                    "Jump chain for {} is longer than {MAX_JUMPS} hosts.",
+                    host.name
+                );
+            }
+            if !seen.insert(id.clone()) {
+                anyhow::bail!("Jump hosts for {} loop back on themselves.", host.name);
+            }
+            let jump = db.lock().get_host(&id)?.ok_or_else(|| {
+                anyhow::anyhow!("The jump host for {} no longer exists.", host.name)
+            })?;
+            route.push(jump.clone());
+            current = jump;
+            continue;
         }
-        if !seen.insert(id.clone()) {
-            anyhow::bail!("Jump hosts for {} loop back on themselves.", host.name);
+        if let Some(spec) = current.options.proxy_jump.as_deref() {
+            let hops = parse_proxy_jump(spec, &current.username)
+                .map_err(|err| anyhow::anyhow!("{}: {err}", current.name))?;
+            // ProxyJump lists the outermost hop first; route is built inward-out.
+            for hop in hops.iter().rev() {
+                if route.len() > MAX_JUMPS {
+                    anyhow::bail!(
+                        "Jump chain for {} is longer than {MAX_JUMPS} hosts.",
+                        host.name
+                    );
+                }
+                route.push(adhoc_hop(hop, &current));
+            }
         }
-        let jump = db
-            .lock()
-            .get_host(&id)?
-            .ok_or_else(|| anyhow::anyhow!("The jump host for {} no longer exists.", host.name))?;
-        next = jump.options.jump_host_id.clone();
-        route.push(jump);
+        break;
     }
     route.reverse();
     Ok(route)
@@ -195,7 +318,11 @@ pub async fn authenticate<H: client::Handler>(
     log: &(dyn Fn(String) + Send + Sync),
 ) -> anyhow::Result<()> {
     let mut errors: Vec<String> = Vec::new();
-    let password = get_host_password(&host.id)?;
+    let password = if is_adhoc_hop(host) {
+        None
+    } else {
+        get_host_password(&host.id)?
+    };
 
     if let Some(key_id) = host.key_id.as_ref() {
         match load_key_pair(key_id) {
@@ -453,6 +580,72 @@ mod tests {
     }
 
     #[test]
+    fn proxy_jump_values_parse_like_openssh() {
+        let hops = parse_proxy_jump("ops@bastion:2222, [fd00::1]:22,inner", "me").unwrap();
+        assert_eq!(
+            hops,
+            [
+                JumpSpec {
+                    user: "ops".into(),
+                    host: "bastion".into(),
+                    port: 2222
+                },
+                JumpSpec {
+                    user: "me".into(),
+                    host: "fd00::1".into(),
+                    port: 22
+                },
+                JumpSpec {
+                    user: "me".into(),
+                    host: "inner".into(),
+                    port: 22
+                },
+            ]
+        );
+        assert_eq!(hops[0].display(), "ops@bastion:2222");
+        assert_eq!(hops[1].display(), "me@[fd00::1]");
+        assert_eq!(
+            parse_proxy_jump("ssh://a@b:23", "x").unwrap()[0].display(),
+            "a@b:23"
+        );
+        for bad in [
+            "",
+            "a,,b",
+            "host:0",
+            "host:99999",
+            "a b",
+            "x@y\nProxyCommand",
+            "[::1",
+        ] {
+            assert!(parse_proxy_jump(bad, "me").is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn proxy_jump_hops_join_the_route() {
+        let mut bastion = host("bastion", None);
+        bastion.options.proxy_jump = Some("edge@gateway:2200".into());
+        let target = host("app", Some("bastion"));
+        let db = db_with(&[bastion, target.clone()]);
+        let route = resolve_route(&db, &target).unwrap();
+        let names: Vec<&str> = route.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["edge@gateway:2200", "bastion", "app"]);
+        assert!(is_adhoc_hop(&route[0]));
+        assert_eq!(route[0].port, 2200);
+        assert!(route[0].options.use_agent);
+
+        let mut direct = host("direct", None);
+        direct.options.proxy_jump = Some("a@one,b@two".into());
+        let db = db_with(std::slice::from_ref(&direct));
+        let ids: Vec<String> = resolve_route(&db, &direct)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.id)
+            .collect();
+        assert_eq!(ids, ["jump:a@one", "jump:b@two", "direct"]);
+    }
+
+    #[test]
     fn options_are_cleaned_before_saving() {
         let cleaned = HostOptions {
             jump_host_id: Some("  ".into()),
@@ -467,6 +660,24 @@ mod tests {
         assert_eq!(cleaned.color, None);
         assert_eq!(cleaned.tags, ["prod", "web"]);
         assert!(HostOptions::default().is_empty());
+
+        let jump = HostOptions {
+            proxy_jump: Some(" ops@bastion:2222 ".into()),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(jump.proxy_jump.as_deref(), Some("ops@bastion:2222"));
+        let bad = HostOptions {
+            proxy_jump: Some("bad host".into()),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(bad.proxy_jump, None);
+        // Older vaults and backups serialize the same as before.
+        assert_eq!(
+            serde_json::to_string(&HostOptions::default()).unwrap(),
+            r#"{"jump_host_id":null,"use_agent":false,"forward_agent":false,"startup_command":null,"notes":null,"tags":[],"color":null}"#
+        );
     }
 
     struct OtpServer;

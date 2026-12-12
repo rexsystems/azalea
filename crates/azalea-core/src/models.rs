@@ -47,6 +47,19 @@ pub struct Host {
 pub struct HostOptions {
     /// Saved host to tunnel through (ProxyJump). Chains are followed.
     pub jump_host_id: Option<String>,
+    /// Jump hosts that are not saved hosts, in OpenSSH `ProxyJump` form:
+    /// `user@host:port`, comma separated, outermost first. Used only when
+    /// `jump_host_id` is empty. Hops sign in with the system agent, this
+    /// host's key, or by asking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_jump: Option<String>,
+    /// Open the shell with Mosh when the server and this computer have it,
+    /// and fall back to plain SSH when they do not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mosh: bool,
+    /// Record every terminal session to this host (asciicast files).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub record_sessions: bool,
     /// Offer keys from the system ssh-agent (1Password, Bitwarden, ssh-add).
     pub use_agent: bool,
     /// Let the server use the local agent (ForwardAgent).
@@ -72,6 +85,11 @@ impl HostOptions {
                 .filter(|v| !v.is_empty())
         }
         self.jump_host_id = clean(self.jump_host_id, 64);
+        self.proxy_jump = clean(self.proxy_jump, 512)
+            .filter(|spec| crate::sessions::connect::parse_proxy_jump(spec, "root").is_ok());
+        if self.jump_host_id.is_some() {
+            self.proxy_jump = None;
+        }
         self.startup_command = clean(self.startup_command, 1024);
         self.notes = clean(self.notes, 4000);
         self.color = clean(self.color, 16).filter(|c| HOST_COLORS.contains(&c.as_str()));
@@ -273,6 +291,42 @@ pub struct CreateSnippetInput {
     pub command: String,
 }
 
+/// What a port forward does, like ssh's `-L`, `-R` and `-D`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForwardKind {
+    /// `-L`: listen on `127.0.0.1:local_port`, connect to
+    /// `remote_host:remote_port` from the server.
+    Local,
+    /// `-R`: the server listens on its `remote_port` (loopback only) and
+    /// connections come back to `remote_host:local_port` on this computer.
+    Remote,
+    /// `-D`: a SOCKS4/5 proxy on `127.0.0.1:local_port`; the server connects
+    /// wherever each client asks.
+    Dynamic,
+}
+
+impl ForwardKind {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "remote" => Self::Remote,
+            "dynamic" => Self::Dynamic,
+            _ => Self::Local,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Remote => "remote",
+            Self::Dynamic => "dynamic",
+        }
+    }
+}
+
+fn local_kind() -> String {
+    ForwardKind::Local.as_str().to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortForward {
     pub id: String,
@@ -282,6 +336,30 @@ pub struct PortForward {
     pub remote_host: String,
     pub remote_port: i64,
     pub created_at: i64,
+    /// `local` | `remote` | `dynamic`; see [`ForwardKind`].
+    #[serde(default = "local_kind")]
+    pub kind: String,
+}
+
+impl PortForward {
+    pub fn kind(&self) -> ForwardKind {
+        ForwardKind::parse(&self.kind)
+    }
+
+    /// One line in ssh's own notation, for lists and status messages.
+    pub fn describe(&self) -> String {
+        match self.kind() {
+            ForwardKind::Local => format!(
+                "127.0.0.1:{} → {}:{}",
+                self.local_port, self.remote_host, self.remote_port
+            ),
+            ForwardKind::Remote => format!(
+                "server:{} → {}:{}",
+                self.remote_port, self.remote_host, self.local_port
+            ),
+            ForwardKind::Dynamic => format!("SOCKS on 127.0.0.1:{}", self.local_port),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,9 +369,11 @@ pub struct CreatePortForwardInput {
     pub local_port: i64,
     pub remote_host: String,
     pub remote_port: i64,
+    #[serde(default = "local_kind")]
+    pub kind: String,
 }
 
-/// Live status for a running (or failed) local port forward.
+/// Live status for a running (or failed) port forward.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortForwardStatus {
     pub session_id: String,
@@ -302,6 +382,8 @@ pub struct PortForwardStatus {
     pub local_port: i64,
     pub remote_host: String,
     pub remote_port: i64,
+    #[serde(default = "local_kind")]
+    pub kind: String,
     /// `listening` | `connected` | `failed` | `stopped`
     pub state: String,
     pub connections: u32,
