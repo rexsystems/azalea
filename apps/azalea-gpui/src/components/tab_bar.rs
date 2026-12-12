@@ -138,6 +138,23 @@ impl AppState {
                         }),
                     ));
                 }
+                let recording = self.is_tab_recording(&active.id);
+                acts.push((
+                    IconName::Record,
+                    if recording {
+                        "Stop recording".into()
+                    } else {
+                        "Record session".into()
+                    },
+                    recording,
+                    Box::new(|this, _, cx| this.toggle_recording(cx)),
+                ));
+                acts.push((
+                    IconName::Play,
+                    "Recordings".into(),
+                    self.pages.recordings.list_open,
+                    Box::new(|this, _, cx| this.open_recordings(cx)),
+                ));
                 acts.push((
                     IconName::FileCode,
                     "Snippets".into(),
@@ -213,7 +230,13 @@ impl AppState {
                     .id(ElementId::Name(format!("tab-action-{title}").into()))
                     .rounded_lg_tw()
                     .p_2()
-                    .text_color(if active { t.accent } else { t.text_muted })
+                    .text_color(if title == "Stop recording" {
+                        t.danger
+                    } else if active {
+                        t.accent
+                    } else {
+                        t.text_muted
+                    })
                     .hover(move |s| s.bg(t.bg_card_hover))
                     .tooltip(crate::ui::tooltip::text(title.clone()))
                     .on_mouse_down(gpui::MouseButton::Left, crate::app::shell::keep_click)

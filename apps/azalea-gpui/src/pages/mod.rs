@@ -34,6 +34,7 @@ pub struct Pages {
     pub snippets: snippets::SnippetsUi,
     pub logs: logs::LogsUi,
     pub popovers: crate::app::popovers::PopoverUi,
+    pub recordings: crate::app::recordings::RecordingsUi,
     pub palette: crate::components::command_palette::PaletteUi,
     pub batch: crate::components::batch_command::BatchUi,
     pub settings: settings::SettingsUi,

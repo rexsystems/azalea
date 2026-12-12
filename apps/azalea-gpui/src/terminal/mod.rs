@@ -25,7 +25,7 @@ use alacritty_terminal::{
     vte::ansi::{Processor, Rgb, StdSyncHandler},
 };
 use futures::{channel::mpsc, StreamExt};
-use gpui::{App, AppContext, ClipboardItem, Context};
+use gpui::{App, AppContext, ClipboardItem, Context, Entity};
 use parking_lot::Mutex;
 
 pub use view::TerminalView;
@@ -227,6 +227,9 @@ fn writer(cx: &App) -> &'static mpsc::UnboundedSender<(String, String)> {
 
 /// `api.writeTerminal` for one session.
 pub fn write_raw(id: &str, bytes: &[u8], cx: &App) {
+    if is_replay(id) {
+        return;
+    }
     let _ = writer(cx).unbounded_send((id.to_string(), crate::util::b64(bytes)));
 }
 
@@ -273,6 +276,9 @@ pub fn insert_text(id: &str, text: &str, cx: &App) {
 }
 
 pub fn log_command(id: &str, command: &str, source: &str, cx: &App) {
+    if is_replay(id) {
+        return;
+    }
     let core = bridge::core(cx);
     let (id, command, source) = (id.to_string(), command.to_string(), source.to_string());
     azalea_core::host::async_runtime::spawn(async move {
@@ -356,6 +362,77 @@ impl CommandRecorder {
         let rest = line.strip_prefix(captured.as_str())?;
         let command = rest.trim();
         (!command.is_empty()).then(|| command.to_string())
+    }
+}
+
+// ---------- playback ----------
+
+/// Terminals that show a recording have ids with this prefix. They have no
+/// backend: input and replies to the host go nowhere.
+pub const REPLAY_PREFIX: &str = "replay:";
+
+pub fn is_replay(id: &str) -> bool {
+    id.starts_with(REPLAY_PREFIX)
+}
+
+fn replay_term(id: &str, cols: usize, rows: usize) -> Term<Listener> {
+    let config = Config {
+        scrolling_history: SCROLLBACK,
+        ..Default::default()
+    };
+    Term::new(
+        config,
+        &GridSize {
+            cols: cols.max(2),
+            rows: rows.max(1),
+        },
+        Listener { id: id.to_string() },
+    )
+}
+
+/// A read-only terminal of a fixed size for playing a recording.
+pub fn mount_replay(id: &str, cols: usize, rows: usize, cx: &mut App) -> Entity<TerminalView> {
+    let theme = crate::theme::current_theme_id(cx).as_str().to_string();
+    let shared = create(id, &theme);
+    *shared.term.lock() = replay_term(id, cols, rows);
+    let id_owned = id.to_string();
+    let view = cx.new(|cx| {
+        let mut view = TerminalView::new(id_owned, shared, false, cx);
+        view.playback = true;
+        view
+    });
+    VIEWS.with(|v| v.borrow_mut().insert(id.to_string(), view.downgrade()));
+    view
+}
+
+pub fn unmount_replay(id: &str) {
+    VIEWS.with(|v| v.borrow_mut().remove(id));
+    remove(id);
+}
+
+/// Clears a replay terminal back to an empty screen of the given size.
+pub fn reset_replay(id: &str, cols: usize, rows: usize) {
+    if let Some(shared) = shared(id) {
+        *shared.parser.lock() = Processor::new();
+        *shared.term.lock() = replay_term(id, cols, rows);
+    }
+}
+
+pub fn resize_replay(id: &str, cols: usize, rows: usize) {
+    if let Some(shared) = shared(id) {
+        shared.term.lock().resize(GridSize {
+            cols: cols.max(2),
+            rows: rows.max(1),
+        });
+    }
+}
+
+/// Feeds recorded output into a replay terminal (no AI context, no taps).
+pub fn feed_replay(id: &str, bytes: &[u8]) {
+    if let Some(shared) = shared(id) {
+        let mut parser = shared.parser.lock();
+        let mut term = shared.term.lock();
+        parser.advance(&mut *term, bytes);
     }
 }
 

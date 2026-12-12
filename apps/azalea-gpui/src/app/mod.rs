@@ -9,6 +9,7 @@ pub mod keys;
 pub mod main_view;
 pub mod popout;
 pub mod popovers;
+pub mod recordings;
 pub mod sessions;
 pub mod shell;
 pub mod single_instance;

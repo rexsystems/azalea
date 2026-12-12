@@ -24,6 +24,7 @@ pub enum PaletteAction {
     NewHost,
     NewGroup,
     LocalTerminal,
+    Recordings,
     SignIn,
     Host(String),
     Workspace(String),
@@ -179,6 +180,14 @@ impl AppState {
                 IconName::SquareTerminal,
                 "shell pty local",
             ),
+            item(
+                PaletteAction::Recordings,
+                "Session recordings",
+                "Play back recorded sessions",
+                "Actions",
+                IconName::Play,
+                "record replay asciicast cast playback",
+            ),
         ];
         if can_sign_in {
             actions.push(item(
@@ -290,6 +299,7 @@ impl AppState {
             PaletteAction::LocalTerminal => {
                 self.open_local_terminal(cx);
             }
+            PaletteAction::Recordings => self.open_recordings(cx),
             PaletteAction::SignIn => self.handle_sign_in_for_sync(cx),
             PaletteAction::Host(id) => {
                 if let Some(host) = self.hosts.iter().find(|h| h.id == id).cloned() {

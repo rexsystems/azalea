@@ -181,6 +181,44 @@ pub async fn sync_status(app: &AppHandle) -> R<SyncStatus> {
 
 // ---------- terminals ----------
 
+// ---------- session recordings ----------
+
+pub use azalea_core::recording::{Cast, RecordingInfo};
+
+/// Starts recording a session into a new asciicast file; returns its path.
+pub fn start_recording(
+    app: &AppHandle,
+    session_id: &str,
+    title: &str,
+    cols: u32,
+    rows: u32,
+) -> R<String> {
+    azalea_core::recording::start(app, session_id, title, cols, rows)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+pub fn stop_recording(app: &AppHandle, session_id: &str) -> Option<String> {
+    azalea_core::recording::stop_and_notify(app, session_id)
+        .map(|p| p.to_string_lossy().into_owned())
+}
+pub fn is_recording(session_id: &str) -> bool {
+    azalea_core::recording::is_recording(session_id)
+}
+pub fn list_recordings(app: &AppHandle) -> R<Vec<RecordingInfo>> {
+    azalea_core::recording::list(app).map_err(|e| e.to_string())
+}
+pub fn load_recording(path: &str) -> R<Cast> {
+    azalea_core::recording::load(std::path::Path::new(path)).map_err(|e| e.to_string())
+}
+pub fn delete_recording(app: &AppHandle, path: &str) -> R<()> {
+    azalea_core::recording::delete(app, std::path::Path::new(path)).map_err(|e| e.to_string())
+}
+pub fn recordings_dir(app: &AppHandle) -> R<String> {
+    azalea_core::recording::recordings_dir(app)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
 pub async fn write_terminal(app: &AppHandle, session_id: String, data: String) -> R<()> {
     if is_local_session(&session_id) {
         c::local_terminal::write_local_terminal(locals(app), session_id, data)

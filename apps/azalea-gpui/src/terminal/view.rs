@@ -107,6 +107,9 @@ pub struct TerminalView {
     backend_size: Option<GridSize>,
     pub active: bool,
     pub bootstrap_local: bool,
+    /// Shows a recording: the grid keeps the recording's size and nothing
+    /// goes to a backend.
+    pub playback: bool,
     bootstrapped: bool,
     sized: bool,
     pending_focus: bool,
@@ -359,6 +362,7 @@ impl TerminalView {
             backend_size: None,
             active: false,
             bootstrap_local,
+            playback: false,
             bootstrapped: false,
             sized: false,
             pending_focus: false,
@@ -1147,6 +1151,14 @@ impl TerminalView {
     /// Fits the grid to the pane (FitAddon) and tells the backend, as the
     /// ResizeObserver, attachBackend and the local bootstrap did.
     fn fit(&mut self, bounds: Bounds<Pixels>, m: &Metrics, cx: &mut Context<Self>) {
+        if self.playback {
+            let term = self.shared.term.lock();
+            self.size = Some(GridSize {
+                cols: term.columns(),
+                rows: term.screen_lines(),
+            });
+            return;
+        }
         let cols = ((bounds.size.width / m.cell_w).floor() as usize).max(2);
         let rows = ((bounds.size.height / m.cell_h).floor() as usize).max(1);
         let size = GridSize { cols, rows };

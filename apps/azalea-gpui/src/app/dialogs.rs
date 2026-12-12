@@ -38,6 +38,7 @@ pub fn render_dialogs(
         out.push(el);
     }
     out.extend(state.settings_dialogs(window, cx));
+    out.extend(state.render_recordings(window, cx));
     if let Some(el) = crate::components::command_palette::render(state, window, cx) {
         out.push(el);
     }
