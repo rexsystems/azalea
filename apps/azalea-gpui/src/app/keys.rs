@@ -22,4 +22,5 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-w", CloseActiveTab, None),
         KeyBinding::new("ctrl-shift-t", DuplicateActiveTab, None),
     ]);
+    crate::components::file_browser::bind_keys(cx);
 }

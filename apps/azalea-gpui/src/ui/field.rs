@@ -149,7 +149,25 @@ pub fn bare_input(state: &Entity<InputState>, mono: bool) -> Input {
         .appearance(false)
         .bordered(false)
         .focus_bordered(false)
-        .p_0();
+        .p_0()
+        .on_paste({
+            // A one-line field would keep a stray `\r` from a Windows copy
+            // and glue lines together; paste line breaks as spaces instead.
+            let state = state.clone();
+            move |item, window, cx| {
+                let Some(text) = item.text() else {
+                    return false;
+                };
+                if !text.contains(['\r', '\n']) {
+                    return false;
+                }
+                let clean = crate::clipboard::single_line(&text);
+                state.update(cx, |s, cx| {
+                    gpui::EntityInputHandler::replace_text_in_range(s, None, &clean, window, cx)
+                });
+                true
+            }
+        });
     if mono {
         input = input.font_family("JetBrains Mono");
     }

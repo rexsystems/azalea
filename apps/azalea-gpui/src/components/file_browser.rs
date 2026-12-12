@@ -13,12 +13,24 @@ use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use crate::api::{self, FileEntry};
 use crate::app::AppState;
 use crate::bridge;
+use crate::clipboard::{self, Pasted};
 use crate::components::context_menu::{item, MenuSection};
 use crate::kv;
 use crate::theme::{with_alpha, ActiveAz};
 use crate::ui::field::{bare_input, set_value, value};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::{r, Tw};
+
+gpui::actions!(file_browser, [PasteIntoFolder]);
+
+/// Ctrl+V (Cmd+V on macOS) pastes copied files or a picture into the open
+/// folder while the panel has focus. Inputs inside the panel keep their own.
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("ctrl-v", PasteIntoFolder, Some("FileBrowser")),
+        gpui::KeyBinding::new("cmd-v", PasteIntoFolder, Some("FileBrowser")),
+    ]);
+}
 
 const WIDTH_KEY: &str = "azalea.sftp.panelWidth";
 const MIN_WIDTH: f32 = 260.;
@@ -108,6 +120,7 @@ pub struct FileBrowserUi {
     pending_editor: Option<(String, String, String)>,
     listener: Option<bridge::Listen>,
     generation: u64,
+    focus: Option<gpui::FocusHandle>,
 }
 
 fn clamp_width(width: f32, viewport_width: f32) -> f32 {
@@ -439,6 +452,75 @@ impl AppState {
         .detach();
     }
 
+    /// Ctrl/Cmd+V or "Paste here": copied files are uploaded as files, a
+    /// copied picture is saved as a new PNG/JPEG in the open folder.
+    fn fb_paste(&mut self, cx: &mut Context<Self>) {
+        if self.file_browser.path.is_none() || self.fb_busy() {
+            return;
+        }
+        let item = cx.read_from_clipboard();
+        match item.as_ref().and_then(clipboard::classify) {
+            Some(Pasted::Files(paths)) => {
+                let paths = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                self.fb_upload_paths(paths, cx);
+            }
+            Some(Pasted::Image(img)) => self.fb_paste_image(img, cx),
+            Some(Pasted::Text(_)) | None => {
+                self.file_browser.notice =
+                    Some("Copy a picture or files to paste them here".into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn fb_paste_image(&mut self, img: gpui::Image, cx: &mut Context<Self>) {
+        let (Some(current), Some(session_id)) = (
+            self.file_browser.path.clone(),
+            self.file_browser.session_id.clone(),
+        ) else {
+            return;
+        };
+        let prepared = match clipboard::prepare_image(&img, None) {
+            Ok(p) => p,
+            Err(e) => {
+                self.file_browser.notice = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        let name = clipboard::unique_name(&clipboard::paste_file_name(prepared.ext), |n| {
+            self.file_browser.entries.iter().any(|e| e.name == n)
+        });
+        let remote = self.fb_join(&name);
+        self.file_browser.transfer = Some(format!("Pasting {name}…"));
+        self.file_browser.notice = None;
+        cx.notify();
+        let core = bridge::core(cx);
+        cx.spawn(async move |this, cx| {
+            let result = bridge::run(async move {
+                api::sftp_save_bytes(&core, session_id, remote, prepared.bytes, false).await
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.file_browser.transfer = None;
+                match result {
+                    Ok(_) => {
+                        this.file_browser.notice = Some(format!("Pasted {name}"));
+                        this.file_browser.selected = Some(name.clone());
+                    }
+                    Err(e) => {
+                        this.file_browser.notice = Some(format!("Couldn't paste the picture: {e}"))
+                    }
+                }
+                this.fb_load(Some(current), cx);
+            });
+        })
+        .detach();
+    }
+
     fn fb_cancel_upload(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.file_browser.upload.as_ref().map(|u| u.id.clone()) else {
             return;
@@ -677,6 +759,12 @@ impl AppState {
                 ));
             }
         }
+        items.push(item(
+            "paste",
+            "Paste here",
+            IconName::Upload,
+            move |this, _, cx| this.fb_paste(cx),
+        ));
         let r = remote.clone();
         items.push(item(
             "copy-path",
@@ -870,8 +958,12 @@ impl AppState {
                     .items_center()
                     .gap_0p5()
                     .child(
-                        icon_btn("fb-upload", IconName::Upload, "Upload file here")
-                            .on_click(cx.listener(|this, _, _, cx| this.fb_upload_file(cx))),
+                        icon_btn(
+                            "fb-upload",
+                            IconName::Upload,
+                            "Upload file here (or drop or paste files and pictures)",
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.fb_upload_file(cx))),
                     )
                     .child(
                         icon_btn("fb-home", IconName::Home, "Home").on_click(cx.listener(
@@ -1356,8 +1448,16 @@ impl AppState {
         .absolute()
         .size_0();
 
+        let focus = self
+            .file_browser
+            .focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         let mut panel = div()
             .id("file-browser-panel")
+            .track_focus(&focus)
+            .key_context("FileBrowser")
+            .on_action(cx.listener(|this, _: &PasteIntoFolder, _, cx| this.fb_paste(cx)))
             .relative()
             .flex()
             .h_full()
