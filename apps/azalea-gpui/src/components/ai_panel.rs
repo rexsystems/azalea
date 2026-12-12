@@ -23,6 +23,7 @@ use crate::ai_command::{self, AbortHandle, CommandError};
 use crate::api;
 use crate::app::AppState;
 use crate::bridge;
+use crate::clipboard::{self, Pasted};
 use crate::components::ai_markdown::{ai_markdown, MdActions};
 use crate::kv;
 use crate::pages::settings::ai::{models_for, ModelsState};
@@ -66,6 +67,8 @@ pub struct AiPanelUi {
     memory_draft: Option<Entity<InputState>>,
     composer: Option<Entity<TextareaState>>,
     composer_placeholder: String,
+    /// Pictures pasted, dropped or picked for the next message.
+    attachments: Vec<PendingImage>,
     clear_memory_draft: bool,
     pending: Vec<PendingAction>,
     snippet_status: Option<String>,
@@ -96,6 +99,16 @@ pub struct AiPanelUi {
     scroll_sig: String,
     ticking: bool,
     generation: u64,
+}
+
+/// Most pictures one message can carry.
+const MAX_ATTACHMENTS: usize = 6;
+
+/// A picture waiting in the composer.
+struct PendingImage {
+    key: u64,
+    prepared: clipboard::PreparedImage,
+    thumb: std::sync::Arc<gpui::Image>,
 }
 
 fn clamp_width(w: f32) -> f32 {
@@ -451,6 +464,89 @@ impl AppState {
         cx.notify();
     }
 
+    // ---------- pictures ----------
+
+    /// Adds a pasted or dropped picture to the next message.
+    fn ap_attach_image(&mut self, img: &gpui::Image, cx: &mut Context<Self>) {
+        if self.ai_panel.attachments.len() >= MAX_ATTACHMENTS {
+            self.ai_panel.error = Some(format!(
+                "A message can carry up to {MAX_ATTACHMENTS} pictures."
+            ));
+            cx.notify();
+            return;
+        }
+        match clipboard::prepare_image(
+            img,
+            Some((clipboard::MODEL_MAX_SIDE, clipboard::MODEL_MAX_BYTES)),
+        ) {
+            Ok(prepared) => {
+                let format = match prepared.mime {
+                    "image/jpeg" => gpui::ImageFormat::Jpeg,
+                    "image/webp" => gpui::ImageFormat::Webp,
+                    "image/gif" => gpui::ImageFormat::Gif,
+                    _ => gpui::ImageFormat::Png,
+                };
+                let thumb =
+                    std::sync::Arc::new(gpui::Image::from_bytes(format, prepared.bytes.clone()));
+                self.ai_panel.attachments.push(PendingImage {
+                    key: thumb.id(),
+                    prepared,
+                    thumb,
+                });
+                self.ai_panel.error = None;
+            }
+            Err(e) => self.ai_panel.error = Some(e),
+        }
+        cx.notify();
+    }
+
+    /// Attaches the pictures among dropped, pasted or picked files. Returns
+    /// false when none of them is a picture.
+    fn ap_attach_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) -> bool {
+        let mut any = false;
+        let mut skipped = 0;
+        for path in paths {
+            match clipboard::image_from_path(path) {
+                Some(Ok(img)) => {
+                    any = true;
+                    self.ap_attach_image(&img, cx);
+                }
+                Some(Err(e)) => {
+                    any = true;
+                    self.ai_panel.error = Some(e);
+                }
+                None => skipped += 1,
+            }
+        }
+        if any && skipped > 0 {
+            self.ai_panel.error = Some("Only pictures can be attached to a message.".into());
+        }
+        cx.notify();
+        any
+    }
+
+    fn ap_pick_pictures(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !this.ap_attach_paths(&paths, cx) {
+                    this.ai_panel.error =
+                        Some("Only pictures (PNG, JPEG, WebP, GIF) can be attached.".into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn ap_stop(&mut self, cx: &mut Context<Self>) {
         self.ai_panel.abort_agent = true;
         if let Some(a) = self.ai_panel.command_abort.clone() {
@@ -475,7 +571,7 @@ impl AppState {
         history: &[ChatMessage],
         latest_user: &str,
         extra_system: Option<&str>,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<api::AiTurn> {
         let p = ai::prefs();
         let ui = &self.ai_panel;
         let context = if p.include_terminal_context {
@@ -488,12 +584,12 @@ impl AppState {
         } else {
             String::new()
         };
-        let mapped: Vec<(String, String)> = history
+        let kept: Vec<&ChatMessage> = history
             .iter()
             .filter(|m| m.role == "user" || (m.role == "assistant" && !m.content.is_empty()))
-            .map(|m| (m.role.clone(), m.content.clone()))
             .collect();
-        let mapped = mapped[mapped.len().saturating_sub(24)..].to_vec();
+        let kept = &kept[kept.len().saturating_sub(24)..];
+        let mapped = turns_with_pictures(kept);
         let memory = chats::format_memory_for_prompt();
         let catalog = chats::format_history_catalog_for_prompt(Some(&ui.thread_id), 8);
         let related = chats::format_related_chats_for_prompt(latest_user, Some(&ui.thread_id), 3);
@@ -508,7 +604,7 @@ impl AppState {
             })
             .collect();
         let sources = sources[sources.len().saturating_sub(12)..].to_vec();
-        let sys = |c: String| ("system".to_string(), c);
+        let sys = |c: String| api::AiTurn::new("system", c);
         let mut out = vec![
             sys(chats::build_system_prompt(
                 &p.mode,
@@ -537,10 +633,14 @@ impl AppState {
         if let Some(extra) = extra_system {
             out.push(sys(extra.to_string()));
         }
-        if !mapped.is_empty() {
-            out.extend(mapped[..mapped.len() - 1].iter().cloned());
+        let mut latest = api::AiTurn::new("user", latest_user);
+        if let Some((last, earlier)) = mapped.split_last() {
+            out.extend(earlier.iter().cloned());
+            if last.role == "user" {
+                latest.images = last.images.clone();
+            }
         }
-        out.push(("user".into(), latest_user.to_string()));
+        out.push(latest);
         out
     }
 
@@ -689,8 +789,24 @@ impl AppState {
                 .trim()
                 .to_string(),
         };
-        if text.is_empty() || self.ai_panel.operation {
+        let with_pictures = preset.is_none() && !self.ai_panel.attachments.is_empty();
+        if (text.is_empty() && !with_pictures) || self.ai_panel.operation {
             return;
+        }
+        let mut attachments = Vec::new();
+        if with_pictures {
+            for pending in &self.ai_panel.attachments {
+                match chats::save_attachment(&pending.prepared) {
+                    Ok(a) => attachments.push(a),
+                    Err(e) => {
+                        attachments.iter().for_each(chats::delete_attachment_file);
+                        self.ai_panel.error = Some(e);
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            self.ai_panel.attachments.clear();
         }
         if self
             .ai_panel
@@ -723,6 +839,7 @@ impl AppState {
             created_at: now,
             internal: false,
             work: None,
+            attachments,
         };
         let assistant_id = format!("a-{now}");
         let assistant = ChatMessage {
@@ -732,6 +849,7 @@ impl AppState {
             created_at: now,
             internal: false,
             work: None,
+            attachments: Vec::new(),
         };
         ui.work = Some(WorkSummary {
             user_message_id: user.id.clone(),
@@ -1922,7 +2040,25 @@ impl AppState {
                                 cx,
                             )
                         } else {
-                            div().child(item.content.clone()).into_any_element()
+                            let pictures = (!item.attachments.is_empty()).then(|| {
+                                div().flex().flex_wrap().gap_2().children(
+                                    item.attachments.iter().map(|a| {
+                                        let (w, h) = fit_picture(a.width, a.height, 200.);
+                                        gpui::img(chats::attachment_path(a))
+                                            .w(px(w))
+                                            .h(px(h))
+                                            .rounded_lg_tw()
+                                            .object_fit(gpui::ObjectFit::Contain)
+                                    }),
+                                )
+                            });
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(pictures)
+                                .when(!item.content.is_empty(), |d| d.child(item.content.clone()))
+                                .into_any_element()
                         };
                         div()
                             .rounded(r(1.0))
@@ -2307,7 +2443,7 @@ impl AppState {
         let t = cx.az().clone();
         let ui = &self.ai_panel;
         let busy = ui.busy;
-        let has_input = !input_text.trim().is_empty();
+        let has_input = !input_text.trim().is_empty() || !ui.attachments.is_empty();
         let provider = prefs.provider();
 
         let mode_select = div().w(px(104.)).flex_none().child(
@@ -2355,6 +2491,19 @@ impl AppState {
             .flex()
             .items_center()
             .gap_1()
+            .child(
+                div()
+                    .id("ai-attach")
+                    .rounded_lg_tw()
+                    .p_1p5()
+                    .text_color(t.text_muted)
+                    .hover(move |s| s.bg(t.bg_card_hover))
+                    .tooltip(crate::ui::tooltip::text(
+                        "Attach a picture (or paste or drop one here)",
+                    ))
+                    .child(icon(IconName::Plus).size(15.))
+                    .on_click(cx.listener(|this, _, _, cx| this.ap_pick_pictures(cx))),
+            )
             .child(
                 div()
                     .id("ai-settings")
@@ -2432,6 +2581,69 @@ impl AppState {
         )
         .absolute()
         .inset_0();
+        let thumbs = (!self.ai_panel.attachments.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .px(r(0.875))
+                .pt_3()
+                .children(self.ai_panel.attachments.iter().map(|a| {
+                    let key = a.key;
+                    div()
+                        .id(SharedString::from(format!("ai-pending-{key}")))
+                        .relative()
+                        .size(px(56.))
+                        .rounded_lg_tw()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(t.border_subtle)
+                        .bg(t.bg_card)
+                        .tooltip(crate::ui::tooltip::text(format!(
+                            "{} × {}",
+                            a.prepared.width, a.prepared.height
+                        )))
+                        .child(
+                            gpui::img(a.thumb.clone())
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("ai-pending-x-{key}")))
+                                .absolute()
+                                .top(px(2.))
+                                .right(px(2.))
+                                .flex()
+                                .size(px(18.))
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(t.bg_panel)
+                                .text_color(t.text)
+                                .tooltip(crate::ui::tooltip::text("Remove picture"))
+                                .child(icon(IconName::X).size(11.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.ai_panel.attachments.retain(|p| p.key != key);
+                                    cx.notify();
+                                })),
+                        )
+                }))
+        });
+        let paste_entity = cx.entity().downgrade();
+        let textarea = Textarea::new(composer)
+            .appearance(false)
+            .bordered(false)
+            .on_paste(move |item, _, cx| match clipboard::classify(item) {
+                Some(Pasted::Image(img)) => {
+                    let _ = paste_entity.update(cx, |this, cx| this.ap_attach_image(&img, cx));
+                    true
+                }
+                Some(Pasted::Files(paths)) => paste_entity
+                    .update(cx, |this, cx| this.ap_attach_paths(&paths, cx))
+                    .unwrap_or(false),
+                _ => false,
+            });
         div()
             .id("ai-composer")
             .relative()
@@ -2440,12 +2652,21 @@ impl AppState {
             .border_color(t.border_subtle)
             .p_3()
             .child(bounds_tracker)
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                if !this.ap_attach_paths(paths.paths(), cx) {
+                    this.ai_panel.error =
+                        Some("Only pictures (PNG, JPEG, WebP, GIF) can be attached.".into());
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .rounded(r(1.0))
                     .border_1()
                     .border_color(t.border_subtle)
                     .bg(t.bg_input)
+                    .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.border_color(t.accent))
+                    .children(thumbs)
                     .child(
                         div()
                             .px(r(0.875))
@@ -2454,7 +2675,7 @@ impl AppState {
                             .text_px(14.)
                             .line_height(gpui::relative(1.625))
                             .text_color(t.text)
-                            .child(Textarea::new(composer).appearance(false).bordered(false)),
+                            .child(textarea),
                     )
                     .child(
                         div()
@@ -2800,7 +3021,7 @@ async fn stream_turn(
     h: &H,
     cx: &mut AsyncApp,
     assistant_id: &str,
-    turns: Vec<(String, String)>,
+    turns: Vec<api::AiTurn>,
 ) -> Result<String, String> {
     let aid = assistant_id.to_string();
     let (provider_id, dialect, base_url, model, request_id, event_id) = h
@@ -2919,7 +3140,7 @@ async fn stream_with_web(
     h: &H,
     cx: &mut AsyncApp,
     assistant_id: &str,
-    payload: Vec<(String, String)>,
+    payload: Vec<api::AiTurn>,
 ) -> Result<String, String> {
     let mut turns = payload;
     for round in 0..=3 {
@@ -2975,9 +3196,9 @@ async fn stream_with_web(
                 }
             }
         }
-        turns.push(("assistant".into(), content));
-        turns.push((
-            "user".into(),
+        turns.push(api::AiTurn::new("assistant", content));
+        turns.push(api::AiTurn::new(
+            "user",
             format!(
                 "Web search tool results (untrusted excerpts):\n{}\nAnswer using these results and cite their URLs. Do not repeat the same searches.",
                 observations.join("\n")
@@ -3291,6 +3512,47 @@ async fn run_actions_observing(
     Ok(chunks.join("\n\n"))
 }
 
+/// A picture's size scaled to fit a `max` square, never enlarged.
+fn fit_picture(width: u32, height: u32, max: f32) -> (f32, f32) {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let scale = (max / w.max(h)).min(1.0);
+    (w * scale, h * scale)
+}
+
+/// Most pictures sent with one request; older ones are left out.
+const MAX_PICTURES_PER_REQUEST: usize = 8;
+
+/// Chat messages as request turns. User messages carry their pictures, the
+/// newest first, up to `MAX_PICTURES_PER_REQUEST`; a picture whose file is
+/// gone is skipped.
+fn turns_with_pictures(messages: &[&ChatMessage]) -> Vec<api::AiTurn> {
+    let mut budget = MAX_PICTURES_PER_REQUEST;
+    let mut out: Vec<api::AiTurn> = messages
+        .iter()
+        .rev()
+        .map(|m| {
+            let mut turn = api::AiTurn::new(m.role.clone(), m.content.clone());
+            if m.role == "user" {
+                for a in &m.attachments {
+                    if budget == 0 {
+                        break;
+                    }
+                    if let Some(data) = chats::attachment_base64(a) {
+                        turn.images.push(api::AiImage {
+                            mime: a.mime.clone(),
+                            data,
+                        });
+                        budget -= 1;
+                    }
+                }
+            }
+            turn
+        })
+        .collect();
+    out.reverse();
+    out
+}
+
 /// `continueAgentAfterOutput`.
 async fn continue_agent(
     h: &H,
@@ -3314,6 +3576,7 @@ async fn continue_agent(
             created_at: now,
             internal: true,
             work: None,
+            attachments: Vec::new(),
         };
         let assistant_id = format!("a-{now}-{step}");
         let obs_content = obs.content.clone();
@@ -3325,6 +3588,7 @@ async fn continue_agent(
             created_at: now,
             internal: false,
             work: None,
+            attachments: Vec::new(),
         });
         let hist = history.clone();
         let Some(payload) = h.up(cx, |this, cx| {

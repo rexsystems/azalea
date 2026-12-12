@@ -99,6 +99,24 @@ pub struct ChatMessage {
     pub internal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<WorkSummary>,
+    /// Pictures the user attached to this message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ChatAttachment>,
+}
+
+/// A picture attached to a chat message. The bytes are kept in a file in the
+/// app data directory (`ai-attachments/<file>`), not in the chat list.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAttachment {
+    pub id: String,
+    pub mime: String,
+    /// File name inside the attachments folder.
+    pub file: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -219,7 +237,11 @@ fn load_all_threads() -> Vec<ChatThread> {
 
 fn save_all_threads(mut list: Vec<ChatThread>) -> Result<(), String> {
     list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    list.truncate(MAX_THREADS);
+    if list.len() > MAX_THREADS {
+        for dropped in list.drain(MAX_THREADS..) {
+            delete_thread_attachments(&dropped);
+        }
+    }
     let raw = serde_json::to_string(&list).map_err(|e| e.to_string())?;
     kv::set(CHATS_KEY, raw);
     Ok(())
@@ -248,12 +270,65 @@ pub fn save_thread(thread: &ChatThread) -> Result<(), String> {
 }
 
 pub fn delete_thread(id: &str) {
-    let _ = save_all_threads(
-        load_all_threads()
-            .into_iter()
-            .filter(|t| t.id != id)
-            .collect(),
-    );
+    let (gone, kept): (Vec<ChatThread>, Vec<ChatThread>) =
+        load_all_threads().into_iter().partition(|t| t.id == id);
+    let _ = save_all_threads(kept);
+    for thread in &gone {
+        delete_thread_attachments(thread);
+    }
+}
+
+// ---------- attachments ----------
+
+fn attachments_dir() -> std::path::PathBuf {
+    kv::data_dir().join("ai-attachments")
+}
+
+/// Where an attachment's bytes are kept.
+pub fn attachment_path(a: &ChatAttachment) -> std::path::PathBuf {
+    // `file` comes from our own store, but never let it leave the folder.
+    let name = std::path::Path::new(&a.file)
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    attachments_dir().join(name)
+}
+
+/// Saves a picture for a message about to be sent.
+pub fn save_attachment(img: &crate::clipboard::PreparedImage) -> Result<ChatAttachment, String> {
+    let dir = attachments_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save the picture: {e}"))?;
+    let id = format!("img-{}-{}", now_ms(), rand_base36(6));
+    let file = format!("{id}.{}", img.ext);
+    std::fs::write(dir.join(&file), &img.bytes)
+        .map_err(|e| format!("Couldn't save the picture: {e}"))?;
+    Ok(ChatAttachment {
+        id,
+        mime: img.mime.to_string(),
+        file,
+        width: img.width,
+        height: img.height,
+    })
+}
+
+/// Reads an attachment back as base64 for a chat request. None when the
+/// file is gone.
+pub fn attachment_base64(a: &ChatAttachment) -> Option<String> {
+    use base64::Engine as _;
+    let bytes = std::fs::read(attachment_path(a)).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+pub fn delete_attachment_file(a: &ChatAttachment) {
+    let _ = std::fs::remove_file(attachment_path(a));
+}
+
+fn delete_thread_attachments(thread: &ChatThread) {
+    for message in &thread.messages {
+        for a in &message.attachments {
+            delete_attachment_file(a);
+        }
+    }
 }
 
 fn rand_base36(len: usize) -> String {
@@ -917,5 +992,25 @@ mod tests {
             "Model not found"
         );
         assert_eq!(format_work_duration(65_000), "1m 5s");
+    }
+
+    #[test]
+    fn messages_without_pictures_keep_their_old_shape() {
+        let old = r#"{"id":"u-1","role":"user","content":"hi","createdAt":1}"#;
+        let m: ChatMessage = serde_json::from_str(old).unwrap();
+        assert!(m.attachments.is_empty());
+        assert!(!serde_json::to_string(&m).unwrap().contains("attachments"));
+    }
+
+    #[test]
+    fn attachment_paths_stay_in_their_folder() {
+        let a = ChatAttachment {
+            id: "x".into(),
+            mime: "image/png".into(),
+            file: "../../etc/passwd".into(),
+            width: 1,
+            height: 1,
+        };
+        assert_eq!(attachment_path(&a), attachments_dir().join("passwd"));
     }
 }
