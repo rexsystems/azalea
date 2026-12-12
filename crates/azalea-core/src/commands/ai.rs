@@ -25,6 +25,58 @@ pub struct AiCancelMap {
 pub struct AiChatMessage {
     pub role: String,
     pub content: String,
+    /// Pictures sent with a user message, for models that take images.
+    #[serde(default)]
+    pub images: Vec<AiChatImage>,
+}
+
+/// One picture in a chat message: its MIME type and the bytes in base64.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChatImage {
+    pub mime: String,
+    pub data: String,
+}
+
+/// The OpenAI `content` of a message: a plain string, or text and image
+/// parts when it carries pictures.
+fn openai_content(message: &AiChatMessage) -> Value {
+    if message.images.is_empty() {
+        return json!(message.content);
+    }
+    let mut parts = Vec::new();
+    if !message.content.is_empty() {
+        parts.push(json!({"type": "text", "text": message.content}));
+    }
+    for image in &message.images {
+        parts.push(json!({
+            "type": "image_url",
+            "image_url": {"url": format!("data:{};base64,{}", image.mime, image.data)},
+        }));
+    }
+    json!(parts)
+}
+
+/// The Anthropic `content` of a message: pictures first, then the text,
+/// as Anthropic's docs suggest.
+fn anthropic_content(message: &AiChatMessage) -> Value {
+    if message.images.is_empty() {
+        return json!(message.content);
+    }
+    let mut blocks: Vec<Value> = message
+        .images
+        .iter()
+        .map(|image| {
+            json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": image.mime, "data": image.data},
+            })
+        })
+        .collect();
+    if !message.content.is_empty() {
+        blocks.push(json!({"type": "text", "text": message.content}));
+    }
+    json!(blocks)
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,10 +155,12 @@ pub fn run_voice_chat(app: &AppHandle, question: &str) -> String {
             AiChatMessage {
                 role: "system".into(),
                 content: "You are Azalea's spoken assistant. Answer in at most two short sentences. No markdown, lists, or code fences. Plain speech only.".into(),
+                images: Vec::new(),
             },
             AiChatMessage {
                 role: "user".into(),
                 content: question,
+                images: Vec::new(),
             },
         ],
     };
@@ -801,6 +855,14 @@ fn validate_chat(base: &str, input: &AiChatInput) -> Result<(), String> {
     if input.messages.is_empty() {
         return Err("No messages".into());
     }
+    // The Azalea server only relays text messages.
+    if input.provider_id == "selfhost_server" && input.messages.iter().any(|m| !m.images.is_empty())
+    {
+        return Err(
+            "Your Azalea server's AI takes text only. Remove the picture or pick another provider."
+                .into(),
+        );
+    }
     Ok(())
 }
 
@@ -849,7 +911,7 @@ async fn chat_openai(
         "model": model,
         "messages": messages.iter().map(|m| json!({
             "role": m.role,
-            "content": m.content,
+            "content": openai_content(m),
         })).collect::<Vec<_>>(),
     });
 
@@ -895,7 +957,7 @@ async fn stream_openai(
         "stream": true,
         "messages": messages.iter().map(|m| json!({
             "role": m.role,
-            "content": m.content,
+            "content": openai_content(m),
         })).collect::<Vec<_>>(),
     });
 
@@ -1096,7 +1158,7 @@ fn split_anthropic_messages(messages: &[AiChatMessage]) -> Result<(String, Vec<V
         };
         api_messages.push(json!({
             "role": mapped,
-            "content": message.content,
+            "content": anthropic_content(message),
         }));
     }
     if api_messages.is_empty() {
@@ -1137,6 +1199,60 @@ fn format_http_error(status: u16, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn message(role: &str, content: &str, images: usize) -> AiChatMessage {
+        AiChatMessage {
+            role: role.into(),
+            content: content.into(),
+            images: (0..images)
+                .map(|i| AiChatImage {
+                    mime: "image/png".into(),
+                    data: format!("AAA{i}"),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn text_only_messages_stay_plain_strings() {
+        let m = message("user", "hi", 0);
+        assert_eq!(openai_content(&m), json!("hi"));
+        assert_eq!(anthropic_content(&m), json!("hi"));
+    }
+
+    #[test]
+    fn images_become_openai_parts() {
+        let m = message("user", "what is this", 2);
+        assert_eq!(
+            openai_content(&m),
+            json!([
+                {"type": "text", "text": "what is this"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA0"}},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA1"}},
+            ])
+        );
+    }
+
+    #[test]
+    fn images_become_anthropic_blocks_before_text() {
+        let (_, messages) =
+            split_anthropic_messages(&[message("system", "be brief", 0), message("user", "", 1)])
+                .unwrap();
+        assert_eq!(
+            messages[0]["content"],
+            json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAA0"}}])
+        );
+    }
+
+    #[test]
+    fn chat_input_without_images_still_parses() {
+        let input: AiChatInput = serde_json::from_value(json!({
+            "providerId": "openai", "dialect": "openai", "baseUrl": "x", "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+        }))
+        .unwrap();
+        assert!(input.messages[0].images.is_empty());
+    }
 
     #[test]
     fn search_results_normalize_providers_and_reject_unsafe_urls() {

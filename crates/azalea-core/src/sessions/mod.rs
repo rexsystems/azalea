@@ -8,7 +8,7 @@ pub mod socks;
 pub use local::{init_local_terminal_manager, SharedLocalTerminalManager};
 pub use manager::{
     cancel_sftp_transfer, init_session_manager, install_authorized_key, resolve_auth_prompt,
-    resolve_host_key_prompt, sftp_download_file, sftp_list_dir, sftp_read_text_file,
-    sftp_upload_file, sftp_write_text_file, start_port_forward, take_pending_mismatch,
-    SharedSshSessionManager,
+    resolve_host_key_prompt, sftp_download_file, sftp_list_dir, sftp_paste_dir,
+    sftp_read_text_file, sftp_upload_file, sftp_write_bytes, sftp_write_text_file,
+    start_port_forward, take_pending_mismatch, SharedSshSessionManager,
 };

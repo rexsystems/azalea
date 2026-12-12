@@ -1247,6 +1247,74 @@ pub async fn sftp_read_text_file(
     String::from_utf8(buf).map_err(|_| anyhow::anyhow!("File is not valid UTF-8 text"))
 }
 
+/// Where pasted pictures and files go on the server, under the home
+/// directory, so they never land in the project the shell is in.
+pub const PASTE_DIR: &str = ".cache/azalea/pastes";
+
+/// Makes the paste folder on the server (private to the user) and returns
+/// its absolute path.
+pub async fn sftp_paste_dir(
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+) -> anyhow::Result<String> {
+    let result = async {
+        let sftp = open_sftp(manager, session_id).await?;
+        let home = sftp.canonicalize(".").await?;
+        let mut dir = home.trim_end_matches('/').to_string();
+        let parts: Vec<&str> = PASTE_DIR.split('/').collect();
+        for (i, part) in parts.iter().enumerate() {
+            dir = join_remote_path(&dir, part);
+            if !sftp.try_exists(dir.clone()).await.unwrap_or(false) {
+                ensure_remote_dir(&sftp, &dir).await?;
+                if i == parts.len() - 1 {
+                    let mut attrs = russh_sftp::protocol::FileAttributes::empty();
+                    attrs.permissions = Some(0o700);
+                    let _ = sftp.set_metadata(dir.clone(), attrs).await;
+                }
+            }
+        }
+        Ok::<String, anyhow::Error>(dir)
+    }
+    .await;
+    if result.is_err() {
+        manager.lock().await.clear_sftp(session_id);
+    }
+    result
+}
+
+/// Writes `bytes` to a new remote file readable only by the user.
+pub async fn sftp_write_bytes(
+    manager: &SharedSshSessionManager,
+    session_id: &str,
+    remote_path: &str,
+    bytes: &[u8],
+    private: bool,
+) -> anyhow::Result<u64> {
+    use russh_sftp::protocol::{FileAttributes, OpenFlags};
+    use tokio::io::AsyncWriteExt;
+
+    let sftp = open_sftp(manager, session_id).await?;
+    let mut attrs = FileAttributes::empty();
+    if private {
+        attrs.permissions = Some(0o600);
+    }
+    // Never replace a file that is already there.
+    let mut remote = sftp
+        .open_with_flags_and_attributes(
+            remote_path,
+            OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+            attrs.clone(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("Couldn't create {remote_path}: {e}"))?;
+    remote.write_all(bytes).await?;
+    remote.shutdown().await?;
+    if private {
+        let _ = sftp.set_metadata(remote_path.to_string(), attrs).await;
+    }
+    Ok(bytes.len() as u64)
+}
+
 pub async fn sftp_write_text_file(
     manager: &SharedSshSessionManager,
     session_id: &str,

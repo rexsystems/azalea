@@ -5,8 +5,8 @@ use crate::host::AppHandle;
 
 use crate::models::{SftpListInput, SftpListResult};
 use crate::sessions::{
-    cancel_sftp_transfer, sftp_download_file, sftp_list_dir, sftp_read_text_file, sftp_upload_file,
-    sftp_write_text_file, SharedSshSessionManager,
+    cancel_sftp_transfer, sftp_download_file, sftp_list_dir, sftp_paste_dir, sftp_read_text_file,
+    sftp_upload_file, sftp_write_bytes, sftp_write_text_file, SharedSshSessionManager,
 };
 use crate::store::SharedDatabase;
 
@@ -90,6 +90,40 @@ pub async fn sftp_upload(
         sessions.inner(),
         &session_id,
         format!("Uploaded {local_path} to {remote_path}"),
+        &result,
+    )
+    .await;
+    result
+}
+
+/// The server folder pasted pictures and files go to (made if missing).
+pub async fn sftp_paste_folder(
+    sessions: crate::host::State<'_, SharedSshSessionManager>,
+    session_id: String,
+) -> Result<String, String> {
+    sftp_paste_dir(sessions.inner(), &session_id)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// Saves bytes from the clipboard (a pasted picture) as a new remote file.
+/// It never replaces a file; `private` makes it readable by its owner only.
+pub async fn sftp_save_bytes(
+    db: crate::host::State<'_, SharedDatabase>,
+    sessions: crate::host::State<'_, SharedSshSessionManager>,
+    session_id: String,
+    remote_path: String,
+    bytes: Vec<u8>,
+    private: bool,
+) -> Result<u64, String> {
+    let result = sftp_write_bytes(sessions.inner(), &session_id, &remote_path, &bytes, private)
+        .await
+        .map_err(|err| err.to_string());
+    crate::activity::record_file(
+        &db,
+        sessions.inner(),
+        &session_id,
+        format!("Pasted a picture as {remote_path}"),
         &result,
     )
     .await;
