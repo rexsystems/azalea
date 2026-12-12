@@ -71,11 +71,24 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
     let show_sessions = !p.sessions.is_empty() && p.on_select_session.is_some();
     let total = if show_sessions { p.sessions.len() } else { 0 } + p.hosts.len();
     let searchable = total >= SEARCH_THRESHOLD;
+    // useDialogFocus: the dialog takes the keyboard while it is open, so
+    // arrows, Enter and Escape reach it and nothing types into the terminal
+    // underneath.
+    let panel_focus = window
+        .use_keyed_state(
+            ElementId::Name(format!("{}-focus", p.id).into()),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone();
     if !*opened.read(cx) {
         opened.update(cx, |o, _| *o = true);
         if searchable {
             let h = query_state.read(cx).focus_handle(cx);
             window.focus(&h, cx);
+        } else {
+            window.focus(&panel_focus, cx);
         }
     }
     let q = value(&query_state, cx).trim().to_lowercase();
@@ -440,33 +453,36 @@ pub fn select_host_dialog(p: SelectHostProps, window: &mut Window, cx: &mut App)
     let key_entries = entries.clone();
     let key_choose = choose.clone();
     let key_cancel = p.on_cancel.clone();
-    let panel = panel.capture_key_down(move |ev: &KeyDownEvent, window, cx| {
-        let len = key_entries.len();
-        match ev.keystroke.key.as_str() {
-            "down" | "up" if len > 0 => {
-                cx.stop_propagation();
-                let delta: isize = if ev.keystroke.key == "down" { 1 } else { -1 };
-                keys_state.update(cx, |a, cx| {
-                    *a = ((*a as isize + delta + len as isize) % len as isize) as usize;
-                    cx.notify();
-                });
-            }
-            "enter" => {
-                cx.stop_propagation();
-                let i = *keys_state.read(cx);
-                if let Some(e) = key_entries.get(i) {
-                    key_choose(e, window, cx);
+    let panel =
+        panel
+            .track_focus(&panel_focus)
+            .capture_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let len = key_entries.len();
+                match ev.keystroke.key.as_str() {
+                    "down" | "up" if len > 0 => {
+                        cx.stop_propagation();
+                        let delta: isize = if ev.keystroke.key == "down" { 1 } else { -1 };
+                        keys_state.update(cx, |a, cx| {
+                            *a = ((*a as isize + delta + len as isize) % len as isize) as usize;
+                            cx.notify();
+                        });
+                    }
+                    "enter" => {
+                        cx.stop_propagation();
+                        let i = *keys_state.read(cx);
+                        if let Some(e) = key_entries.get(i) {
+                            key_choose(e, window, cx);
+                        }
+                    }
+                    "escape" => {
+                        cx.stop_propagation();
+                        if !busy {
+                            key_cancel(window, cx);
+                        }
+                    }
+                    _ => {}
                 }
-            }
-            "escape" => {
-                cx.stop_propagation();
-                if !busy {
-                    key_cancel(window, cx);
-                }
-            }
-            _ => {}
-        }
-    });
+            });
 
     let dismiss = p.on_cancel.clone();
     backdrop(
