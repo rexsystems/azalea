@@ -381,6 +381,10 @@ fn format_host_aliases(value: &str) -> Option<String> {
 }
 
 fn parse_config_hosts(config: &str) -> Vec<SshDirHostCandidate> {
+    // Azalea's own managed block mirrors saved hosts; offering those back for
+    // import would only make duplicates.
+    let config = crate::openssh::config::strip_block(config);
+    let config = config.as_str();
     let mut out = Vec::new();
     let mut current_name: Option<String> = None;
     let mut current_hostname: Option<String> = None;
@@ -1039,5 +1043,18 @@ mod tests {
         // Not saved: kept as hops, with the alias resolved.
         let unsaved = resolve_config_jump("jump", &aliases, std::slice::from_ref(&app), &app.id);
         assert_eq!(unsaved.proxy_jump.as_deref(), Some("ops@bastion.example"));
+    }
+
+    #[test]
+    fn azalea_managed_block_is_not_offered_for_import() {
+        let config = format!(
+            "{}\nHost web-jump1\n  HostName gw.example\n\nHost web\n  HostName 10.0.0.1\n  \
+             ProxyJump web-jump1\n\nHost *\n{}\nHost mine\n  HostName mine.example\n",
+            crate::openssh::config::BLOCK_BEGIN,
+            crate::openssh::config::BLOCK_END
+        );
+        let hosts = parse_config_hosts(&config);
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0].name, "mine");
     }
 }

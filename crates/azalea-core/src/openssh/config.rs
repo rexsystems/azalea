@@ -15,9 +15,12 @@ pub struct RenderedHost<'a> {
     pub host: &'a Host,
     /// `IdentityFile` target; the private half stays in Azalea and signs through the agent.
     pub public_key_file: Option<String>,
-    /// `ProxyJump` value: the alias of a saved jump host, or the host's own
-    /// `user@host:port` hops.
+    /// `ProxyJump` value: the alias of a saved jump host, or the aliases of
+    /// the host's own typed hops (see `hops`).
     pub proxy_jump: Option<String>,
+    /// Typed `user@host:port` hops, each written as its own alias so plain
+    /// `ssh` signs in to them with the host's key, as Azalea does.
+    pub hops: Vec<(String, crate::sessions::connect::JumpSpec)>,
 }
 
 /// Host values come from sync, so anything that could start a new ssh_config
@@ -69,6 +72,7 @@ pub fn plan_hosts<'a>(
             host,
             public_key_file: host.key_id.as_deref().and_then(&mut public_key_file),
             proxy_jump: None,
+            hops: Vec::new(),
         });
     }
     // Second pass: jump hosts point at aliases, so every alias must exist first.
@@ -78,19 +82,43 @@ pub fn plan_hosts<'a>(
         .collect();
     for entry in &mut out {
         let options = &entry.host.options;
-        entry.proxy_jump = match options.jump_host_id.as_deref() {
-            Some(id) => aliases.get(id).cloned(),
-            None => options
-                .proxy_jump
-                .as_deref()
-                .filter(|spec| {
-                    safe_value(spec)
-                        && crate::sessions::connect::parse_proxy_jump(spec, "root").is_ok()
-                })
-                .map(str::to_string),
+        if let Some(id) = options.jump_host_id.as_deref() {
+            entry.proxy_jump = aliases.get(id).cloned();
+            continue;
+        }
+        let Some(hops) = options
+            .proxy_jump
+            .as_deref()
+            .filter(|spec| safe_value(spec))
+            .and_then(|spec| {
+                crate::sessions::connect::parse_proxy_jump(spec, &entry.host.username).ok()
+            })
+        else {
+            continue;
         };
+        let mut names = Vec::new();
+        for (i, hop) in hops.into_iter().enumerate() {
+            let base = format!("{}-jump{}", entry.alias, i + 1);
+            let mut alias = base.clone();
+            let mut n = 2;
+            while !used.insert(alias.clone()) {
+                alias = format!("{base}-{n}");
+                n += 1;
+            }
+            names.push(alias.clone());
+            entry.hops.push((alias, hop));
+        }
+        entry.proxy_jump = Some(names.join(","));
     }
     out
+}
+
+fn push_identity(block: &mut String, key_file: Option<&String>, agent_socket: Option<&str>) {
+    if let (Some(key_file), Some(socket)) = (key_file, agent_socket) {
+        block.push_str(&format!("  IdentityAgent \"{socket}\"\n"));
+        block.push_str(&format!("  IdentityFile \"{key_file}\"\n"));
+        block.push_str("  IdentitiesOnly yes\n");
+    }
 }
 
 pub fn render_block(hosts: &[RenderedHost<'_>], agent_socket: Option<&str>) -> String {
@@ -99,6 +127,15 @@ pub fn render_block(hosts: &[RenderedHost<'_>], agent_socket: Option<&str>) -> S
     block.push_str("\n# Written by Azalea. Edits inside this block are overwritten.\n");
     for entry in hosts {
         let host = entry.host;
+        for (alias, hop) in &entry.hops {
+            block.push_str(&format!("\nHost {alias}\n"));
+            block.push_str(&format!("  HostName {}\n", hop.host));
+            if hop.port != 22 {
+                block.push_str(&format!("  Port {}\n", hop.port));
+            }
+            block.push_str(&format!("  User {}\n", hop.user));
+            push_identity(&mut block, entry.public_key_file.as_ref(), agent_socket);
+        }
         block.push_str(&format!("\nHost {}\n", entry.alias));
         block.push_str(&format!("  HostName {}\n", host.hostname));
         if host.port != 22 {
@@ -108,11 +145,7 @@ pub fn render_block(hosts: &[RenderedHost<'_>], agent_socket: Option<&str>) -> S
         if let Some(jump) = &entry.proxy_jump {
             block.push_str(&format!("  ProxyJump {jump}\n"));
         }
-        if let (Some(key_file), Some(socket)) = (&entry.public_key_file, agent_socket) {
-            block.push_str(&format!("  IdentityAgent \"{socket}\"\n"));
-            block.push_str(&format!("  IdentityFile \"{key_file}\"\n"));
-            block.push_str("  IdentitiesOnly yes\n");
-        }
+        push_identity(&mut block, entry.public_key_file.as_ref(), agent_socket);
     }
     // Lines after the block were top-level; `Host *` keeps them applying to every host.
     block.push_str("\nHost *\n");
@@ -256,7 +289,9 @@ mod tests {
         let hosts = vec![bastion, app, edge, evil];
         let block = render_block(&plan_hosts(&hosts, |_| None), None);
         assert!(block.contains("Host app\n  HostName 10.1.0.5\n  User root\n  ProxyJump bastion\n"));
-        assert!(block.contains("  ProxyJump ops@gw.example:2222,inner\n"));
+        assert!(block.contains("  ProxyJump edge-jump1,edge-jump2\n"));
+        assert!(block.contains("Host edge-jump1\n  HostName gw.example\n  Port 2222\n  User ops\n"));
+        assert!(block.contains("Host edge-jump2\n  HostName inner\n  User root\n"));
         assert!(!block.contains("ProxyCommand"));
     }
 
