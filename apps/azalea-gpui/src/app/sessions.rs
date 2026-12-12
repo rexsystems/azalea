@@ -393,7 +393,11 @@ impl AppState {
         last_error: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.closing_tabs.contains(session_id) || self.reconnect_timers.contains_key(session_id)
+        // A late "disconnected" for a tab that was just closed must not
+        // start reconnecting a session nobody can see.
+        if self.closing_tabs.contains(session_id)
+            || self.reconnect_timers.contains_key(session_id)
+            || !self.tabs.iter().any(|t| t.id == session_id)
         {
             return;
         }
