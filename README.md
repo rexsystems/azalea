@@ -20,12 +20,15 @@ Browse the [full screenshot gallery](docs/screenshots/README.md) for desktop pag
 
 ## Features
 
-- **SSH terminal** - multi-tab sessions, search, clickable links, local shell
+- **SSH terminal** - native GPU-rendered terminal with multi-tab sessions, split view, search, clickable links and a local shell
 - **Saved workspaces** - save tab order, split pairs, and the active tab from Home; reopen as new sessions. Stored locally per account, without credentials or terminal output. Find workspaces in the existing `Ctrl+/` command menu.
 - **Hosts & groups** - password or key auth, reconnect, host key change warnings
 - **SSH keys** - generate ed25519 or import existing keys; secrets stay in the OS keychain
 - **SFTP** - browse, upload/download, drag-and-drop upload, edit remote text files
-- **Port forwarding** - manage and start local forwards from a session
+- **Jump hosts** - reach a server through one or more bastions, picked from your saved hosts or typed as `user@host:port` (comma-separated, like OpenSSH `ProxyJump`). `ProxyJump` is read when importing `~/.ssh/config` and written back when Azalea keeps that file in sync
+- **Port forwarding** - local (`-L`), remote (`-R`) and dynamic SOCKS 4/5 proxy (`-D`) forwards, managed and started from a session
+- **Session recording** - record any terminal tab, or every session of a host, as [asciicast v2](https://docs.asciinema.org/manual/asciicast/v2/) files, then play them back inside Azalea with pause, speed and idle gaps trimmed. The files are standard asciicast v2, so other players such as `asciinema play` can open them too
+- **Mosh** - turn on Mosh per host for sessions that survive roaming and sleep. Azalea starts `mosh-server` over SSH and runs the local `mosh-client`; if either is missing, or the host is behind a jump host, it says why and uses SSH instead
 - **Snippets** - save and run common commands
 - **Batch commands** - run a command or snippet on selected hosts or a group, with separate output, exit codes, timeout and cancellation. See [batch commands](docs/batch-commands.md)
 - **Import / export** - Azalea backups, OpenSSH `config`, and JSON host lists
@@ -40,84 +43,74 @@ Browse the [full screenshot gallery](docs/screenshots/README.md) for desktop pag
 
 ## Development
 
+The desktop app is a native Rust app built with [GPUI](https://www.gpui.rs/) (`apps/azalea-gpui`) on top of the shared backend in `crates/azalea-core`. See [GPUI_PORT_NOTES.md](GPUI_PORT_NOTES.md) for how it maps to the earlier Tauri app.
+
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 22+ (the desktop tests need it; CI uses 22)
-- [Rust](https://rustup.rs/) 1.89+
-- **Linux (Fedora / Nobara / RHEL):**
-  ```bash
-  sudo dnf install webkit2gtk4.1-devel openssl-devel dbus-devel curl wget squashfs-tools librsvg2-devel rpm-build alsa-lib-devel cmake clang-devel espeak-ng
-  ```
+- [Rust](https://rustup.rs/) stable, 1.100 or newer (`rustup update stable`)
 - **Linux (Debian / Ubuntu):**
   ```bash
-  sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libdbus-1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev cmake clang libclang-dev espeak-ng
+  sudo apt install build-essential pkg-config cmake clang libclang-dev libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev
   ```
-- **Windows:** [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with C++ workload, CMake and WebView2
-- **macOS:** Xcode command-line tools and CMake (`brew install cmake`)
+- **Linux (Fedora / Nobara / RHEL):**
+  ```bash
+  sudo dnf install gcc gcc-c++ pkgconf-pkg-config cmake clang clang-devel alsa-lib-devel dbus-devel fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel libX11-devel vulkan-loader-devel
+  ```
+- **Windows:** [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++ workload, and CMake
+- **macOS:** Xcode with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` if `xcrun -f metal` finds nothing), and CMake (`brew install cmake`)
+- **Optional:** `mosh` (for Mosh sessions) and `espeak-ng` (voice replies)
 
-### Setup
+### Run
 
 ```bash
 git clone https://github.com/rexsystems/azalea.git
 cd azalea
-npm install
-npm run dev
+cargo run -p azalea-gpui
 ```
 
-Sync server and web dashboard (optional, for working on sync):
+The app uses the same identifier as before (`me.rexsystems.azalea.desktop`), so it finds the same data folder, keychain entries and accounts.
+
+Sync server and web dashboard (optional, for working on sync; the dashboard needs [Node.js](https://nodejs.org/) 22+):
 
 ```bash
 cd services/azalea-server
 AZALEA_JWT_SECRET=dev-secret cargo run    # listens on 0.0.0.0:9482, data in ./data
 
 # second terminal, from the repo root
+npm install
 npm run dev:web                           # proxies /api to http://127.0.0.1:9482
 ```
 
 ### Test
 
-```bash
-# Desktop typecheck and lint, then the desktop, dashboard and release-script tests
-npm run typecheck
-npm run lint
-npm test
+The same checks CI runs on Linux, Windows and macOS:
 
-# Rust
-cd apps/desktop/src-tauri && cargo test
+```bash
+cargo fmt --all --check
+cargo clippy -p azalea-core -p azalea-gpui --all-targets -- -D warnings
+cargo test -p azalea-core -p azalea-gpui
+
+# Sync server
 cd services/azalea-server && cargo test
 ```
 
 ### Build
 
 ```bash
-# Local build (unsigned)
-npm run build
-
-# CI / signed release build
-npm run build:ci
-
-# Linux packages (deb + rpm + AppImage)
-npm run build:linux
-npm run build:rpm
-npm run build:deb
-
-# macOS DMG (run on a Mac)
-npm run build:macos
+cargo build -p azalea-gpui --release      # binary in target/release/azalea
 ```
 
-Pushes to `master` build **Windows**, **Linux** (deb / rpm / AppImage), and **macOS** (Apple Silicon + Intel) via GitHub Actions. Signed updater manifests are published as `latest.json`.
-
-Output lives under `apps/desktop/src-tauri/target/release/bundle/` (or `target/<triple>/release/bundle/` for cross-arch macOS). See [docs/updater.md](docs/updater.md).
+Installers are built by GitHub Actions. `release.yml` builds the release binary and packages it as **Windows** (NSIS, MSI), **Linux** (deb, rpm, AppImage) and **macOS** (Apple Silicon and Intel DMG), signed for the updater and listed in `latest.json`. Every push to `master` also builds unsigned test packages (`gpui.yml`). See [docs/updater.md](docs/updater.md).
 
 ## Project structure
 
 ```
 azalea/
-├── apps/desktop/              # Tauri 2 + React desktop app
-│   ├── src/                   # UI
-│   └── src-tauri/             # Rust (SSH, SFTP, SQLite, keychain, sync, AI, voice)
+├── apps/azalea-gpui/          # Desktop app (GPUI): UI, terminal, dialogs
+├── crates/azalea-core/        # Backend: SSH, SFTP, forwards, Mosh, recording, SQLite, keychain, sync, AI, voice
 ├── apps/azalea-server-web/    # Next.js dashboard for self-hosted servers
 ├── services/azalea-server/    # Self-hostable sync API (Rust + SQLite + Docker)
+├── apps/desktop/              # Earlier Tauri + React app (kept for reference, not shipped)
 ├── packages/shared/           # Shared TypeScript types
 └── docs/                      # Sync, self-host, updater, AI, voice, security
 ```
@@ -126,9 +119,8 @@ azalea/
 
 | Layer | Technology |
 |-------|------------|
-| Desktop shell | Tauri 2 |
-| UI | React, TypeScript, Tailwind CSS v4 |
-| Terminal | xterm.js |
+| Desktop UI | GPUI + gpui-component |
+| Terminal | alacritty_terminal |
 | SSH / SFTP | russh |
 | Storage | SQLite + OS keychain |
 | Sync | azalea-server (Rust) + client-side encryption |
@@ -153,9 +145,9 @@ azalea/
 - Private keys and host passwords live in the OS keychain (Secret Service, Keychain, Credential Manager). If no keychain is available, they are stored encrypted on disk instead of in plain text
 - Unknown server keys require confirmation on first connect, and key changes must be approved before the saved fingerprint is replaced
 - Cloud vault is encrypted client-side (Argon2id + AES-256-GCM) before upload
-- The webview runs under a restrictive CSP and cannot read or write arbitrary files
 - Optional anonymous telemetry (off by default): daily install ping and short crash reports, no host or key data
 - Backup export files are **not** encrypted: they contain private keys and host passwords in plain text
+- Session recordings hold everything shown in the terminal, including anything typed that the server echoes. They stay in the `recordings` folder of Azalea's data folder and are never synced
 
 To report a vulnerability, see [docs/security.md](docs/security.md#reporting).
 
