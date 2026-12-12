@@ -483,12 +483,22 @@ impl TerminalView {
     /// Sets whether the pane is shown and sized (the `active` prop). Turning
     /// it on sizes the backend and focuses the terminal, like the effect on
     /// `[active, sessionId]`.
-    pub fn set_active(&mut self, active: bool) {
+    /// `take_focus` is false for the split pane beside the active tab, so
+    /// showing a pair focuses the tab that was picked, not whichever pane
+    /// paints last.
+    pub fn set_active(&mut self, active: bool, take_focus: bool) {
         if active && !self.active {
-            self.pending_focus = true;
+            self.pending_focus |= take_focus;
             self.backend_size = None;
         }
         self.active = active;
+    }
+
+    /// The pane isn't drawn this frame. It can't hold the keyboard while
+    /// hidden, so the next time it is shown with focus counts as focus
+    /// moving in (and makes its tab the active one again).
+    pub fn set_hidden(&mut self) {
+        self.was_focused = false;
     }
 
     pub fn on_output(&mut self, cx: &mut Context<Self>) {
@@ -1912,6 +1922,10 @@ impl Render for TerminalView {
             }
             if focused {
                 self.restart_blink(cx);
+                // Focus moved here (click, keyboard, a new split pane): this
+                // pane's tab becomes the active one, so the tab bar and the
+                // toolbar act on the pane you type in.
+                cx.emit(TerminalEvent::Activate);
             } else {
                 self.blink_epoch += 1;
                 self._blink = None;

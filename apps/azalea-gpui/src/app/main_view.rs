@@ -75,7 +75,10 @@ impl AppState {
             let view = self.terminal_views.get(&tab.id).cloned();
             if tab.popped_out {
                 if let Some(v) = &view {
-                    v.update(cx, |v, _| v.set_active(false));
+                    v.update(cx, |v, _| {
+                        v.set_active(false, false);
+                        v.set_hidden();
+                    });
                 }
                 continue;
             }
@@ -110,7 +113,12 @@ impl AppState {
                     || mid_session_reconnect
                     || local_connecting);
             let Some(view) = view else { continue };
-            view.update(cx, |v, _| v.set_active(terminal_active && visible));
+            view.update(cx, |v, _| {
+                v.set_active(terminal_active && visible, is_active);
+                if !visible {
+                    v.set_hidden();
+                }
+            });
             if !visible {
                 continue;
             }
@@ -137,6 +145,7 @@ impl AppState {
                     cx.listener(move |this, _, _, cx| {
                         if this.active_tab_id.as_deref() != Some(tab_id.as_str()) {
                             this.active_tab_id = Some(tab_id.clone());
+                            this.after_view_change(cx);
                             cx.notify();
                         }
                     }),
@@ -338,7 +347,10 @@ pub fn render_main(
         root = root.child(state.render_terminal_area(window, cx));
     } else {
         for view in state.terminal_views.values() {
-            view.update(cx, |v, _| v.set_active(false));
+            view.update(cx, |v, _| {
+                v.set_active(false, false);
+                v.set_hidden();
+            });
         }
     }
     let show_page = !state.viewing_terminal && state.nav_page != NavPage::Settings;
