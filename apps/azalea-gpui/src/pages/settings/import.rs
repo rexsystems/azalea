@@ -457,10 +457,14 @@ pub(super) fn render(
                     }
                 );
                 let desc = format!(
-                    "{}@{}:{}{}",
+                    "{}@{}:{}{}{}",
                     host.username,
                     host.hostname,
                     host.port,
+                    host.proxy_jump
+                        .as_ref()
+                        .map(|j| format!(" · via {j}"))
+                        .unwrap_or_default(),
                     host.identity_file
                         .as_ref()
                         .map(|f| format!(" · {f}"))

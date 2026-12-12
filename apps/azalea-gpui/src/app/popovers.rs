@@ -848,6 +848,18 @@ impl AppState {
             let group: gpui::SharedString = format!("fw-pop-{}", forward.id).into();
             let (h1, s1, f1) = (host_id.clone(), session_id.clone(), forward.clone());
             let (h2, s2, fid) = (host_id.clone(), session_id.clone(), forward.id.clone());
+            // The default label is the route itself, so show the kind under
+            // it rather than the same text twice.
+            let route = forward.describe();
+            let detail = if forward.label.trim() == route {
+                match forward.kind() {
+                    ForwardKind::Local => "Local forward".to_string(),
+                    ForwardKind::Remote => "Remote forward".to_string(),
+                    ForwardKind::Dynamic => "SOCKS proxy".to_string(),
+                }
+            } else {
+                route
+            };
             let mut text = div()
                 .flex()
                 .flex_col()
@@ -882,7 +894,7 @@ impl AppState {
                         .mono()
                         .text_xs_tw()
                         .text_color(t.text_muted)
-                        .child(forward.describe()),
+                        .child(detail),
                 );
             if let Some(err) = status.as_ref().and_then(|s| s.error.clone()) {
                 text = text.child(

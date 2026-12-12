@@ -571,6 +571,9 @@ impl AppState {
                     cx.notify();
                 }
             }));
+        self.listeners.push(on("recording-status", |this, p, cx| {
+            this.on_recording_status(p, cx)
+        }));
         self.listeners
             .push(on("azalea-open-settings-ai", |this, _, cx| {
                 this.settings_mounted = true;
@@ -666,7 +669,18 @@ impl AppState {
                 tab.had_connected = true;
             }
             self.after_tabs_changed(cx);
-            self.set_status("Connected", cx);
+            let fallback = self
+                .tabs
+                .iter()
+                .find(|t| t.id == session_id)
+                .and_then(|t| {
+                    t.logs
+                        .iter()
+                        .rev()
+                        .find(|l| l.ends_with("Using SSH instead."))
+                })
+                .cloned();
+            self.set_status(fallback.unwrap_or_else(|| "Connected".into()), cx);
             return;
         }
 
