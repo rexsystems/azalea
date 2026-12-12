@@ -28,7 +28,7 @@ use futures::{channel::mpsc, StreamExt};
 use gpui::{App, AppContext, ClipboardItem, Context, Entity};
 use parking_lot::Mutex;
 
-pub use view::TerminalView;
+pub use view::{bind_keys, TerminalView};
 
 use crate::{api, app::AppState, bridge, kv};
 

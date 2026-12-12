@@ -57,6 +57,24 @@ gpui::actions!(
     ]
 );
 
+/// The window root (gpui-base) binds Tab and Shift+Tab to "move focus" and
+/// Ctrl+C (Cmd+C on macOS) to "copy selected UI text" for the whole window.
+/// Those bindings run before the terminal's key handler, so Tab never reached
+/// the shell (no completion). `NoAction` in the terminal's own context turns
+/// them off only while a terminal pane has focus, so the keys reach
+/// `on_key_down` and go to the PTY. Forms and dialogs keep Tab navigation,
+/// and the search box keeps its own keys (its Input context is deeper).
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
+        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
+        #[cfg(target_os = "macos")]
+        gpui::KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
+        #[cfg(not(target_os = "macos"))]
+        gpui::KeyBinding::new("ctrl-c", gpui::NoAction, Some("Terminal")),
+    ]);
+}
+
 /// SEARCH_DECORATIONS in Terminal.tsx.
 const MATCH_BG: &str = "#5b3a7a";
 const ACTIVE_MATCH_BG: &str = "#a16207";
