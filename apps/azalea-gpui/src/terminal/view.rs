@@ -560,7 +560,8 @@ impl TerminalView {
     /// a middle click pastes, like every X terminal and xterm.js did), and
     /// with select-to-copy it goes to the clipboard too.
     fn copy_if_select_to_copy(&self, cx: &mut Context<Self>) {
-        if cfg!(target_os = "linux") {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        {
             let text = self.shared.term.lock().selection_to_string();
             if let Some(text) = text.filter(|t| !t.is_empty()) {
                 cx.write_to_primary(ClipboardItem::new_string(text));
@@ -613,6 +614,7 @@ impl TerminalView {
         if self.playback {
             return;
         }
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         if let Some(text) = cx.read_from_primary().and_then(|c| c.text()) {
             self.paste_text(&text, cx);
         }
@@ -1035,7 +1037,7 @@ impl TerminalView {
             return;
         }
         if ev.button == MouseButton::Middle
-            && cfg!(target_os = "linux")
+            && cfg!(any(target_os = "linux", target_os = "freebsd"))
             && self.mouse_mode(ev.modifiers.shift).is_none()
         {
             self.paste_primary(window, cx);
