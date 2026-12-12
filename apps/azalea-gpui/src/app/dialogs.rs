@@ -45,6 +45,9 @@ pub fn render_dialogs(
     if let Some(el) = render_prompt(state, window, cx) {
         out.push(el);
     }
+    if let Some(el) = crate::app::split::render_split_picker(state, window, cx) {
+        out.push(el);
+    }
     if let Some(el) = render_select_key(state, window, cx) {
         out.push(el);
     }

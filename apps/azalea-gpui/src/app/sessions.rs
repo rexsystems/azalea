@@ -17,7 +17,7 @@ const RECONNECT_DELAYS_MS: [u64; 5] = [2500, 5000, 10000, 20000, 30000];
 impl AppState {
     // ---------- connecting ----------
 
-    fn host_needs_key(host: &Host) -> bool {
+    pub(crate) fn host_needs_key(host: &Host) -> bool {
         if api::host_has_password(host.id.clone()).unwrap_or(false) {
             return false;
         }
@@ -157,7 +157,7 @@ impl AppState {
     }
 
     /// pickKeyForHost: shows the key picker and resolves with the chosen key.
-    fn pick_key_for_host(
+    pub(crate) fn pick_key_for_host(
         &mut self,
         host: Host,
         cx: &mut Context<Self>,
