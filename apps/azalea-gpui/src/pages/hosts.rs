@@ -1846,6 +1846,18 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
             .map(|h| h.name.clone())
             .unwrap_or_else(|| "Missing host".into());
         dl = dl.child(fact("Jump host", name, cx));
+    } else if let Some(spec) = opts.proxy_jump.as_ref() {
+        dl = dl.child(fact("Jump host", mono(spec.clone()), cx));
+    }
+    if opts.mosh || opts.record_sessions {
+        let parts: Vec<&str> = [
+            opts.mosh.then_some("Mosh when available"),
+            opts.record_sessions.then_some("Recorded"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        dl = dl.child(fact("Sessions", parts.join(" · "), cx));
     }
     if opts.use_agent || opts.forward_agent {
         let parts: Vec<&str> = [

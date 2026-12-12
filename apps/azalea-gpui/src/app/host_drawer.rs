@@ -24,6 +24,9 @@ pub struct HostDrawerForm {
     notes: Entity<TextareaState>,
     startup: Entity<InputState>,
     mac: Entity<InputState>,
+    proxy_jump: Entity<InputState>,
+    /// The jump host is typed as `user@host:port` instead of picked.
+    custom_jump: bool,
     port: i64,
     group_id: Option<String>,
     key_id: Option<String>,
@@ -37,6 +40,9 @@ pub struct HostDrawerForm {
     auto_name: String,
     tag_focused: bool,
 }
+
+/// Select value for "type the jump host instead".
+const CUSTOM_JUMP: &str = "__proxy_jump__";
 
 fn host_color_label(c: &str) -> &'static str {
     match c {
@@ -125,9 +131,13 @@ impl AppState {
                 .masked(true)
         });
         let show_advanced = options.jump_host_id.is_some()
+            || options.proxy_jump.is_some()
             || options.startup_command.is_some()
             || options.use_agent
-            || options.forward_agent;
+            || options.forward_agent
+            || options.mosh
+            || options.record_sessions;
+        let custom_jump = options.jump_host_id.is_none() && options.proxy_jump.is_some();
         HostDrawerForm {
             name: mk(window, cx, "My server", &name),
             hostname: mk(window, cx, "192.168.1.10 or server.example.com", &hostname),
@@ -143,6 +153,13 @@ impl AppState {
                 options.startup_command.as_deref().unwrap_or(""),
             ),
             mac: mk(window, cx, "AA:BB:CC:DD:EE:FF", &mac),
+            proxy_jump: mk(
+                window,
+                cx,
+                "ops@bastion.example.com:22",
+                options.proxy_jump.as_deref().unwrap_or(""),
+            ),
+            custom_jump,
             port,
             group_id,
             key_id,
@@ -236,6 +253,20 @@ impl AppState {
         values.options.notes = (!notes.is_empty()).then_some(notes);
         let startup = value(&f.startup, cx);
         values.options.startup_command = (!startup.is_empty()).then_some(startup);
+        if f.custom_jump {
+            let spec = value(&f.proxy_jump, cx).trim().to_string();
+            values.options.jump_host_id = None;
+            if !spec.is_empty() {
+                if let Err(err) = azalea_core::sessions::connect::parse_proxy_jump(&spec, "root") {
+                    f.error = Some(err.to_string().into());
+                    cx.notify();
+                    return;
+                }
+            }
+            values.options.proxy_jump = (!spec.is_empty()).then_some(spec);
+        } else {
+            values.options.proxy_jump = None;
+        }
         if let Some(err) = validate_host_form(&values) {
             f.error = Some(err.into());
             cx.notify();
@@ -713,34 +744,52 @@ impl AppState {
                     .iter()
                     .map(|h| opt(h.id.clone(), h.name.clone()).icon(IconName::Server)),
             );
+            opts.push(opt(CUSTOM_JUMP, "Other host (user@host:port)").icon(IconName::Network));
+            let jump_value = if f.custom_jump {
+                CUSTOM_JUMP.to_string()
+            } else {
+                f.options.jump_host_id.clone().unwrap_or_default()
+            };
+            let custom_jump = f.custom_jump;
             let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
+            let (v4, v5) = (view.clone(), view.clone());
+            let mut jump_block = div().flex().flex_col().child(
+                select("drawer-jump", jump_value, opts)
+                    .label("Jump host")
+                    .icon(IconName::Network)
+                    .on_change(move |id, _, cx| {
+                        let _ = v1.update(cx, |this, cx| {
+                            if let Some(f) = this.host_form.as_mut() {
+                                f.custom_jump = id == CUSTOM_JUMP;
+                                f.options.jump_host_id =
+                                    (!id.is_empty() && id != CUSTOM_JUMP).then(|| id.to_string());
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+            if custom_jump {
+                jump_block = jump_block.child(
+                    div().mt(r(0.75)).child(
+                        text_field(&f.proxy_jump)
+                            .mono()
+                            .label("ProxyJump")
+                            .hint("One or more hops, outermost first, separated by commas. Each hop signs in with the SSH agent, this server's key, or asks you."),
+                    ),
+                );
+            } else {
+                jump_block = jump_block
+                    // `-mt-3` on the hint, inside a `space-y-5` stack.
+                    .child(div().mt(r(0.5)).child(hint(
+                        "Reach this server through a bastion, like ProxyJump. The jump host signs in with its own saved credentials.",
+                    )));
+            }
             body = body.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_5()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                select("drawer-jump", f.options.jump_host_id.clone().unwrap_or_default(), opts)
-                                    .label("Jump host")
-                                    .icon(IconName::Network)
-                                    .on_change(move |id, _, cx| {
-                                        let _ = v1.update(cx, |this, cx| {
-                                            if let Some(f) = this.host_form.as_mut() {
-                                                f.options.jump_host_id = (!id.is_empty()).then(|| id.to_string());
-                                            }
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                            // `-mt-3` on the hint, inside a `space-y-5` stack.
-                            .child(div().mt(r(0.5)).child(hint(
-                                "Reach this server through a bastion, like ProxyJump. The jump host signs in with its own saved credentials.",
-                            ))),
-                    )
+                    .child(jump_block)
                     .child(
                         checkbox("drawer-use-agent", "Use the SSH agent", f.options.use_agent)
                             .description("Offer keys from ssh-agent, 1Password, Bitwarden or Pageant. Always tried when the host has no key or password.")
@@ -769,6 +818,30 @@ impl AppState {
                         text_field(&f.startup)
                             .label("Startup command")
                             .hint("Typed into the shell once it is ready, for example tmux attach or cd /srv/app"),
+                    )
+                    .child(
+                        checkbox("drawer-mosh", "Use Mosh", f.options.mosh)
+                            .description("Keeps the shell alive on bad Wi-Fi and when you change networks. Needs mosh-server on the server and mosh-client on this computer; otherwise Azalea connects with plain SSH.")
+                            .on_change(move |on, _, cx| {
+                                let _ = v4.update(cx, |this, cx| {
+                                    if let Some(f) = this.host_form.as_mut() {
+                                        f.options.mosh = on;
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        checkbox("drawer-record", "Record sessions", f.options.record_sessions)
+                            .description("Saves every terminal session to this server as a recording you can play back. Everything shown on screen is saved, including anything secret printed there.")
+                            .on_change(move |on, _, cx| {
+                                let _ = v5.update(cx, |this, cx| {
+                                    if let Some(f) = this.host_form.as_mut() {
+                                        f.options.record_sessions = on;
+                                    }
+                                    cx.notify();
+                                });
+                            }),
                     )
                     .child(text_field(&f.mac).label("MAC address").hint("For Wake-on-LAN when the server is offline")),
             );
