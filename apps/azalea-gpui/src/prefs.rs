@@ -71,6 +71,8 @@ pub fn set_layout(id: LayoutId, cx: &mut App) {
 pub struct TerminalSettings {
     pub select_to_copy: bool,
     pub right_click_to_paste: bool,
+    /// Off sends Ctrl+V to the program (vim's visual block, nano's next page).
+    pub ctrl_v_to_paste: bool,
     pub font_size: f32,
 }
 
@@ -79,6 +81,7 @@ impl Default for TerminalSettings {
         Self {
             select_to_copy: true,
             right_click_to_paste: true,
+            ctrl_v_to_paste: true,
             font_size: 16.0,
         }
     }
@@ -89,6 +92,7 @@ impl Default for TerminalSettings {
 struct PartialTerminalSettings {
     select_to_copy: Option<bool>,
     right_click_to_paste: Option<bool>,
+    ctrl_v_to_paste: Option<bool>,
     font_size: Option<f32>,
 }
 
@@ -106,6 +110,7 @@ pub fn terminal_settings() -> TerminalSettings {
         Some(p) => TerminalSettings {
             select_to_copy: p.select_to_copy.unwrap_or(d.select_to_copy),
             right_click_to_paste: p.right_click_to_paste.unwrap_or(d.right_click_to_paste),
+            ctrl_v_to_paste: p.ctrl_v_to_paste.unwrap_or(d.ctrl_v_to_paste),
             font_size: clamp_font_size(p.font_size.unwrap_or(d.font_size)),
         },
         None => d,

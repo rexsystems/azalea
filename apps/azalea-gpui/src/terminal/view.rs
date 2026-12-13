@@ -199,16 +199,20 @@ enum Shortcut {
     SelectAll,
 }
 
-/// Ctrl+Shift+C/V everywhere (like the Tauri app), Ctrl+Insert and
-/// Shift+Insert on Linux and Windows, and Cmd+C/V/A on macOS, where the
-/// webview gave them for free.
-fn clipboard_shortcut(key: &str, m: &gpui::Modifiers) -> Option<Shortcut> {
+/// Ctrl+Shift+C/V everywhere (like the Tauri app), Ctrl+Insert, Shift+Insert
+/// and (with `ctrl_v`) Ctrl+V on Linux and Windows, and Cmd+C/V/A on macOS,
+/// where the webview gave them for free.
+fn clipboard_shortcut(key: &str, m: &gpui::Modifiers, ctrl_v: bool) -> Option<Shortcut> {
     if m.control && m.shift && !m.alt && !m.platform {
         return match key {
             "c" => Some(Shortcut::Copy),
             "v" => Some(Shortcut::Paste),
             _ => None,
         };
+    }
+    let only_ctrl = m.control && !m.shift && !m.alt && !m.platform;
+    if !cfg!(target_os = "macos") && ctrl_v && only_ctrl && key == "v" {
+        return Some(Shortcut::Paste);
     }
     if cfg!(target_os = "macos") && m.platform && !m.control && !m.alt && !m.shift {
         return match key {
@@ -879,7 +883,8 @@ impl TerminalView {
         let k = &ev.keystroke;
         let m = &k.modifiers;
         let key = k.key.to_ascii_lowercase();
-        match clipboard_shortcut(&key, m) {
+        let ctrl_v = crate::prefs::terminal_settings().ctrl_v_to_paste;
+        match clipboard_shortcut(&key, m, ctrl_v) {
             Some(Shortcut::Copy) => {
                 cx.stop_propagation();
                 self.copy_selection(cx);
@@ -2230,29 +2235,46 @@ mod tests {
     #[test]
     fn ctrl_shift_c_and_v_work_everywhere() {
         let m = mods(true, true, false);
-        assert_eq!(clipboard_shortcut("c", &m), Some(Shortcut::Copy));
-        assert_eq!(clipboard_shortcut("v", &m), Some(Shortcut::Paste));
-        assert_eq!(clipboard_shortcut("x", &m), None);
+        assert_eq!(clipboard_shortcut("c", &m, false), Some(Shortcut::Copy));
+        assert_eq!(clipboard_shortcut("v", &m, false), Some(Shortcut::Paste));
+        assert_eq!(clipboard_shortcut("x", &m, false), None);
     }
 
     #[test]
     fn plain_ctrl_c_stays_an_interrupt() {
-        assert_eq!(clipboard_shortcut("c", &mods(true, false, false)), None);
-        assert_eq!(clipboard_shortcut("v", &mods(true, false, false)), None);
+        assert_eq!(
+            clipboard_shortcut("c", &mods(true, false, false), false),
+            None
+        );
+        assert_eq!(
+            clipboard_shortcut("v", &mods(true, false, false), false),
+            None
+        );
+    }
+
+    #[test]
+    fn ctrl_v_pastes_only_when_turned_on() {
+        let m = mods(true, false, false);
+        let want = (!cfg!(target_os = "macos")).then_some(Shortcut::Paste);
+        assert_eq!(clipboard_shortcut("v", &m, true), want);
+        assert_eq!(clipboard_shortcut("c", &m, true), None);
     }
 
     #[test]
     fn platform_keys_match_the_os() {
         let cmd = mods(false, false, true);
-        let insert_copy = clipboard_shortcut("insert", &mods(true, false, false));
-        let insert_paste = clipboard_shortcut("insert", &mods(false, true, false));
+        let insert_copy = clipboard_shortcut("insert", &mods(true, false, false), false);
+        let insert_paste = clipboard_shortcut("insert", &mods(false, true, false), false);
         if cfg!(target_os = "macos") {
-            assert_eq!(clipboard_shortcut("c", &cmd), Some(Shortcut::Copy));
-            assert_eq!(clipboard_shortcut("v", &cmd), Some(Shortcut::Paste));
-            assert_eq!(clipboard_shortcut("a", &cmd), Some(Shortcut::SelectAll));
+            assert_eq!(clipboard_shortcut("c", &cmd, false), Some(Shortcut::Copy));
+            assert_eq!(clipboard_shortcut("v", &cmd, false), Some(Shortcut::Paste));
+            assert_eq!(
+                clipboard_shortcut("a", &cmd, false),
+                Some(Shortcut::SelectAll)
+            );
             assert_eq!(insert_copy, None);
         } else {
-            assert_eq!(clipboard_shortcut("c", &cmd), None);
+            assert_eq!(clipboard_shortcut("c", &cmd, false), None);
             assert_eq!(insert_copy, Some(Shortcut::Copy));
             assert_eq!(insert_paste, Some(Shortcut::Paste));
         }

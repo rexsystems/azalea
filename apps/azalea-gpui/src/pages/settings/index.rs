@@ -128,10 +128,10 @@ pub static SETTINGS_INDEX: &[Entry] = &[
     ),
     e(
         "Clipboard",
-        "Select to copy and right-click to paste.",
+        "Select to copy, right-click or Ctrl+V to paste.",
         Tab::Terminal,
         Some("Clipboard"),
-        "copy paste select right click clipboard mouse",
+        "copy paste select right click clipboard mouse ctrl v nano vim",
     ),
     e(
         "Font size",

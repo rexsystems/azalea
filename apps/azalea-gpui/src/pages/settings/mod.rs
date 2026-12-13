@@ -1531,7 +1531,23 @@ fn terminal(
                 next.right_click_to_paste = v;
                 prefs::set_terminal_settings(next, cx);
             }),
-        );
+        )
+        // macOS pastes with Cmd+V, so Ctrl+V already reaches the program.
+        .when(!cfg!(target_os = "macos"), |this| {
+            this.child(
+                setting_toggle(
+                    "settings-ctrl-v-paste",
+                    "Ctrl+V to paste",
+                    settings.ctrl_v_to_paste,
+                )
+                .description("Turn off to send Ctrl+V to the program, as vim uses it.")
+                .on_change(move |v, _, cx| {
+                    let mut next = prefs::terminal_settings();
+                    next.ctrl_v_to_paste = v;
+                    prefs::set_terminal_settings(next, cx);
+                }),
+            )
+        });
     let font = slider("settings-font-size", settings.font_size, 12., 26.)
         .format(|v| format!("{}px", v as i32))
         .on_change(|v, _, cx| {
