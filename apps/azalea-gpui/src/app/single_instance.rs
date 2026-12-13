@@ -1,5 +1,8 @@
 //! One Azalea per user: a second launch asks the running one to show its
 //! window and exits (tauri-plugin-single-instance did this before).
+//!
+//! The socket takes one line: `show`, or `connect <host id>`, which Islet sends
+//! to open a saved server.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -82,16 +85,16 @@ pub fn listen(cx: &mut App) {
     let Some(listener) = LISTENER.lock().unwrap().take() else {
         return;
     };
-    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<Option<String>>();
     std::thread::Builder::new()
         .name("azalea-single-instance".into())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
-                let mut buf = [0u8; 16];
-                let _ = stream.read(&mut buf);
+                let mut buf = [0u8; 128];
+                let n = stream.read(&mut buf).unwrap_or(0);
                 let _ = stream.write_all(b"azalea");
-                if tx.unbounded_send(()).is_err() {
+                if tx.unbounded_send(connect_target(&buf[..n])).is_err() {
                     break;
                 }
             }
@@ -99,9 +102,44 @@ pub fn listen(cx: &mut App) {
         .ok();
     cx.spawn(async move |cx| {
         use futures::StreamExt;
-        while rx.next().await.is_some() {
-            cx.update(crate::app::show_main_window);
+        while let Some(target) = rx.next().await {
+            cx.update(|cx| {
+                crate::app::show_main_window(cx);
+                let Some(id) = target else { return };
+                let Some(view) = cx.try_global::<crate::app::MainWindow>().map(|m| m.view.clone()) else {
+                    return;
+                };
+                view.update(cx, |state, cx| {
+                    if let Some(host) = state.hosts.iter().find(|h| h.id == id).cloned() {
+                        state.connect_host(host, cx);
+                    }
+                });
+            });
         }
     })
     .detach();
+}
+
+/// The host id from a `connect <id>` line. Ids are UUIDs; anything else is ignored.
+fn connect_target(line: &[u8]) -> Option<String> {
+    let line = std::str::from_utf8(line).ok()?.trim();
+    let id = line.strip_prefix("connect ")?.trim();
+    let plain = !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    plain.then(|| id.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connect_target;
+
+    #[test]
+    fn reads_connect_lines() {
+        assert_eq!(connect_target(b"show\n"), None);
+        assert_eq!(
+            connect_target(b"connect 3f1c2a9e-0b7d-4c1e-9a55-2d6f1b8e7c40\n").as_deref(),
+            Some("3f1c2a9e-0b7d-4c1e-9a55-2d6f1b8e7c40")
+        );
+        assert_eq!(connect_target(b"connect ../etc\n"), None);
+        assert_eq!(connect_target(b"connect \n"), None);
+    }
 }
