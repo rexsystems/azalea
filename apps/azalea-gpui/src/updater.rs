@@ -369,8 +369,12 @@ fn relaunch() -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn install(bytes: &[u8], version: &str) -> Result<(), String> {
     match bundle_type() {
-        Some(BundleType::Deb) => install_package(bytes, version, "dpkg", "-i", "deb"),
-        Some(BundleType::Rpm) => install_package(bytes, version, "rpm", "-U", "rpm"),
+        Some(BundleType::Deb) => install_package(bytes, version, "dpkg", &["-i"], "deb"),
+        // The release RPMs carry no GPG signature, which rpm 6 refuses by
+        // default. download_and_install has already checked minisign.
+        Some(BundleType::Rpm) => {
+            install_package(bytes, version, "rpm", &["-U", "--nosignature"], "rpm")
+        }
         _ => install_appimage(bytes, version),
     }
 }
@@ -435,7 +439,7 @@ fn install_package(
     bytes: &[u8],
     version: &str,
     cmd: &str,
-    arg: &str,
+    args: &[&str],
     ext: &str,
 ) -> Result<(), String> {
     use std::process::{Command, Stdio};
@@ -444,14 +448,20 @@ fn install_package(
     let pkg = tmp.path().join(format!("package.{ext}"));
     std::fs::write(&pkg, bytes).map_err(|e| e.to_string())?;
 
-    if Command::new("pkexec")
+    if let Ok(out) = Command::new("pkexec")
         .arg(cmd)
-        .arg(arg)
+        .args(args)
         .arg(&pkg)
-        .status()
-        .is_ok_and(|s| s.success())
+        .output()
     {
-        return Ok(());
+        match out.status.code() {
+            Some(0) => return Ok(()),
+            // 126: the password dialog was dismissed. 127: pkexec could not
+            // ask, so try the sudo prompt below.
+            Some(126) => return Err("The update was cancelled.".into()),
+            Some(127) => {}
+            _ => return Err(install_error(&out.stderr)),
+        }
     }
 
     // No polkit agent: ask for the password the way the plugin did.
@@ -481,22 +491,35 @@ fn install_package(
         if let Ok(mut child) = Command::new("sudo")
             .arg("-S")
             .arg(cmd)
-            .arg(arg)
+            .args(args)
             .arg(&pkg)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
         {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = writeln!(stdin, "{password}");
             }
-            if child.wait().is_ok_and(|s| s.success()) {
-                return Ok(());
+            if let Ok(out) = child.wait_with_output() {
+                if out.status.success() {
+                    return Ok(());
+                }
+                return Err(install_error(&out.stderr));
             }
         }
     }
     Err("Failed to install the update package.".into())
+}
+
+/// The package manager's last line, which names the reason it refused.
+#[cfg(target_os = "linux")]
+fn install_error(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    match text.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+        Some(line) => format!("Failed to install the update: {line}"),
+        None => "Failed to install the update package.".into(),
+    }
 }
 
 #[cfg(target_os = "linux")]
