@@ -15,7 +15,6 @@ pub struct DisplayTab {
     pub id: String,
     pub title: String,
     pub status: TabStatus,
-    pub split_with_id: Option<String>,
     pub color: Option<gpui::Hsla>,
     pub broadcast: bool,
 }
@@ -25,8 +24,7 @@ pub fn ai_enabled() -> bool {
 }
 
 impl AppState {
-    /// displayTabs: duplicate titles numbered, popped-out tabs hidden, and an
-    /// active split pair kept side by side.
+    /// displayTabs: duplicate titles numbered and popped-out tabs hidden.
     pub fn display_tabs(&self, cx: &gpui::App) -> Vec<DisplayTab> {
         let broadcast = self.broadcast_ids();
         let mut counts: std::collections::HashMap<&str, usize> = Default::default();
@@ -45,7 +43,6 @@ impl AppState {
                     tab.title.clone()
                 },
                 status: tab.status,
-                split_with_id: tab.split_with_id.clone(),
                 color: self
                     .hosts
                     .iter()
@@ -54,24 +51,8 @@ impl AppState {
                 broadcast: broadcast.contains(&tab.id),
             });
         }
-        let Some(active) = self.active_tab() else {
-            return mapped;
-        };
-        let Some(mate) = active.split_with_id.clone() else {
-            return mapped;
-        };
-        let a = mapped.iter().position(|t| t.id == active.id);
-        let b = mapped.iter().position(|t| t.id == mate);
-        match (a, b) {
-            (Some(a), Some(b)) if a.abs_diff(b) != 1 => {
-                let m = mapped.remove(b);
-                if let Some(at) = mapped.iter().position(|t| t.id == active.id) {
-                    mapped.insert(at + 1, m);
-                }
-                mapped
-            }
-            _ => mapped,
-        }
+        // normalize_splits keeps every grid's tabs next to each other.
+        mapped
     }
 
     pub fn active_forward_count(&self) -> usize {
@@ -203,17 +184,28 @@ impl AppState {
                         }),
                     ));
                 }
-                let split = active.split_with_id.is_some();
-                acts.push((
-                    IconName::Columns2,
-                    if split {
-                        "Unsplit".into()
-                    } else {
-                        "Split view".into()
-                    },
-                    split,
-                    Box::new(|this, _, cx| this.split_active_tab(cx)),
-                ));
+                let panes = self.active_split_members().len();
+                let split = panes >= 2;
+                if panes < crate::app::split::MAX_SPLIT_PANES {
+                    acts.push((
+                        IconName::Columns2,
+                        if split {
+                            format!("Add a terminal to the split ({panes} open) · Alt+Shift+D")
+                        } else {
+                            "Split view · Alt+Shift+D".into()
+                        },
+                        split,
+                        Box::new(|this, _, cx| this.split_active_tab(cx)),
+                    ));
+                }
+                if split {
+                    acts.push((
+                        IconName::Square,
+                        "Unsplit (keeps every tab open)".into(),
+                        false,
+                        Box::new(|this, _, cx| this.unsplit_active(cx)),
+                    ));
+                }
                 acts.push((
                     IconName::ExternalLink,
                     "Pop out terminal".into(),
@@ -272,17 +264,19 @@ impl AppState {
         } else {
             None
         };
-        let pair: Option<(String, String)> = active_id.as_ref().and_then(|a| {
-            tabs.iter()
-                .find(|t| &t.id == a)
-                .and_then(|t| t.split_with_id.clone().map(|m| (a.clone(), m)))
-        });
-        let in_pair = |id: &str| pair.as_ref().is_some_and(|(a, b)| a == id || b == id);
+        let grid: Vec<String> = if active_id.is_some() {
+            self.active_split_members()
+        } else {
+            Vec::new()
+        };
+        let in_pair = |id: &str| grid.iter().any(|g| g == id);
         let mut items: Vec<AnyElement> = Vec::new();
         for (index, tab) in tabs.iter().enumerate() {
             let is_active = active_id.as_deref() == Some(tab.id.as_str());
             let local = api::is_local_session(&tab.id);
             let in_split = in_pair(&tab.id);
+            // The same number the pane's header shows.
+            let pane_number = grid.iter().position(|g| g == &tab.id).map(|i| i + 1);
             let with_prev = in_split && index > 0 && in_pair(&tabs[index - 1].id);
             let with_next = in_split && index + 1 < tabs.len() && in_pair(&tabs[index + 1].id);
             let dot = match tab.status {
@@ -374,6 +368,23 @@ impl AppState {
                                 .max_w(px(title_max))
                                 .child(tab.title.clone()),
                         )
+                        .when_some(pane_number, |d, n| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .rounded_sm_tw()
+                                    .px(px(4.))
+                                    .text_xs_tw()
+                                    .medium()
+                                    .bg(if is_active {
+                                        t.accent_muted
+                                    } else {
+                                        t.bg_card_hover
+                                    })
+                                    .text_color(if is_active { t.accent } else { t.text_muted })
+                                    .child(n.to_string()),
+                            )
+                        })
                         .when(tab.broadcast, |d| {
                             d.child(
                                 div()

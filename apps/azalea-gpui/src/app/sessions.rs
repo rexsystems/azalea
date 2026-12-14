@@ -101,7 +101,7 @@ impl AppState {
                     error: None,
                     logs: vec!["Starting session...".into()],
                     had_connected: false,
-                    split_with_id: None,
+                    split_group: None,
                     popped_out: false,
                 });
                 this.ensure_terminal(&session_id, false, cx);
@@ -190,7 +190,7 @@ impl AppState {
             error: None,
             logs: Vec::new(),
             had_connected: true,
-            split_with_id: None,
+            split_group: None,
             popped_out: false,
         });
         self.ensure_terminal(&session_id, true, cx);
@@ -249,14 +249,24 @@ impl AppState {
         self.reconnect_attempts.remove(tab_id);
         self.reconnect_ui.remove(tab_id);
         self.reconnect_timers.remove(tab_id);
+        let was_active = self.active_tab_id.as_deref() == Some(tab_id);
+        // Closing a pane keeps the rest of its grid on screen.
+        let grid_mate = was_active
+            .then(|| {
+                let pos = self.tabs.iter().position(|t| t.id == tab_id)?;
+                let group = self.tabs[pos].split_group?;
+                self.tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, t)| *i != pos && t.split_group == Some(group) && !t.popped_out)
+                    .min_by_key(|(i, _)| i.abs_diff(pos))
+                    .map(|(_, t)| t.id.clone())
+            })
+            .flatten();
         self.tabs.retain(|t| t.id != tab_id);
-        for t in self.tabs.iter_mut() {
-            if t.split_with_id.as_deref() == Some(tab_id) {
-                t.split_with_id = None;
-            }
-        }
-        if self.active_tab_id.as_deref() == Some(tab_id) {
-            self.active_tab_id = self.tabs.last().map(|t| t.id.clone());
+        self.normalize_splits();
+        if was_active {
+            self.active_tab_id = grid_mate.or_else(|| self.tabs.last().map(|t| t.id.clone()));
         }
         if self.tabs.is_empty() {
             self.viewing_terminal = false;

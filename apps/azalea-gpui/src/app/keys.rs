@@ -9,7 +9,13 @@ actions!(
         NextTab,
         PreviousTab,
         CloseActiveTab,
-        DuplicateActiveTab
+        DuplicateActiveTab,
+        SplitPane,
+        ZoomPane,
+        FocusPaneLeft,
+        FocusPaneRight,
+        FocusPaneUp,
+        FocusPaneDown
     ]
 );
 
@@ -21,6 +27,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new("ctrl-shift-w", CloseActiveTab, None),
         KeyBinding::new("ctrl-shift-t", DuplicateActiveTab, None),
+        // Split view, Windows Terminal style.
+        KeyBinding::new("alt-shift-d", SplitPane, None),
+        KeyBinding::new("alt-shift-z", ZoomPane, None),
+        KeyBinding::new("alt-shift-left", FocusPaneLeft, None),
+        KeyBinding::new("alt-shift-right", FocusPaneRight, None),
+        KeyBinding::new("alt-shift-up", FocusPaneUp, None),
+        KeyBinding::new("alt-shift-down", FocusPaneDown, None),
     ]);
     crate::components::file_browser::bind_keys(cx);
     crate::terminal::bind_keys(cx);

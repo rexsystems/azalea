@@ -9,11 +9,16 @@ use gpui::{
 };
 
 use crate::api;
-use crate::app::{AppState, TabStatus};
+use crate::app::split::{grid_rows, SplitAxis};
+use crate::app::{AppState, TabSession, TabStatus};
 use crate::pages::{self, NavPage};
 use crate::prefs::{self, ConnectScreenMode};
 use crate::theme::ActiveAz;
+use crate::ui::icon::{icon, IconName};
 use crate::ui::style::Tw;
+
+/// Space between the cards of a split grid and around its edge.
+const SPLIT_GAP: f32 = 6.;
 
 thread_local! {
     /// splitContainerRef's rectangle, for the split handle's drag.
@@ -49,7 +54,7 @@ impl AppState {
             && fancy
             && !api::is_local_session(&overlay.id)
             && (self.active_tab_id.as_deref() == Some(overlay.id.as_str()) || needs)
-            && self.active_tab().is_none_or(|t| t.split_with_id.is_none());
+            && !self.active_in_split();
         show.then_some(overlay_id)
     }
 
@@ -59,17 +64,20 @@ impl AppState {
         let broadcast_ids = self.broadcast_ids();
         let instant = prefs::connect_screen() == ConnectScreenMode::Instant;
         let active_id = self.active_tab_id.clone();
-        let split_mate = self.active_tab().and_then(|t| t.split_with_id.clone());
-        let left_split_id = match (&active_id, &split_mate) {
-            (Some(a), Some(b)) => {
-                let ia = self.tabs.iter().position(|t| &t.id == a);
-                let ib = self.tabs.iter().position(|t| &t.id == b);
-                Some(if ia <= ib { a.clone() } else { b.clone() })
-            }
-            _ => None,
+        let members = self.active_split_members();
+        let split_mode = members.len() >= 2;
+        // Zoom only counts while the zoomed pane is the active one.
+        let zoomed = self
+            .split_zoomed
+            .clone()
+            .filter(|z| split_mode && active_id.as_ref() == Some(z));
+        let shown_members: Vec<String> = match &zoomed {
+            Some(z) => vec![z.clone()],
+            None => members.clone(),
         };
 
-        let mut panes: Vec<AnyElement> = Vec::new();
+        let mut single_pane: Option<AnyElement> = None;
+        let mut grid_panes: std::collections::HashMap<String, AnyElement> = Default::default();
         let tabs = self.tabs.clone();
         for tab in tabs.iter() {
             let view = self.terminal_views.get(&tab.id).cloned();
@@ -83,12 +91,7 @@ impl AppState {
                 continue;
             }
             let is_active = active_id.as_deref() == Some(tab.id.as_str());
-            let is_split_pane = split_mate.is_some()
-                && (is_active || split_mate.as_deref() == Some(tab.id.as_str()));
-            let show_as_right_pane =
-                is_split_pane && left_split_id.as_deref().is_some_and(|l| l != tab.id);
-            let is_left_split_pane =
-                is_split_pane && left_split_id.as_deref() == Some(tab.id.as_str());
+            let is_split_pane = split_mode && shown_members.contains(&tab.id);
             let local_connecting =
                 api::is_local_session(&tab.id) && tab.status == TabStatus::Connecting;
             let mid_session_reconnect = tab.had_connected
@@ -106,7 +109,14 @@ impl AppState {
                 || local_connecting
                 || (instant && tab.status == TabStatus::Connecting)
                 || (is_split_pane && tab.status == TabStatus::Connecting);
-            let visible = viewing && (is_active || is_split_pane) && status_allows_view;
+            // In a grid every pane gets its card, even one that failed to
+            // connect, so the layout never jumps around.
+            let visible = viewing
+                && if split_mode {
+                    is_split_pane
+                } else {
+                    is_active && status_allows_view
+                };
             let terminal_active = viewing
                 && (is_active || is_split_pane)
                 && (matches!(tab.status, TabStatus::Connected | TabStatus::Connecting)
@@ -123,81 +133,7 @@ impl AppState {
                 continue;
             }
 
-            let width = if is_split_pane {
-                Some(if is_left_split_pane {
-                    self.split_ratio
-                } else {
-                    1. - self.split_ratio
-                })
-            } else {
-                None
-            };
             let tab_id = tab.id.clone();
-            let mut pane = div()
-                .id(SharedString::from(format!("pane-{}", tab.id)))
-                .relative()
-                .flex()
-                .flex_col()
-                .h_full()
-                .min_w_0()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        if this.active_tab_id.as_deref() != Some(tab_id.as_str()) {
-                            this.active_tab_id = Some(tab_id.clone());
-                            this.after_view_change(cx);
-                            cx.notify();
-                        }
-                    }),
-                );
-            pane = match width {
-                Some(w) => pane.flex_none().w(gpui::relative(w)),
-                None => pane.flex_1(),
-            };
-            if show_as_right_pane {
-                let resizing = self.split_resizing;
-                pane = pane.child(
-                    div()
-                        .id("split-resize")
-                        .group("split-resize")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(crate::ui::r(-0.25))
-                        .w(crate::ui::r(0.5))
-                        .cursor(CursorStyle::ResizeLeftRight)
-                        .occlude()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                if SPLIT_BOUNDS
-                                    .with(|b| b.get())
-                                    .is_some_and(|b| b.size.width > px(0.))
-                                {
-                                    this.split_resizing = true;
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .child({
-                            let w = if resizing {
-                                px(3.)
-                            } else {
-                                crate::ui::rpx(0.125)
-                            };
-                            let accent = t.accent;
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(crate::ui::rpx(0.25) - w / 2.)
-                                .w(w)
-                                .bg(if resizing { t.accent } else { t.border_subtle })
-                                .group_hover("split-resize", move |s| s.bg(accent).w(px(3.)))
-                        }),
-                );
-            }
             let mut inner = div()
                 .relative()
                 .min_h_0()
@@ -209,8 +145,128 @@ impl AppState {
                     inner = inner.child(overlay);
                 }
             }
-            panes.push(pane.child(inner).into_any_element());
+
+            if !split_mode {
+                let pane = div()
+                    .id(SharedString::from(format!("pane-{}", tab.id)))
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .h_full()
+                    .min_w_0()
+                    .flex_1()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            if this.active_tab_id.as_deref() != Some(tab_id.as_str()) {
+                                this.active_tab_id = Some(tab_id.clone());
+                                this.after_view_change(cx);
+                                cx.notify();
+                            }
+                        }),
+                    );
+                single_pane = Some(pane.child(inner).into_any_element());
+                continue;
+            }
+
+            let number = members.iter().position(|m| m == &tab.id).map(|i| i + 1);
+            let card = self.render_split_card(
+                tab,
+                number.unwrap_or(1),
+                members.len(),
+                is_active,
+                zoomed.is_some(),
+                broadcast_ids.contains(&tab.id),
+                inner,
+                cx,
+            );
+            grid_panes.insert(tab.id.clone(), card);
         }
+
+        // The grid: rows of cards with a gap between them, so every terminal
+        // reads as its own window even when there are only two.
+        let grid: Option<AnyElement> = split_mode.then(|| {
+            let rows = grid_rows(&shown_members);
+            let row_count = rows.len();
+            let resizing = self.split_resizing;
+            let mut column = div()
+                .id("split-grid")
+                .relative()
+                .flex()
+                .flex_col()
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .p(px(SPLIT_GAP))
+                .gap(px(SPLIT_GAP))
+                .bg(t.bg_base);
+            for (r, row) in rows.iter().enumerate() {
+                let row_grow = if row_count == 2 {
+                    if r == 0 {
+                        self.split_row_ratio
+                    } else {
+                        1. - self.split_row_ratio
+                    }
+                } else {
+                    1.
+                };
+                let two_up = row.len() == 2;
+                let mut row_el = div()
+                    .relative()
+                    .flex()
+                    .flex_row()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex_basis(px(0.))
+                    .flex_grow(row_grow)
+                    .gap(px(SPLIT_GAP));
+                for (c, id) in row.iter().enumerate() {
+                    let grow = if two_up {
+                        if c == 0 {
+                            self.split_ratio
+                        } else {
+                            1. - self.split_ratio
+                        }
+                    } else {
+                        1.
+                    };
+                    if let Some(card) = grid_panes.remove(id) {
+                        row_el = row_el.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex_basis(px(0.))
+                                .flex_grow(grow)
+                                .child(card),
+                        );
+                    }
+                }
+                if two_up {
+                    row_el = row_el.child(split_handle(
+                        SplitAxis::Columns,
+                        self.split_ratio,
+                        resizing,
+                        &t,
+                        r,
+                        cx,
+                    ));
+                }
+                column = column.child(row_el);
+            }
+            if row_count == 2 {
+                column = column.child(split_handle(
+                    SplitAxis::Rows,
+                    self.split_row_ratio,
+                    resizing,
+                    &t,
+                    0,
+                    cx,
+                ));
+            }
+            column.into_any_element()
+        });
+        let panes: Vec<AnyElement> = grid.into_iter().chain(single_pane).collect();
 
         let connection_screen = self
             .connection_screen_tab()
@@ -222,9 +278,9 @@ impl AppState {
             let resizing = self.split_resizing;
             let view = cx.entity();
             move |_, _, window, _| {
-                if !resizing {
+                let Some(axis) = resizing else {
                     return;
-                }
+                };
                 let v = view.clone();
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                     if phase != DispatchPhase::Bubble {
@@ -233,9 +289,17 @@ impl AppState {
                     let Some(rect) = SPLIT_BOUNDS.with(|b| b.get()) else {
                         return;
                     };
-                    let next = (ev.position.x - rect.left()) / rect.size.width;
                     v.update(cx, |this, cx| {
-                        this.split_ratio = next.clamp(0.22, 0.78);
+                        match axis {
+                            SplitAxis::Columns => {
+                                let next = (ev.position.x - rect.left()) / rect.size.width;
+                                this.split_ratio = next.clamp(0.22, 0.78);
+                            }
+                            SplitAxis::Rows => {
+                                let next = (ev.position.y - rect.top()) / rect.size.height;
+                                this.split_row_ratio = next.clamp(0.22, 0.78);
+                            }
+                        }
                         cx.notify();
                     });
                 });
@@ -245,7 +309,7 @@ impl AppState {
                         return;
                     }
                     v.update(cx, |this, cx| {
-                        this.split_resizing = false;
+                        this.split_resizing = None;
                         cx.notify();
                     });
                 });
@@ -316,8 +380,11 @@ impl AppState {
                         .min_h_0()
                         .min_w_0()
                         .flex_1()
-                        .when(self.split_resizing, |d| {
-                            d.cursor(CursorStyle::ResizeLeftRight)
+                        .when_some(self.split_resizing, |d, axis| {
+                            d.cursor(match axis {
+                                SplitAxis::Columns => CursorStyle::ResizeLeftRight,
+                                SplitAxis::Rows => CursorStyle::ResizeUpDown,
+                            })
                         })
                         .child(split_tracker)
                         .children(panes)
@@ -420,5 +487,359 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.render_settings_pane_impl(window, cx)
+    }
+}
+
+/// A draggable divider of the split grid. Columns: sits in a two-pane row on
+/// the gap between its panes. Rows: sits on the gap between the two rows.
+fn split_handle(
+    axis: SplitAxis,
+    ratio: f32,
+    resizing: Option<SplitAxis>,
+    t: &crate::theme::Tokens,
+    index: usize,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let active = resizing == Some(axis);
+    let group: SharedString = format!("split-handle-{axis:?}-{index}").into();
+    let accent = t.accent;
+    let line = div()
+        .absolute()
+        .rounded_full()
+        .bg(if active {
+            t.accent
+        } else {
+            gpui::transparent_black()
+        })
+        .group_hover(group.clone(), move |s| s.bg(accent.opacity(0.8)));
+    let line = match axis {
+        SplitAxis::Columns => line.top(px(24.)).bottom(px(24.)).left(px(4.)).w(px(2.)),
+        SplitAxis::Rows => line.left(px(24.)).right(px(24.)).top(px(4.)).h(px(2.)),
+    };
+    let handle = div()
+        .id(SharedString::from(format!("split-handle-{axis:?}-{index}")))
+        .group(group)
+        .absolute()
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if SPLIT_BOUNDS
+                    .with(|b| b.get())
+                    .is_some_and(|b| b.size.width > px(0.))
+                {
+                    this.split_resizing = Some(axis);
+                    cx.notify();
+                }
+            }),
+        )
+        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+            // Double-click a divider to even the panes out again.
+            if ev.click_count() >= 2 {
+                match axis {
+                    SplitAxis::Columns => this.split_ratio = 0.5,
+                    SplitAxis::Rows => this.split_row_ratio = 0.5,
+                }
+                cx.notify();
+            }
+        }))
+        .child(line);
+    // The grid has SPLIT_GAP of padding, so the gap's middle sits a little off
+    // `ratio` of the full size; 10px of handle covers it either way.
+    match axis {
+        SplitAxis::Columns => handle
+            .top_0()
+            .bottom_0()
+            .left(gpui::relative(ratio))
+            .ml(px(-5.))
+            .w(px(10.))
+            .cursor(CursorStyle::ResizeLeftRight),
+        SplitAxis::Rows => handle
+            .left_0()
+            .right_0()
+            .top(gpui::relative(ratio))
+            .mt(px(-5.))
+            .h(px(10.))
+            .cursor(CursorStyle::ResizeUpDown),
+    }
+    .into_any_element()
+}
+
+impl AppState {
+    /// One pane of the split grid: a card with its own header (number,
+    /// status, host, actions) so every terminal reads as a separate window.
+    /// The focused one gets an accent border and glow; the rest are dimmed a
+    /// touch.
+    #[allow(clippy::too_many_arguments)]
+    fn render_split_card(
+        &mut self,
+        tab: &TabSession,
+        number: usize,
+        count: usize,
+        focused: bool,
+        zoomed: bool,
+        broadcast: bool,
+        inner: gpui::Div,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = cx.az().clone();
+        let local = api::is_local_session(&tab.id);
+        let host_color = self
+            .hosts
+            .iter()
+            .find(|h| h.id == tab.host_id)
+            .and_then(|h| crate::components::host_status::host_color(h, cx));
+        let dot = match tab.status {
+            TabStatus::Connected => crate::theme::css("#4ade80"),
+            TabStatus::Connecting | TabStatus::Reconnecting => crate::theme::css("#fbbf24"),
+            TabStatus::Error => t.danger,
+            TabStatus::Disconnected => t.text_muted,
+        };
+        let status_label = match tab.status {
+            TabStatus::Connected => None,
+            TabStatus::Connecting => Some("connecting…"),
+            TabStatus::Reconnecting => Some("reconnecting…"),
+            TabStatus::Error => Some("error"),
+            TabStatus::Disconnected => Some("disconnected"),
+        };
+        let subtitle = if local {
+            "local".to_string()
+        } else if tab.port == 22 {
+            format!("{}@{}", tab.username, tab.hostname)
+        } else {
+            format!("{}@{}:{}", tab.username, tab.hostname, tab.port)
+        };
+        let border = if focused { t.accent } else { t.border_subtle };
+        let id = tab.id.clone();
+
+        let header_btn = |name: &'static str,
+                          ic: IconName,
+                          tip: String,
+                          danger: bool,
+                          f: std::rc::Rc<dyn Fn(&mut AppState, &mut Context<AppState>)>,
+                          cx: &mut Context<AppState>| {
+            let hover_color = if danger { t.danger } else { t.text };
+            div()
+                .id(SharedString::from(format!("pane-{name}-{}", tab.id)))
+                .flex_none()
+                .rounded_md_tw()
+                .p(px(3.))
+                .text_color(t.text_muted)
+                .hover(move |s| s.bg(t.bg_card_hover).text_color(hover_color))
+                .tooltip(crate::ui::tooltip::text(tip))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    f(this, cx);
+                }))
+                .child(icon(ic).size(13.))
+                .into_any_element()
+        };
+
+        let zoom_id = id.clone();
+        let unsplit_id = id.clone();
+        let close_id = id.clone();
+        let buttons = vec![
+            header_btn(
+                "zoom",
+                if zoomed {
+                    IconName::Columns2
+                } else {
+                    IconName::Square
+                },
+                if zoomed {
+                    "Back to the grid · Alt+Shift+Z".into()
+                } else {
+                    "Zoom this pane · Alt+Shift+Z".into()
+                },
+                false,
+                std::rc::Rc::new(move |this, cx| this.toggle_zoom_pane(&zoom_id, cx)),
+                cx,
+            ),
+            header_btn(
+                "unsplit",
+                IconName::Minus,
+                "Take out of the split (the tab stays open)".into(),
+                false,
+                std::rc::Rc::new(move |this, cx| this.remove_from_split(&unsplit_id, cx)),
+                cx,
+            ),
+            header_btn(
+                "close",
+                IconName::X,
+                format!("Close {}", tab.title),
+                true,
+                std::rc::Rc::new(move |this, cx| this.request_close_tab(&close_id, cx)),
+                cx,
+            ),
+        ];
+
+        let header_id = id.clone();
+        let header = div()
+            .id(SharedString::from(format!("pane-header-{}", tab.id)))
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(7.))
+            .h(px(28.))
+            .pl(px(8.))
+            .pr(px(4.))
+            .border_b_1()
+            .border_color(if focused {
+                t.accent.opacity(0.45)
+            } else {
+                t.border_subtle
+            })
+            .bg(if focused { t.accent_muted } else { t.bg_card })
+            .text_xs_tw()
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                if ev.click_count() >= 2 {
+                    this.toggle_zoom_pane(&header_id, cx);
+                } else {
+                    this.focus_pane(&header_id, cx);
+                }
+            }))
+            .when_some(host_color, |d, color| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.))
+                        .bg(color),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .min_w(px(16.))
+                    .h(px(16.))
+                    .px(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md_tw()
+                    .medium()
+                    .bg(if focused { t.accent } else { t.bg_card_hover })
+                    .text_color(if focused { t.accent_fg } else { t.text_muted })
+                    .child(number.to_string()),
+            )
+            .child(if local {
+                div()
+                    .flex_none()
+                    .text_color(if focused { t.accent } else { t.text_muted })
+                    .child(icon(IconName::SquareTerminal).size(13.).stroke(1.75))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_none()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(dot)
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .flex_1()
+                    .items_baseline()
+                    .gap(px(6.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(220.))
+                            .truncate()
+                            .medium()
+                            .text_color(if focused { t.text } else { t.text_secondary })
+                            .child(tab.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(t.text_muted)
+                            .child(subtitle),
+                    )
+                    .when_some(status_label, |d, label| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_color(if tab.status == TabStatus::Error {
+                                    t.danger
+                                } else {
+                                    t.text_muted
+                                })
+                                .child(label),
+                        )
+                    }),
+            )
+            .when(zoomed, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .rounded_md_tw()
+                        .px(px(6.))
+                        .bg(t.bg_card_hover)
+                        .text_color(t.text_muted)
+                        .child(format!("zoomed · {count} panes")),
+                )
+            })
+            .when(broadcast, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_color(t.accent)
+                        .child(icon(IconName::Network).size(12.)),
+                )
+            })
+            .children(buttons);
+
+        let inner = inner.when(!focused, |d| {
+            // A light veil over the panes that don't have the keyboard. It
+            // has no listeners, so clicks still reach the terminal.
+            d.child(div().absolute().inset_0().bg(t.terminal_bg.opacity(0.22)))
+        });
+
+        let pane_id = id.clone();
+        div()
+            .id(SharedString::from(format!("pane-{}", tab.id)))
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .rounded_lg_tw()
+            .border_1()
+            .border_color(border)
+            .bg(t.terminal_bg)
+            .when(focused, |d| {
+                d.shadow(vec![gpui::BoxShadow {
+                    color: t.accent.opacity(0.28),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(14.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if this.active_tab_id.as_deref() != Some(pane_id.as_str()) {
+                        this.active_tab_id = Some(pane_id.clone());
+                        this.after_view_change(cx);
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(header)
+            .child(inner)
+            .into_any_element()
     }
 }

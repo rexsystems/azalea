@@ -1,44 +1,296 @@
-//! Split view handlers from App.tsx: splitActiveTab, openSplitSession,
-//! splitWithExistingTab, splitSessionOptions and the "Split terminal" picker.
+//! Split view: any number of terminals (up to nine) tiled in a grid. Tabs
+//! that share a `split_group` are shown together whenever one of them is
+//! active. Handlers for adding panes (new host or an open tab), taking them
+//! out, zooming one, moving between them, and the "Split terminal" picker.
 
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, SharedString, Window};
 
 use crate::api::{self, Host};
+use crate::app::keys::{
+    FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, SplitPane, ZoomPane,
+};
 use crate::app::sessions::{DEFAULT_COLS, DEFAULT_ROWS};
 use crate::app::{AppState, TabSession, TabStatus};
 use crate::bridge;
 use crate::ui::select_host::{select_host_dialog, OpenSessionOption, SelectHostProps};
 
+/// The most terminals one split view shows at once (a 3×3 grid).
+pub const MAX_SPLIT_PANES: usize = 9;
+
+/// Which divider of the split grid is being dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitAxis {
+    /// The divider between the first and second column.
+    Columns,
+    /// The divider between the first and second row.
+    Rows,
+}
+
+/// Direction for moving the keyboard between panes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// How many columns the grid uses for `n` panes: 2 side by side, then a
+/// near-square grid (2×2, 3×2, 3×3).
+pub fn grid_columns(n: usize) -> usize {
+    match n {
+        0 | 1 => 1,
+        2 => 2,
+        _ => (n as f64).sqrt().ceil() as usize,
+    }
+}
+
+/// The pane ids laid out row by row. A short last row stretches its panes.
+pub fn grid_rows(ids: &[String]) -> Vec<Vec<String>> {
+    let cols = grid_columns(ids.len()).max(1);
+    ids.chunks(cols).map(|c| c.to_vec()).collect()
+}
+
 impl AppState {
-    /// splitActiveTab: unsplit, or pick what goes beside the active tab.
-    pub fn split_active_tab(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab().cloned() else {
-            return;
+    /// Every visible tab in the split group of `tab_id`, in tab order. Empty
+    /// when the tab is not in a split (a group needs at least two panes).
+    pub fn split_members_of(&self, tab_id: &str) -> Vec<String> {
+        let Some(group) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.split_group)
+        else {
+            return Vec::new();
         };
-        if let Some(mate) = tab.split_with_id.clone() {
-            // Already split: unsplit (keep both tabs open).
-            for t in self.tabs.iter_mut() {
-                if t.id == tab.id || t.id == mate {
-                    t.split_with_id = None;
+        let ids: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.popped_out && t.split_group == Some(group))
+            .map(|t| t.id.clone())
+            .collect();
+        if ids.len() < 2 {
+            Vec::new()
+        } else {
+            ids
+        }
+    }
+
+    /// The panes shown together with the active tab.
+    pub fn active_split_members(&self) -> Vec<String> {
+        match self.active_tab_id.as_deref() {
+            Some(id) => self.split_members_of(id),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn active_in_split(&self) -> bool {
+        !self.active_split_members().is_empty()
+    }
+
+    fn new_split_group(&mut self) -> u64 {
+        self.next_split_group += 1;
+        self.next_split_group
+    }
+
+    /// Keeps the split groups sane after any change to tabs: popped-out tabs
+    /// leave their group, groups of one dissolve, members sit next to each
+    /// other in the tab bar, and a zoom on a pane that left goes away.
+    pub fn normalize_splits(&mut self) {
+        let mut counts: std::collections::HashMap<u64, usize> = Default::default();
+        for t in self.tabs.iter_mut() {
+            if t.popped_out {
+                t.split_group = None;
+            }
+            if let Some(g) = t.split_group {
+                *counts.entry(g).or_insert(0) += 1;
+            }
+        }
+        for t in self.tabs.iter_mut() {
+            if let Some(g) = t.split_group {
+                if counts.get(&g).copied().unwrap_or(0) < 2 {
+                    t.split_group = None;
                 }
             }
-            self.split_ratio = 0.5;
-            self.focus_active_terminal(cx);
-            cx.notify();
+        }
+        let mut done: std::collections::HashSet<u64> = Default::default();
+        let mut ordered = Vec::with_capacity(self.tabs.len());
+        for tab in &self.tabs {
+            match tab.split_group {
+                None => ordered.push(tab.clone()),
+                Some(g) => {
+                    if done.insert(g) {
+                        ordered.extend(
+                            self.tabs
+                                .iter()
+                                .filter(|t| t.split_group == Some(g))
+                                .cloned(),
+                        );
+                    }
+                }
+            }
+        }
+        self.tabs = ordered;
+        if let Some(z) = self.split_zoomed.clone() {
+            if self.split_members_of(&z).is_empty() {
+                self.split_zoomed = None;
+            }
+        }
+        if self.active_split_members().len() < 2 {
+            self.split_ratio = self.split_ratio.clamp(0.22, 0.78);
+        }
+    }
+
+    /// The tab bar's split button and Alt+Shift+D: pick another terminal to
+    /// add to the grid.
+    pub fn split_active_tab(&mut self, cx: &mut Context<Self>) {
+        if self.active_tab().is_none() {
+            return;
+        }
+        let members = self.active_split_members();
+        if members.len() >= MAX_SPLIT_PANES {
+            self.set_status(
+                format!("Split view shows up to {MAX_SPLIT_PANES} terminals"),
+                cx,
+            );
             return;
         }
         self.split_picker_open = true;
         cx.notify();
     }
 
-    /// splitSessionOptions: the other open tabs the active one can pair with.
+    /// Breaks the active split apart (every tab stays open).
+    pub fn unsplit_active(&mut self, cx: &mut Context<Self>) {
+        let members = self.active_split_members();
+        if members.is_empty() {
+            return;
+        }
+        for t in self.tabs.iter_mut() {
+            if members.contains(&t.id) {
+                t.split_group = None;
+            }
+        }
+        self.split_zoomed = None;
+        self.split_ratio = 0.5;
+        self.split_row_ratio = 0.5;
+        self.normalize_splits();
+        self.focus_active_terminal(cx);
+        cx.notify();
+    }
+
+    /// Takes one pane out of the grid. The tab stays open in the tab bar.
+    pub fn remove_from_split(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        let members = self.split_members_of(tab_id);
+        if members.is_empty() {
+            return;
+        }
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            t.split_group = None;
+        }
+        // Keep looking at what is left of the grid.
+        if self.active_tab_id.as_deref() == Some(tab_id) {
+            self.active_tab_id = members.iter().find(|id| id.as_str() != tab_id).cloned();
+        }
+        self.normalize_splits();
+        // The removed tab sits right after the grid, not in the middle of it.
+        if let Some(index) = self.tabs.iter().position(|t| t.id == tab_id) {
+            let tab = self.tabs.remove(index);
+            let last = self
+                .tabs
+                .iter()
+                .rposition(|t| members.contains(&t.id))
+                .map(|i| i + 1)
+                .unwrap_or(self.tabs.len());
+            self.tabs.insert(last.min(self.tabs.len()), tab);
+        }
+        self.after_view_change(cx);
+        self.focus_active_terminal(cx);
+        cx.notify();
+    }
+
+    /// Zoom: the pane fills the grid until toggled back.
+    pub fn toggle_zoom_pane(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if self.split_members_of(tab_id).is_empty() {
+            return;
+        }
+        if self.split_zoomed.as_deref() == Some(tab_id)
+            && self.active_tab_id.as_deref() == Some(tab_id)
+        {
+            self.split_zoomed = None;
+        } else {
+            self.split_zoomed = Some(tab_id.to_string());
+            self.active_tab_id = Some(tab_id.to_string());
+        }
+        self.after_view_change(cx);
+        if let Some(view) = self.terminal_views.get(tab_id) {
+            view.update(cx, |view, cx| view.request_focus(cx));
+        }
+        cx.notify();
+    }
+
+    /// Makes a pane the active one and gives it the keyboard.
+    pub fn focus_pane(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if self.active_tab_id.as_deref() != Some(tab_id) {
+            self.active_tab_id = Some(tab_id.to_string());
+            self.after_view_change(cx);
+        }
+        if let Some(view) = self.terminal_views.get(tab_id) {
+            view.update(cx, |view, cx| view.request_focus(cx));
+        }
+        cx.notify();
+    }
+
+    /// Alt+Shift+arrows: move the keyboard to the neighbouring pane.
+    pub fn focus_pane_in_direction(&mut self, dir: PaneDirection, cx: &mut Context<Self>) {
+        let members = self.active_split_members();
+        let Some(active) = self.active_tab_id.clone() else {
+            return;
+        };
+        if members.is_empty() {
+            return;
+        }
+        let rows = grid_rows(&members);
+        let Some((r, c)) = rows
+            .iter()
+            .enumerate()
+            .find_map(|(r, row)| row.iter().position(|id| *id == active).map(|c| (r, c)))
+        else {
+            return;
+        };
+        let target = match dir {
+            PaneDirection::Left => c.checked_sub(1).map(|c| rows[r][c].clone()),
+            PaneDirection::Right => rows[r].get(c + 1).cloned(),
+            PaneDirection::Up | PaneDirection::Down => {
+                let next = if dir == PaneDirection::Up {
+                    r.checked_sub(1)
+                } else {
+                    Some(r + 1).filter(|n| *n < rows.len())
+                };
+                next.map(|nr| {
+                    // Rows can have different lengths: pick the pane under
+                    // the middle of this one.
+                    let centre = (c as f32 + 0.5) / rows[r].len() as f32;
+                    let len = rows[nr].len();
+                    let nc = ((centre * len as f32) as usize).min(len - 1);
+                    rows[nr][nc].clone()
+                })
+            }
+        };
+        if let Some(id) = target {
+            self.split_zoomed = None;
+            self.focus_pane(&id, cx);
+        }
+    }
+
+    /// splitSessionOptions: the other open tabs that can join the grid.
     pub fn split_session_options(&self) -> Vec<OpenSessionOption> {
         let active = self.active_tab_id.as_deref();
+        let members = self.active_split_members();
         self.tabs
             .iter()
-            .filter(|t| !t.popped_out && Some(t.id.as_str()) != active)
+            .filter(|t| !t.popped_out && Some(t.id.as_str()) != active && !members.contains(&t.id))
             .map(|t| {
                 let local = api::is_local_session(&t.id);
                 OpenSessionOption {
@@ -55,8 +307,34 @@ impl AppState {
             .collect()
     }
 
-    /// openSplitSession: connect to `host` in a new tab shown beside the
-    /// active one.
+    /// The group the active tab is in, creating one if it has none.
+    fn anchor_group(&mut self, anchor_id: &str) -> Option<u64> {
+        let existing = self
+            .tabs
+            .iter()
+            .find(|t| t.id == anchor_id)?
+            .split_group
+            .filter(|_| !self.split_members_of(anchor_id).is_empty());
+        let group = match existing {
+            Some(g) => g,
+            None => self.new_split_group(),
+        };
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == anchor_id) {
+            t.split_group = Some(group);
+        }
+        Some(group)
+    }
+
+    /// Where a new member of `group` goes in the tab list: after the last one.
+    fn after_last_member(&self, group: u64) -> usize {
+        self.tabs
+            .iter()
+            .rposition(|t| t.split_group == Some(group))
+            .map(|i| i + 1)
+            .unwrap_or(self.tabs.len())
+    }
+
+    /// openSplitSession: connect to `host` in a new tab added to the grid.
     pub fn open_split_session(&mut self, host: Host, cx: &mut Context<Self>) {
         let Some(anchor_id) = self.active_tab_id.clone() else {
             return;
@@ -114,21 +392,18 @@ impl AppState {
             let linked = this
                 .update(cx, |this, cx| {
                     // The anchor may have closed while the key picker was up.
-                    let Some(anchor_index) = this.tabs.iter().position(|t| t.id == anchor_id)
-                    else {
+                    if !this.tabs.iter().any(|t| t.id == anchor_id) {
+                        return false;
+                    }
+                    if this.split_members_of(&anchor_id).len() >= MAX_SPLIT_PANES {
+                        return false;
+                    }
+                    let Some(group) = this.anchor_group(&anchor_id) else {
                         return false;
                     };
-                    this.split_ratio = 0.5;
-                    // Drop any pair the anchor was already in.
-                    for t in this.tabs.iter_mut() {
-                        if t.split_with_id.as_deref() == Some(anchor_id.as_str()) {
-                            t.split_with_id = None;
-                        }
-                    }
-                    this.tabs[anchor_index].split_with_id = Some(session_id.clone());
-                    // Keep the split tab glued to its partner in the tab bar.
+                    let at = this.after_last_member(group);
                     this.tabs.insert(
-                        anchor_index + 1,
+                        at,
                         TabSession {
                             id: session_id.clone(),
                             host_id: target.id.clone(),
@@ -140,17 +415,21 @@ impl AppState {
                             error: None,
                             logs: vec!["Starting session...".into()],
                             had_connected: false,
-                            split_with_id: Some(anchor_id.clone()),
+                            split_group: Some(group),
                             popped_out: false,
                         },
                     );
+                    this.split_zoomed = None;
+                    this.normalize_splits();
                     this.ensure_terminal(&session_id, false, cx);
-                    // Like the web pane's mount effect: the new pane takes the
-                    // keyboard (and so becomes the active tab).
+                    // The new pane takes the keyboard (and so becomes the
+                    // active tab).
+                    this.active_tab_id = Some(session_id.clone());
                     if let Some(view) = this.terminal_views.get(&session_id) {
                         view.update(cx, |view, cx| view.request_focus(cx));
                     }
                     this.after_tabs_changed(cx);
+                    this.after_view_change(cx);
                     cx.notify();
                     true
                 })
@@ -180,7 +459,7 @@ impl AppState {
         .detach();
     }
 
-    /// splitWithExistingTab: show an open tab beside the active one.
+    /// splitWithExistingTab: add an open tab to the active tab's grid.
     pub fn split_with_existing_tab(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let Some(anchor_id) = self.active_tab_id.clone() else {
             return;
@@ -195,40 +474,76 @@ impl AppState {
         if !mate_ok || !self.tabs.iter().any(|t| t.id == anchor_id) {
             return;
         }
-        self.split_ratio = 0.5;
-        // Clear any previous split links that involve either pane.
-        for t in self.tabs.iter_mut() {
-            let involved = t.id == anchor_id
-                || t.id == session_id
-                || t.split_with_id.as_deref() == Some(anchor_id.as_str())
-                || t.split_with_id.as_deref() == Some(session_id);
-            if involved {
-                t.split_with_id = None;
-            }
+        if self.split_members_of(&anchor_id).len() >= MAX_SPLIT_PANES {
+            return;
         }
-        for t in self.tabs.iter_mut() {
-            if t.id == anchor_id {
-                t.split_with_id = Some(session_id.to_string());
-            } else if t.id == session_id {
-                t.split_with_id = Some(anchor_id.clone());
-            }
+        let Some(group) = self.anchor_group(&anchor_id) else {
+            return;
+        };
+        // The mate leaves whatever grid it was in and joins this one.
+        if let Some(index) = self.tabs.iter().position(|t| t.id == session_id) {
+            let mut mate = self.tabs.remove(index);
+            mate.split_group = Some(group);
+            let at = self.after_last_member(group);
+            self.tabs.insert(at, mate);
         }
-        // Move the mate right after the anchor.
-        if let Some(mate_index) = self.tabs.iter().position(|t| t.id == session_id) {
-            let mate = self.tabs.remove(mate_index);
-            if let Some(anchor_index) = self.tabs.iter().position(|t| t.id == anchor_id) {
-                self.tabs.insert(anchor_index + 1, mate);
-            } else {
-                self.tabs.push(mate);
-            }
-        }
+        self.split_zoomed = None;
+        self.normalize_splits();
         self.viewing_terminal = true;
+        // The pane that just appeared takes the keyboard.
+        self.active_tab_id = Some(session_id.to_string());
         self.after_view_change(cx);
-        // The pane that just appeared takes the keyboard, as in the web app.
         if let Some(view) = self.terminal_views.get(session_id) {
             view.update(cx, |view, cx| view.request_focus(cx));
         }
         cx.notify();
+    }
+
+    pub fn on_split_pane(&mut self, _: &SplitPane, _: &mut Window, cx: &mut Context<Self>) {
+        if self.command_palette_open || !self.viewing_terminal {
+            return;
+        }
+        self.split_active_tab(cx);
+    }
+
+    pub fn on_zoom_pane(&mut self, _: &ZoomPane, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.viewing_terminal {
+            return;
+        }
+        if let Some(id) = self.active_tab_id.clone() {
+            self.toggle_zoom_pane(&id, cx);
+        }
+    }
+
+    pub fn on_focus_pane_left(
+        &mut self,
+        _: &FocusPaneLeft,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_pane_in_direction(PaneDirection::Left, cx);
+    }
+
+    pub fn on_focus_pane_right(
+        &mut self,
+        _: &FocusPaneRight,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_pane_in_direction(PaneDirection::Right, cx);
+    }
+
+    pub fn on_focus_pane_up(&mut self, _: &FocusPaneUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.focus_pane_in_direction(PaneDirection::Up, cx);
+    }
+
+    pub fn on_focus_pane_down(
+        &mut self,
+        _: &FocusPaneDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_pane_in_direction(PaneDirection::Down, cx);
     }
 }
 
@@ -253,7 +568,7 @@ pub fn render_split_picker(
             id: "split-picker",
             title: "Split terminal".into(),
             message: Some(SharedString::from(
-                "Pick an open terminal or start another host beside this one.",
+                "Pick an open terminal or start another host to add to this view.",
             )),
             hosts: state.hosts.clone(),
             sessions: state.split_session_options(),
@@ -283,4 +598,34 @@ pub fn render_split_picker(
         window,
         cx,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(n: usize) -> Vec<String> {
+        (0..n).map(|i| i.to_string()).collect()
+    }
+
+    fn shape(n: usize) -> Vec<usize> {
+        grid_rows(&ids(n)).iter().map(|r| r.len()).collect()
+    }
+
+    #[test]
+    fn grid_shapes() {
+        assert_eq!(shape(2), vec![2]);
+        assert_eq!(shape(3), vec![2, 1]);
+        assert_eq!(shape(4), vec![2, 2]);
+        assert_eq!(shape(5), vec![3, 2]);
+        assert_eq!(shape(6), vec![3, 3]);
+        assert_eq!(shape(7), vec![3, 3, 1]);
+        assert_eq!(shape(9), vec![3, 3, 3]);
+    }
+
+    #[test]
+    fn grid_keeps_tab_order() {
+        let rows = grid_rows(&ids(4));
+        assert_eq!(rows, vec![vec!["0", "1"], vec!["2", "3"]]);
+    }
 }

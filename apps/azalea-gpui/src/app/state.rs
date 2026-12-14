@@ -108,7 +108,8 @@ pub struct TabSession {
     pub error: Option<String>,
     pub logs: Vec<String>,
     pub had_connected: bool,
-    pub split_with_id: Option<String>,
+    /// Tabs with the same group are tiled together in split view.
+    pub split_group: Option<u64>,
     pub popped_out: bool,
 }
 
@@ -187,8 +188,14 @@ pub struct AppState {
     pub reconnect_timers: HashMap<String, gpui::Task<()>>,
     pub reconnect_ui: HashMap<String, ReconnectInfo>,
     pub broadcasting: bool,
+    /// Width share of the first column when the grid has two columns.
     pub split_ratio: f32,
-    pub split_resizing: bool,
+    /// Height share of the first row when the grid has two rows.
+    pub split_row_ratio: f32,
+    pub split_resizing: Option<crate::app::split::SplitAxis>,
+    /// The pane filling the grid while it is zoomed.
+    pub split_zoomed: Option<String>,
+    pub next_split_group: u64,
     pub split_picker_open: bool,
     pub files_panel_session_id: Option<String>,
     pub snippets_open: bool,
@@ -261,7 +268,10 @@ impl AppState {
             reconnect_ui: HashMap::new(),
             broadcasting: false,
             split_ratio: 0.5,
-            split_resizing: false,
+            split_row_ratio: 0.5,
+            split_resizing: None,
+            split_zoomed: None,
+            next_split_group: 0,
             split_picker_open: false,
             files_panel_session_id: None,
             snippets_open: false,
@@ -530,6 +540,12 @@ impl Render for AppState {
             .on_action(cx.listener(Self::on_previous_tab))
             .on_action(cx.listener(Self::on_close_active_tab))
             .on_action(cx.listener(Self::on_duplicate_active_tab))
+            .on_action(cx.listener(Self::on_split_pane))
+            .on_action(cx.listener(Self::on_zoom_pane))
+            .on_action(cx.listener(Self::on_focus_pane_left))
+            .on_action(cx.listener(Self::on_focus_pane_right))
+            .on_action(cx.listener(Self::on_focus_pane_up))
+            .on_action(cx.listener(Self::on_focus_pane_down))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.account_panel_open {
                     this.acct_close(cx);

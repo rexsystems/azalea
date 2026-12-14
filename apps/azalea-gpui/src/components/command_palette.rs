@@ -24,6 +24,8 @@ pub enum PaletteAction {
     NewHost,
     NewGroup,
     LocalTerminal,
+    SplitPane,
+    Unsplit,
     Recordings,
     SignIn,
     Host(String),
@@ -189,6 +191,33 @@ impl AppState {
                 "record replay asciicast cast playback",
             ),
         ];
+        if self.active_tab().is_some() {
+            let panes = self.active_split_members().len();
+            if panes < crate::app::split::MAX_SPLIT_PANES {
+                actions.push(item(
+                    PaletteAction::SplitPane,
+                    if panes >= 2 {
+                        "Add terminal to split"
+                    } else {
+                        "Split view"
+                    },
+                    "Tile another terminal beside this one · Alt+Shift+D",
+                    "Actions",
+                    IconName::Columns2,
+                    "split pane grid tile side by side",
+                ));
+            }
+            if panes >= 2 {
+                actions.push(item(
+                    PaletteAction::Unsplit,
+                    "Unsplit",
+                    "Back to one terminal; every tab stays open",
+                    "Actions",
+                    IconName::Square,
+                    "split pane grid merge close",
+                ));
+            }
+        }
         if can_sign_in {
             actions.push(item(
                 PaletteAction::SignIn,
@@ -299,6 +328,12 @@ impl AppState {
             PaletteAction::LocalTerminal => {
                 self.open_local_terminal(cx);
             }
+            PaletteAction::SplitPane => {
+                self.viewing_terminal = true;
+                self.after_view_change(cx);
+                self.split_active_tab(cx);
+            }
+            PaletteAction::Unsplit => self.unsplit_active(cx),
             PaletteAction::Recordings => self.open_recordings(cx),
             PaletteAction::SignIn => self.handle_sign_in_for_sync(cx),
             PaletteAction::Host(id) => {

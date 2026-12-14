@@ -106,7 +106,10 @@ pub fn listen(cx: &mut App) {
             cx.update(|cx| {
                 crate::app::show_main_window(cx);
                 let Some(id) = target else { return };
-                let Some(view) = cx.try_global::<crate::app::MainWindow>().map(|m| m.view.clone()) else {
+                let Some(view) = cx
+                    .try_global::<crate::app::MainWindow>()
+                    .map(|m| m.view.clone())
+                else {
                     return;
                 };
                 view.update(cx, |state, cx| {
@@ -124,7 +127,9 @@ pub fn listen(cx: &mut App) {
 fn connect_target(line: &[u8]) -> Option<String> {
     let line = std::str::from_utf8(line).ok()?.trim();
     let id = line.strip_prefix("connect ")?.trim();
-    let plain = !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let plain = !id.is_empty()
+        && id.len() <= 64
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     plain.then(|| id.to_string())
 }
 
