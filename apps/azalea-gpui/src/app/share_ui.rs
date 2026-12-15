@@ -245,6 +245,8 @@ impl AppState {
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w_0()
                         .child(div().text_xs_tw().medium().text_color(t.text).child(label))
                         .child(div().text_xs_tw().text_color(t.text_muted).child(hint)),
                 )
