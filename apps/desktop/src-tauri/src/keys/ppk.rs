@@ -311,7 +311,7 @@ fn build_rsa(public: &[u8], private: &[u8], comment: &str) -> anyhow::Result<Pri
     let q = read_mpint(private, &mut vo)?;
     let _iqmp = read_mpint(private, &mut vo)?;
 
-    let rsa_key = rsa::RsaPrivateKey::from_components(n, e, d, vec![p, q])
+    let rsa_key = rsa::PrivateKey::from_components(n, e, d, vec![p, q])
         .map_err(|err| anyhow::anyhow!("PPK RSA: {err}"))?;
     let keypair: RsaKeypair = rsa_key
         .try_into()

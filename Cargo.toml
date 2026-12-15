@@ -9,3 +9,9 @@ opt-level = 2
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+# tray-icon pulls in the GTK3 bindings, which stop at glib 0.18; the fix for
+# GHSA-wrw7-89jp-8q8g (VariantStrIter unsoundness) only shipped in 0.20. Use
+# the same patched 0.18.5 the Tauri app ships (see its AZALEA-PATCH.md).
+[patch.crates-io]
+glib = { path = "apps/desktop/src-tauri/patches/glib" }

@@ -36,6 +36,6 @@
     "postcss": "8.5.28",
     "browserslist": "4.28.7",
     "baseline-browser-mapping": "2.11.0",
-    "minimatch": "11.0.9"
+    "minimatch": "11.0.13"
   }
 }

@@ -26,12 +26,12 @@ keyring = { version = "3", features = [
 uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
 thiserror = "2"
-russh = "0.65.1"
+russh = "0.66.1"
 russh-sftp = "3"
-rsa = { version = "0.10.0-rc.18", features = ["encoding", "std"] }
+rsa = { version = "0.10.0", features = ["encoding", "std"] }
 pkcs1 = { version = "0.8.0-rc.4", features = ["pem", "std"] }
 pkcs8 = { version = "0.11", features = ["pem", "std", "encryption"] }
-ssh-key = { version = "=0.7.0-rc.11", features = ["ed25519", "rsa", "ecdsa", "p256", "p384", "p521", "dsa", "encryption"] }
+ssh-key = { version = "=0.7.0-rc.13", features = ["ed25519", "rsa", "ecdsa", "p256", "p384", "p521", "dsa", "encryption"] }
 base64 = "0.22"
 parking_lot = "0.12"
 chrono = "0.4"

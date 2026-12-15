@@ -224,7 +224,7 @@ fn parse_via_openssh_lenient(normalized: &str) -> anyhow::Result<PrivateKey> {
             let q = mpint_to_uint(read_ssh_string(private, &mut po)?);
             let comment = read_ssh_string(private, &mut po)?;
 
-            let rsa_key = rsa::RsaPrivateKey::from_components(n, e, d, vec![p, q])
+            let rsa_key = rsa::PrivateKey::from_components(n, e, d, vec![p, q])
                 .map_err(|err| anyhow::anyhow!("RSA from OpenSSH components failed: {err}"))?;
             let keypair: RsaKeypair = rsa_key
                 .try_into()
@@ -314,7 +314,7 @@ fn parse_via_pkcs1_pem(normalized: &str) -> anyhow::Result<PrivateKey> {
         anyhow::bail!("encrypted pkcs1");
     }
 
-    let rsa = rsa::RsaPrivateKey::from_pkcs1_pem(normalized)
+    let rsa = rsa::PrivateKey::from_pkcs1_pem(normalized)
         .map_err(|err| anyhow::anyhow!("PKCS#1 RSA parse failed: {err}"))?;
     let keypair: ssh_key::private::RsaKeypair = rsa
         .try_into()
@@ -359,7 +359,7 @@ fn parse_via_pkcs8_pem(normalized: &str, passphrase: Option<&str>) -> anyhow::Re
             return Err(anyhow::anyhow!("KEY_NEEDS_PASSPHRASE"));
         };
         let pw = phrase.as_bytes();
-        if let Ok(rsa) = rsa::RsaPrivateKey::from_pkcs8_encrypted_pem(normalized, pw) {
+        if let Ok(rsa) = rsa::PrivateKey::from_pkcs8_encrypted_pem(normalized, pw) {
             let keypair: ssh_key::private::RsaKeypair = rsa
                 .try_into()
                 .map_err(|err| anyhow::anyhow!("RSA key conversion failed: {err}"))?;
@@ -385,7 +385,7 @@ fn parse_via_pkcs8_pem(normalized: &str, passphrase: Option<&str>) -> anyhow::Re
         anyhow::bail!("not pkcs8");
     }
 
-    if let Ok(rsa) = rsa::RsaPrivateKey::from_pkcs8_pem(normalized) {
+    if let Ok(rsa) = rsa::PrivateKey::from_pkcs8_pem(normalized) {
         let keypair: ssh_key::private::RsaKeypair = rsa
             .try_into()
             .map_err(|err| anyhow::anyhow!("RSA key conversion failed: {err}"))?;

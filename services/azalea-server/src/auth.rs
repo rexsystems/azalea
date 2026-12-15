@@ -94,22 +94,17 @@ pub fn issue_access_token(
         iat: now.timestamp(),
         exp: (now + Duration::seconds(expires_in_secs)).timestamp(),
     };
-    encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))
+    let key = EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    encode(&Header::default(), &claims, &key).map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))
 }
 
 pub fn decode_access_token(secret: &str, token: &str) -> ApiResult<Claims> {
-    decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &Validation::default(),
-    )
-    .map(|d| d.claims)
-    .map_err(|_| ApiError::Unauthorized("invalid access token".into()))
+    let key = DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|_| ApiError::Unauthorized("invalid access token".into()))?;
+    decode::<Claims>(token, &key, &Validation::default())
+        .map(|d| d.claims)
+        .map_err(|_| ApiError::Unauthorized("invalid access token".into()))
 }
 
 /// Short-lived access token TTL. Kept short (10 minutes) so a role/disabled
@@ -217,7 +212,7 @@ mod tests {
         let token = encode(
             &Header::new(jsonwebtoken::Algorithm::HS512),
             &claims,
-            &EncodingKey::from_secret(SECRET.as_bytes()),
+            &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
         )
         .unwrap();
         assert!(decode_access_token(SECRET, &token).is_err());
