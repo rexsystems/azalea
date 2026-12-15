@@ -231,11 +231,17 @@ impl AppState {
         // Fill the display name from the address until the user types one.
         let hostname = value(&f.hostname, cx);
         if !is_edit && !f.name_touched && !hostname.is_empty() && name.is_empty() {
-            let short = hostname
+            // A serial device: its own name (ttyUSB0, COM3).
+            let base = if f.options.serial.is_some() {
+                hostname.rsplit(['/', '\\']).next().unwrap_or(&hostname)
+            } else {
+                hostname.as_str()
+            };
+            let short = base
                 .split('.')
                 .next()
                 .filter(|s| !s.is_empty())
-                .unwrap_or(&hostname)
+                .unwrap_or(base)
                 .to_string();
             f.auto_name = short.clone();
             f.last_name = short.clone();
@@ -294,6 +300,10 @@ impl AppState {
             mac_address: value(&f.mac, cx),
             options: f.options.clone(),
         };
+        if values.options.serial.is_some() {
+            // A serial line has no login of its own.
+            values.username.clear();
+        }
         let notes = f.notes.read(cx).value().to_string();
         values.options.notes = (!notes.is_empty()).then_some(notes);
         let startup = value(&f.startup, cx);

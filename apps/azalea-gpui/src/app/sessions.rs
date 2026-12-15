@@ -18,6 +18,10 @@ impl AppState {
     // ---------- connecting ----------
 
     pub(crate) fn host_needs_key(host: &Host) -> bool {
+        // Telnet and serial consoles log in on the line itself.
+        if host.options.telnet || host.options.serial.is_some() {
+            return false;
+        }
         if api::host_has_password(host.id.clone()).unwrap_or(false) {
             return false;
         }
