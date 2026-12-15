@@ -1550,6 +1550,21 @@ async fn run_session(
     mut cancel_rx: oneshot::Receiver<()>,
     key_mismatch: Arc<parking_lot::Mutex<bool>>,
 ) -> anyhow::Result<()> {
+    if host.options.telnet {
+        let _ = generation;
+        return run_telnet(
+            &app,
+            &db,
+            &connected_at,
+            &session_id,
+            &host,
+            (cols, rows),
+            input_rx,
+            resize_rx,
+            cancel_rx,
+        )
+        .await;
+    }
     let config = Arc::new(client::Config {
         inactivity_timeout: Some(std::time::Duration::from_secs(3600)),
         preferred: strict_ssh_preferences(),
@@ -1754,6 +1769,129 @@ async fn run_session(
         &app,
         &session_id,
         if shell_exited {
+            "exited"
+        } else {
+            "disconnected"
+        },
+        None,
+    );
+    Ok(())
+}
+
+/// A Telnet session: TCP to the host, the option dance in
+/// [`super::telnet`], and the same pump as an SSH shell.
+#[allow(clippy::too_many_arguments)]
+async fn run_telnet(
+    app: &AppHandle,
+    db: &SharedDatabase,
+    connected_at: &Arc<std::sync::atomic::AtomicI64>,
+    session_id: &str,
+    host: &Host,
+    (cols, rows): (u32, u32),
+    mut input_rx: mpsc::Receiver<Vec<u8>>,
+    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut cancel_rx: oneshot::Receiver<()>,
+) -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let size = |v: u32| v.clamp(1, u16::MAX as u32) as u16;
+    emit_log(
+        app,
+        session_id,
+        &format!(
+            "Connecting to {}:{} (Telnet, unencrypted)...",
+            host.hostname, host.port
+        ),
+    );
+    if host.options.jump_host_id.is_some() || host.options.proxy_jump.is_some() {
+        emit_log(app, session_id, "Jump hosts are not used for Telnet");
+    }
+    let port = u16::try_from(host.port).unwrap_or(23);
+    let addr = (host.hostname.as_str(), port);
+    let stream = match tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::net::TcpStream::connect(addr),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(err)) => {
+            emit_log(app, session_id, &format!("Connection failed: {err}"));
+            return Err(err.into());
+        }
+        Err(_) => {
+            emit_log(app, session_id, "Connection failed: timed out");
+            anyhow::bail!("Connection timed out");
+        }
+    };
+    let _ = stream.set_nodelay(true);
+    let (mut reader, mut writer) = stream.into_split();
+    let mut telnet = super::telnet::Telnet::new(size(cols), size(rows));
+    writer.write_all(&telnet.hello()).await?;
+
+    connected_at.store(chrono::Utc::now().timestamp(), Ordering::SeqCst);
+    let _ = db.lock().touch_host_connected(&host.id);
+    crate::activity::record(
+        db,
+        crate::activity::entry(
+            "connect",
+            host,
+            session_id,
+            "Connected (Telnet)".to_string(),
+        ),
+    );
+    maybe_record(app, session_id, host, cols, rows);
+    emit_log(app, session_id, "Connected");
+    emit_status(app, session_id, "connected", None);
+    if let Some(command) = host.options.startup_command.as_deref() {
+        let line = format!("{}\r", command.trim_end());
+        writer
+            .write_all(&telnet.encode_input(line.as_bytes()))
+            .await?;
+    }
+
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut closed_by_server = false;
+    loop {
+        tokio::select! {
+            _ = &mut cancel_rx => break,
+            read = reader.read(&mut buf) => match read {
+                Ok(0) => {
+                    closed_by_server = true;
+                    break;
+                }
+                Ok(n) => {
+                    let parsed = telnet.parse(&buf[..n]);
+                    if !parsed.reply.is_empty() {
+                        writer.write_all(&parsed.reply).await?;
+                    }
+                    if !parsed.data.is_empty() {
+                        emit_output(app, session_id, &parsed.data);
+                    }
+                }
+                Err(_) => break,
+            },
+            input = input_rx.recv() => match input {
+                Some(data) => writer.write_all(&telnet.encode_input(&data)).await?,
+                None => break,
+            },
+            resized = resize_rx.recv() => {
+                if let Some((c, r)) = resized {
+                    crate::recording::on_resize(session_id, c, r);
+                    let msg = telnet.resize(size(c), size(r));
+                    if !msg.is_empty() {
+                        writer.write_all(&msg).await?;
+                    }
+                }
+            }
+        }
+    }
+    let _ = writer.shutdown().await;
+    // The far end hanging up is a logout (close the tab); anything else
+    // may reconnect.
+    emit_status(
+        app,
+        session_id,
+        if closed_by_server {
             "exited"
         } else {
             "disconnected"

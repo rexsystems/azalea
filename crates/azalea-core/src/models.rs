@@ -57,6 +57,10 @@ pub struct HostOptions {
     /// and fall back to plain SSH when they do not.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mosh: bool,
+    /// Plain Telnet instead of SSH (old network gear). Unencrypted; no SFTP,
+    /// keys, jump hosts or forwarding.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub telnet: bool,
     /// Record every terminal session to this host (asciicast files).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub record_sessions: bool,

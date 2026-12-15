@@ -136,6 +136,7 @@ impl AppState {
             || options.use_agent
             || options.forward_agent
             || options.mosh
+            || options.telnet
             || options.record_sessions;
         let custom_jump = options.jump_host_id.is_none() && options.proxy_jump.is_some();
         HostDrawerForm {
@@ -753,6 +754,7 @@ impl AppState {
             let custom_jump = f.custom_jump;
             let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
             let (v4, v5) = (view.clone(), view.clone());
+            let v_telnet = view.clone();
             let mut jump_block = div().flex().flex_col().child(
                 select("drawer-jump", jump_value, opts)
                     .label("Jump host")
@@ -818,6 +820,31 @@ impl AppState {
                         text_field(&f.startup)
                             .label("Startup command")
                             .hint("Typed into the shell once it is ready, for example tmux attach or cd /srv/app"),
+                    )
+                    .child(
+                        checkbox("drawer-telnet", "Telnet instead of SSH", f.options.telnet)
+                            .description("For old switches, routers and console servers. Telnet is not encrypted: passwords and everything you type cross the network in the clear. Keys, jump hosts, SFTP and Mosh don't apply.")
+                            .on_change(move |on, window, cx| {
+                                let _ = v_telnet.update(cx, |this, cx| {
+                                    if let Some(f) = this.host_form.as_mut() {
+                                        f.options.telnet = on;
+                                        if on {
+                                            f.options.mosh = false;
+                                        }
+                                        // Swap the default port along.
+                                        let swap = match (on, f.port) {
+                                            (true, 22) => Some(23),
+                                            (false, 23) => Some(22),
+                                            _ => None,
+                                        };
+                                        if let Some(port) = swap {
+                                            f.port = port;
+                                            set_value(&f.port_input, port.to_string(), window, cx);
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }),
                     )
                     .child(
                         checkbox("drawer-mosh", "Use Mosh", f.options.mosh)

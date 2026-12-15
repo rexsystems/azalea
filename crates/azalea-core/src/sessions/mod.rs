@@ -4,6 +4,7 @@ pub mod local;
 pub mod manager;
 pub mod mosh;
 pub mod socks;
+pub mod telnet;
 
 pub use local::{init_local_terminal_manager, SharedLocalTerminalManager};
 pub use manager::{
