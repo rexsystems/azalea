@@ -458,6 +458,12 @@ if [[ "$access_mode" != "1" ]]; then
   proxy_host_port="${web_host_port:-$api_host_port}"
   cat > nginx-host.example.conf <<EOF
 # Add TLS with your reverse proxy before exposing this hostname.
+# Live session sharing streams over WebSockets.
+map \$http_upgrade \$connection_upgrade {
+  default upgrade;
+  ''      close;
+}
+
 server {
   listen 80;
   server_name ${domain%%:*};
@@ -466,6 +472,8 @@ server {
     proxy_request_buffering off;
     proxy_pass http://127.0.0.1:${proxy_host_port};
     proxy_http_version 1.1;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection \$connection_upgrade;
     proxy_buffering off;
     proxy_read_timeout 190s;
     proxy_set_header Host \$host;

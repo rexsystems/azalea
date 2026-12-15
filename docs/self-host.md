@@ -203,12 +203,20 @@ yourdomain.com {
 }
 ```
 
-**Nginx**
+**Nginx** (the `map` goes in the `http` block, or at the top of a
+`conf.d` file; live session sharing needs the WebSocket upgrade)
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+  default upgrade;
+  ''      close;
+}
+
 location /api/ {
   proxy_pass http://127.0.0.1:9482/;
   proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection $connection_upgrade;
   proxy_set_header Host $host;
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto $scheme;
@@ -217,6 +225,11 @@ location /api/ {
   proxy_cookie_path /v1/auth /api/v1/auth;
 }
 ```
+
+Live session sharing links look like `https://yourdomain.com/api/s/<id>#k=…`.
+The part after `#` is the encryption key: browsers never send it, so the
+server only relays bytes it can't read. Shares live in memory and end when
+the app stops sharing.
 
 **Cloudflare Tunnel** straight to the container: use the tunnel hostname as the
 API URL in the app (no `/api` strip). Or tunnel into Caddy with `/api`.
