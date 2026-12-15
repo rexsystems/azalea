@@ -24,6 +24,7 @@ pub struct HostDrawerForm {
     notes: Entity<TextareaState>,
     startup: Entity<InputState>,
     keepalive: Entity<InputState>,
+    certificate: Entity<InputState>,
     mac: Entity<InputState>,
     proxy_jump: Entity<InputState>,
     /// The jump host is typed as `user@host:port` instead of picked.
@@ -135,6 +136,7 @@ impl AppState {
             || options.proxy_jump.is_some()
             || options.startup_command.is_some()
             || options.keepalive_secs.is_some()
+            || options.certificate.is_some()
             || options.use_agent
             || options.forward_agent
             || options.mosh
@@ -164,6 +166,12 @@ impl AppState {
                     .keepalive_secs
                     .map(|s| s.to_string())
                     .unwrap_or_default(),
+            ),
+            certificate: mk(
+                window,
+                cx,
+                "ssh-ed25519-cert-v01@openssh.com AAAA…",
+                options.certificate.as_deref().unwrap_or(""),
             ),
             mac: mk(window, cx, "AA:BB:CC:DD:EE:FF", &mac),
             proxy_jump: mk(
@@ -268,6 +276,8 @@ impl AppState {
         values.options.startup_command = (!startup.is_empty()).then_some(startup);
         // Empty: the default; 0 turns keepalives off.
         values.options.keepalive_secs = value(&f.keepalive, cx).trim().parse::<u32>().ok();
+        let cert = value(&f.certificate, cx).trim().to_string();
+        values.options.certificate = (!cert.is_empty()).then_some(cert);
         if f.custom_jump {
             let spec = value(&f.proxy_jump, cx).trim().to_string();
             values.options.jump_host_id = None;
@@ -847,6 +857,12 @@ impl AppState {
                         text_field(&f.startup)
                             .label("Startup command")
                             .hint("Typed into the shell once it is ready, for example tmux attach or cd /srv/app"),
+                    )
+                    .child(
+                        text_field(&f.certificate)
+                            .label("SSH certificate")
+                            .mono()
+                            .hint("For servers that trust a certificate authority: paste the key's id_…-cert.pub. Used with this host's key, checked for user, expiry and key before sending. Certificates in your SSH agent are picked up on their own."),
                     )
                     .child(
                         text_field(&f.keepalive)

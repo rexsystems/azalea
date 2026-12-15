@@ -309,6 +309,60 @@ async fn rsa_hash<H: client::Handler>(session: &client::Handle<H>) -> Option<Has
     }
 }
 
+/// A FIDO/U2F hardware-backed key (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256).
+pub fn is_security_key(key: &russh::keys::PublicKey) -> bool {
+    matches!(
+        key.algorithm(),
+        russh::keys::Algorithm::SkEd25519 | russh::keys::Algorithm::SkEcdsaSha2NistP256
+    )
+}
+
+/// Why a certificate can't be used right now (expired, not yet valid).
+pub fn certificate_problem(cert: &russh::keys::Certificate) -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if cert.valid_before() <= now {
+        let when = chrono::DateTime::from_timestamp(cert.valid_before() as i64, 0)
+            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_default();
+        return Some(format!("The SSH certificate expired on {when}"));
+    }
+    if cert.valid_after() > now {
+        return Some("The SSH certificate isn't valid yet".to_string());
+    }
+    None
+}
+
+/// The host's certificate, checked against the key it is meant for.
+pub fn certificate_for(
+    host: &Host,
+    key: &russh::keys::PublicKey,
+) -> Result<Option<russh::keys::Certificate>, String> {
+    let Some(text) = host.options.certificate.as_deref() else {
+        return Ok(None);
+    };
+    let cert = russh::keys::Certificate::from_openssh(text.trim())
+        .map_err(|e| format!("The SSH certificate couldn't be read: {e}"))?;
+    if cert.public_key() != key.key_data() {
+        return Err("The SSH certificate is for a different key than this host's".to_string());
+    }
+    if let Some(why) = certificate_problem(&cert) {
+        return Err(why);
+    }
+    if !cert.valid_principals().is_empty()
+        && !cert.valid_principals().iter().any(|p| p == &host.username)
+    {
+        return Err(format!(
+            "The SSH certificate isn't valid for user {} (it is for {})",
+            host.username,
+            cert.valid_principals().join(", ")
+        ));
+    }
+    Ok(Some(cert))
+}
+
 /// Tries, in order: the host's Azalea key, the system agent, the saved
 /// password, then keyboard-interactive (one-time codes, PAM prompts).
 pub async fn authenticate<H: client::Handler>(
@@ -328,6 +382,29 @@ pub async fn authenticate<H: client::Handler>(
         match load_key_pair(key_id) {
             Ok(key_pair) => {
                 let hash = rsa_hash(session).await;
+                // A certificate for this key goes first: servers that trust
+                // a CA often don't list the key itself.
+                match certificate_for(host, key_pair.public_key()) {
+                    Ok(Some(cert)) => {
+                        let auth = session
+                            .authenticate_openssh_cert(
+                                &host.username,
+                                PrivateKeyWithHashAlg::new(Arc::new(key_pair.clone()), hash),
+                                cert,
+                            )
+                            .await?;
+                        if auth.success() {
+                            log("Signed in with an SSH certificate".to_string());
+                            return Ok(());
+                        }
+                        errors.push("The server didn't accept the certificate".to_string());
+                    }
+                    Ok(None) => {}
+                    Err(why) => {
+                        log(why.clone());
+                        errors.push(why);
+                    }
+                }
                 let auth = session
                     .authenticate_publickey(
                         &host.username,
@@ -358,10 +435,33 @@ pub async fn authenticate<H: client::Handler>(
                     } else {
                         None
                     };
-                    match session
-                        .authenticate_publickey_with(&host.username, key, hash, &mut agent)
-                        .await
-                    {
+                    // Hardware keys (FIDO/U2F, `ssh-keygen -t ed25519-sk`)
+                    // live in the agent and wait for a touch.
+                    if is_security_key(&key) {
+                        log("Touch your security key to sign in…".to_string());
+                    }
+                    let attempt = match identity {
+                        russh::keys::agent::AgentIdentity::Certificate { certificate, .. } => {
+                            if let Some(why) = certificate_problem(&certificate) {
+                                log(why);
+                                continue;
+                            }
+                            session
+                                .authenticate_certificate_with(
+                                    &host.username,
+                                    certificate,
+                                    hash,
+                                    &mut agent,
+                                )
+                                .await
+                        }
+                        _ => {
+                            session
+                                .authenticate_publickey_with(&host.username, key, hash, &mut agent)
+                                .await
+                        }
+                    };
+                    match attempt {
                         Ok(auth) if auth.success() => {
                             log("Signed in with a key from the SSH agent".to_string());
                             return Ok(());

@@ -73,6 +73,10 @@ pub struct HostOptions {
     pub forward_x11: bool,
     /// Typed into the shell once it is ready, for example `tmux attach`.
     pub startup_command: Option<String>,
+    /// An OpenSSH user certificate for this host's key (the contents of
+    /// `id_ed25519-cert.pub`), signed by a CA the server trusts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
     /// Seconds between keepalives (ServerAliveInterval). None: the default
     /// (30s); Some(0): off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +106,7 @@ impl HostOptions {
             self.proxy_jump = None;
         }
         self.startup_command = clean(self.startup_command, 1024);
+        self.certificate = clean(self.certificate, 16 * 1024);
         self.keepalive_secs = self.keepalive_secs.map(|s| s.min(3600));
         self.notes = clean(self.notes, 4000);
         self.color = clean(self.color, 16).filter(|c| HOST_COLORS.contains(&c.as_str()));

@@ -640,7 +640,9 @@ pub fn import_private_key_with_id(
 
     match private_key.algorithm() {
         Algorithm::SkEd25519 | Algorithm::SkEcdsaSha2NistP256 => {
-            anyhow::bail!("Security keys (FIDO/U2F) can't be imported as private key files.")
+            anyhow::bail!(
+                "This is a security-key (FIDO/U2F) key: it signs on the hardware, so it can't live in the keychain. Add it to your SSH agent (ssh-add ~/.ssh/id_ed25519_sk) and turn on Use SSH agent for the host; Azalea will ask you to touch the key when signing in."
+            )
         }
         Algorithm::Ed25519 | Algorithm::Rsa { .. } | Algorithm::Ecdsa { .. } | Algorithm::Dsa => {}
         other => anyhow::bail!("Unsupported key algorithm: {other}"),
