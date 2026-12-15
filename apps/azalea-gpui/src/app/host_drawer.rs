@@ -137,6 +137,7 @@ impl AppState {
             || options.forward_agent
             || options.mosh
             || options.telnet
+            || options.forward_x11
             || options.record_sessions;
         let custom_jump = options.jump_host_id.is_none() && options.proxy_jump.is_some();
         HostDrawerForm {
@@ -755,6 +756,7 @@ impl AppState {
             let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
             let (v4, v5) = (view.clone(), view.clone());
             let v_telnet = view.clone();
+            let v_x11 = view.clone();
             let mut jump_block = div().flex().flex_col().child(
                 select("drawer-jump", jump_value, opts)
                     .label("Jump host")
@@ -811,6 +813,18 @@ impl AppState {
                                 let _ = v3.update(cx, |this, cx| {
                                     if let Some(f) = this.host_form.as_mut() {
                                         f.options.forward_agent = on;
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        checkbox("drawer-forward-x11", "Forward X11", f.options.forward_x11)
+                            .description("Programs you start on the server (xclock, gedit, virt-manager) open their windows here. Needs an X server on this computer (built in on Linux, XQuartz on macOS, VcXsrv on Windows) and X11Forwarding yes on the server. Azalea gives the server a stand-in cookie, never your real one.")
+                            .on_change(move |on, _, cx| {
+                                let _ = v_x11.update(cx, |this, cx| {
+                                    if let Some(f) = this.host_form.as_mut() {
+                                        f.options.forward_x11 = on;
                                     }
                                     cx.notify();
                                 });

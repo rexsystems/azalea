@@ -68,6 +68,9 @@ pub struct HostOptions {
     pub use_agent: bool,
     /// Let the server use the local agent (ForwardAgent).
     pub forward_agent: bool,
+    /// Show the server's X11 programs on this computer's display (ssh -X).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forward_x11: bool,
     /// Typed into the shell once it is ready, for example `tmux attach`.
     pub startup_command: Option<String>,
     pub notes: Option<String>,

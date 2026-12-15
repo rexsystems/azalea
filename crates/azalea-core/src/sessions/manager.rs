@@ -390,6 +390,29 @@ impl client::Handler for SshClientHandler {
         Ok(())
     }
 
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: Channel<client::Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Only sessions that asked for X11 have a route.
+        match super::x11::route(&self.session_id) {
+            Some(route) => {
+                reply.accept().await;
+                tokio::spawn(super::x11::serve(channel.into_stream(), route));
+            }
+            None => {
+                reply
+                    .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                    .await;
+            }
+        }
+        Ok(())
+    }
+
     async fn server_channel_open_forwarded_tcpip(
         &mut self,
         channel: Channel<client::Msg>,
@@ -1684,6 +1707,23 @@ async fn run_session(
     emit_log(&app, &session_id, "Opening shell...");
     let mut channel = session.channel_open_session().await?;
     request_pty(&mut channel, cols, rows).await?;
+    if host.options.forward_x11 {
+        match super::x11::prepare(&session_id) {
+            Ok((cookie, screen)) => {
+                match channel
+                    .request_x11(true, false, super::x11::AUTH_PROTO, cookie, screen)
+                    .await
+                {
+                    Ok(()) => emit_log(&app, &session_id, "X11 forwarding on"),
+                    Err(err) => {
+                        super::x11::forget(&session_id);
+                        emit_log(&app, &session_id, &format!("X11 forwarding refused: {err}"))
+                    }
+                }
+            }
+            Err(why) => emit_log(&app, &session_id, &format!("X11 forwarding off: {why}")),
+        }
+    }
     if host.options.forward_agent {
         match channel.agent_forward(true).await {
             Ok(()) => emit_log(&app, &session_id, "Agent forwarding on"),
@@ -1761,6 +1801,7 @@ async fn run_session(
         }
     }
 
+    super::x11::forget(&session_id);
     let _ = session
         .disconnect(Disconnect::ByApplication, "Session closed", "en")
         .await;
