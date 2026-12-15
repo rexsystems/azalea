@@ -9,7 +9,8 @@ use gpui::{AnyElement, Context, SharedString, Window};
 
 use crate::api::{self, Host};
 use crate::app::keys::{
-    FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, SplitPane, ZoomPane,
+    CycleSplitLayout, FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, SplitPane,
+    ZoomPane,
 };
 use crate::app::sessions::{DEFAULT_COLS, DEFAULT_ROWS};
 use crate::app::{AppState, TabSession, TabStatus};
@@ -51,6 +52,125 @@ pub fn grid_columns(n: usize) -> usize {
 pub fn grid_rows(ids: &[String]) -> Vec<Vec<String>> {
     let cols = grid_columns(ids.len()).max(1);
     ids.chunks(cols).map(|c| c.to_vec()).collect()
+}
+
+/// How the panes of a split are arranged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitLayout {
+    /// 2 side by side, then 2×2, 3×2, 3×3.
+    #[default]
+    Grid,
+    /// All side by side.
+    Columns,
+    /// All stacked.
+    Rows,
+    /// The first pane big on the left, the rest stacked on the right.
+    Main,
+}
+
+impl SplitLayout {
+    pub const ALL: [SplitLayout; 4] = [Self::Grid, Self::Columns, Self::Rows, Self::Main];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grid",
+            Self::Columns => "Columns",
+            Self::Rows => "Rows",
+            Self::Main => "Main + stack",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Grid => "grid",
+            Self::Columns => "columns",
+            Self::Rows => "rows",
+            Self::Main => "main",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.as_str() == s)
+    }
+
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|l| *l == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+}
+
+const LAYOUT_KEY: &str = "azalea-split-layout";
+
+pub fn stored_layout() -> SplitLayout {
+    crate::kv::get(LAYOUT_KEY)
+        .and_then(|s| SplitLayout::parse(&s))
+        .unwrap_or_default()
+}
+
+/// The rows of a row-based layout (everything but Main).
+pub fn layout_rows(ids: &[String], layout: SplitLayout) -> Vec<Vec<String>> {
+    match layout {
+        SplitLayout::Grid | SplitLayout::Main => grid_rows(ids),
+        SplitLayout::Columns => vec![ids.to_vec()],
+        SplitLayout::Rows => ids.iter().map(|id| vec![id.clone()]).collect(),
+    }
+}
+
+/// Where each pane sits, in a 0..1 square: (id, left, top, right, bottom).
+/// Only for moving the keyboard between panes, so ratios are ignored.
+pub fn pane_rects(ids: &[String], layout: SplitLayout) -> Vec<(String, [f32; 4])> {
+    if layout == SplitLayout::Main && ids.len() >= 2 {
+        let rest = (ids.len() - 1) as f32;
+        let mut out = vec![(ids[0].clone(), [0., 0., 0.5, 1.])];
+        for (i, id) in ids[1..].iter().enumerate() {
+            let i = i as f32;
+            out.push((id.clone(), [0.5, i / rest, 1., (i + 1.) / rest]));
+        }
+        return out;
+    }
+    let rows = layout_rows(ids, layout);
+    let n = rows.len() as f32;
+    let mut out = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        let len = row.len() as f32;
+        for (c, id) in row.iter().enumerate() {
+            let (r, c) = (r as f32, c as f32);
+            out.push((id.clone(), [c / len, r / n, (c + 1.) / len, (r + 1.) / n]));
+        }
+    }
+    out
+}
+
+/// The pane next to `from` in a direction: the closest one past its edge,
+/// preferring panes that overlap it sideways.
+pub fn neighbour(rects: &[(String, [f32; 4])], from: &str, dir: PaneDirection) -> Option<String> {
+    let [l, t, r, b] = rects.iter().find(|(id, _)| id == from)?.1;
+    let (cx, cy) = ((l + r) / 2., (t + b) / 2.);
+    const EPS: f32 = 1e-4;
+    rects
+        .iter()
+        .filter(|(id, _)| id != from)
+        .filter_map(|(id, [l2, t2, r2, b2])| {
+            let (cx2, cy2) = ((l2 + r2) / 2., (t2 + b2) / 2.);
+            let (ahead, overlap, along, across) = match dir {
+                PaneDirection::Left => {
+                    (*r2 <= l + EPS, *t2 < b && *b2 > t, l - r2, (cy - cy2).abs())
+                }
+                PaneDirection::Right => {
+                    (*l2 >= r - EPS, *t2 < b && *b2 > t, l2 - r, (cy - cy2).abs())
+                }
+                PaneDirection::Up => (*b2 <= t + EPS, *l2 < r && *r2 > l, t - b2, (cx - cx2).abs()),
+                PaneDirection::Down => {
+                    (*t2 >= b - EPS, *l2 < r && *r2 > l, t2 - b, (cx - cx2).abs())
+                }
+            };
+            ahead.then(|| {
+                let score = along + across + if overlap { 0. } else { 10. };
+                (score, id.clone())
+            })
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
 }
 
 impl AppState {
@@ -251,36 +371,29 @@ impl AppState {
         if members.is_empty() {
             return;
         }
-        let rows = grid_rows(&members);
-        let Some((r, c)) = rows
-            .iter()
-            .enumerate()
-            .find_map(|(r, row)| row.iter().position(|id| *id == active).map(|c| (r, c)))
-        else {
-            return;
-        };
-        let target = match dir {
-            PaneDirection::Left => c.checked_sub(1).map(|c| rows[r][c].clone()),
-            PaneDirection::Right => rows[r].get(c + 1).cloned(),
-            PaneDirection::Up | PaneDirection::Down => {
-                let next = if dir == PaneDirection::Up {
-                    r.checked_sub(1)
-                } else {
-                    Some(r + 1).filter(|n| *n < rows.len())
-                };
-                next.map(|nr| {
-                    // Rows can have different lengths: pick the pane under
-                    // the middle of this one.
-                    let centre = (c as f32 + 0.5) / rows[r].len() as f32;
-                    let len = rows[nr].len();
-                    let nc = ((centre * len as f32) as usize).min(len - 1);
-                    rows[nr][nc].clone()
-                })
-            }
-        };
-        if let Some(id) = target {
+        let rects = pane_rects(&members, self.split_layout);
+        if let Some(id) = neighbour(&rects, &active, dir) {
             self.split_zoomed = None;
             self.focus_pane(&id, cx);
+        }
+    }
+
+    /// Alt+Shift+L and the tab bar button: the next layout.
+    pub fn set_split_layout(&mut self, layout: SplitLayout, cx: &mut Context<Self>) {
+        self.split_layout = layout;
+        crate::kv::set(LAYOUT_KEY, layout.as_str());
+        self.set_status(format!("Split layout: {}", layout.label()), cx);
+        cx.notify();
+    }
+
+    pub fn on_cycle_split_layout(
+        &mut self,
+        _: &CycleSplitLayout,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_in_split() {
+            self.set_split_layout(self.split_layout.next(), cx);
         }
     }
 
@@ -773,6 +886,51 @@ mod tests {
         assert_eq!(shape(6), vec![3, 3]);
         assert_eq!(shape(7), vec![3, 3, 1]);
         assert_eq!(shape(9), vec![3, 3, 3]);
+    }
+
+    #[test]
+    fn neighbours_in_every_layout() {
+        let ids = ids(4);
+        let n = |layout, from: &str, dir| neighbour(&pane_rects(&ids, layout), from, dir);
+        // Grid 2×2: 0 1 / 2 3
+        assert_eq!(
+            n(SplitLayout::Grid, "0", PaneDirection::Right).as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            n(SplitLayout::Grid, "1", PaneDirection::Down).as_deref(),
+            Some("3")
+        );
+        assert_eq!(n(SplitLayout::Grid, "0", PaneDirection::Left), None);
+        // Main: 0 | 1/2/3
+        assert_eq!(
+            n(SplitLayout::Main, "0", PaneDirection::Right).as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            n(SplitLayout::Main, "3", PaneDirection::Left).as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            n(SplitLayout::Main, "1", PaneDirection::Down).as_deref(),
+            Some("2")
+        );
+        // Rows and columns.
+        assert_eq!(
+            n(SplitLayout::Rows, "1", PaneDirection::Up).as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            n(SplitLayout::Columns, "2", PaneDirection::Right).as_deref(),
+            Some("3")
+        );
+        // Grid of 3: 0 1 / 2 (wide), up from 2 lands on one of the top.
+        assert!(neighbour(
+            &pane_rects(&ids[..3], SplitLayout::Grid),
+            "2",
+            PaneDirection::Up
+        )
+        .is_some());
     }
 
     #[test]

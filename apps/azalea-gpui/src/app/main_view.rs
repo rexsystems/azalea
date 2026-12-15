@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::api;
-use crate::app::split::{grid_rows, SplitAxis};
+use crate::app::split::{layout_rows, SplitAxis, SplitLayout};
 use crate::app::{AppState, TabSession, TabStatus};
 use crate::pages::{self, NavPage};
 use crate::prefs::{self, ConnectScreenMode};
@@ -185,8 +185,13 @@ impl AppState {
 
         // The grid: rows of cards with a gap between them, so every terminal
         // reads as its own window even when there are only two.
+        let layout = self.split_layout;
+        let main_layout = layout == SplitLayout::Main && shown_members.len() >= 2;
         let grid: Option<AnyElement> = split_mode.then(|| {
-            let rows = grid_rows(&shown_members);
+            if main_layout {
+                return self.render_main_layout(&shown_members, &mut grid_panes, &t, cx);
+            }
+            let rows = layout_rows(&shown_members, layout);
             let row_count = rows.len();
             let resizing = self.split_resizing;
             let mut column = div()
@@ -861,6 +866,63 @@ impl AppState {
             )
             .child(header)
             .child(inner)
+            .into_any_element()
+    }
+
+    /// Main + stack: the first pane on the left (width follows the column
+    /// divider), the others stacked on the right.
+    fn render_main_layout(
+        &self,
+        ids: &[String],
+        cards: &mut std::collections::HashMap<String, AnyElement>,
+        t: &crate::theme::Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cell = |card: AnyElement, grow: f32| {
+            div()
+                .flex()
+                .min_w_0()
+                .min_h_0()
+                .flex_basis(px(0.))
+                .flex_grow(grow)
+                .child(card)
+        };
+        let mut stack = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .min_h_0()
+            .flex_basis(px(0.))
+            .flex_grow(1. - self.split_ratio)
+            .gap(px(SPLIT_GAP));
+        for id in &ids[1..] {
+            if let Some(card) = cards.remove(id) {
+                stack = stack.child(cell(card, 1.));
+            }
+        }
+        let mut row = div()
+            .id("split-grid")
+            .relative()
+            .flex()
+            .flex_row()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .p(px(SPLIT_GAP))
+            .gap(px(SPLIT_GAP))
+            .bg(t.bg_base);
+        if let Some(card) = cards.remove(&ids[0]) {
+            row = row.child(cell(card, self.split_ratio));
+        }
+        row.child(stack)
+            .child(split_handle(
+                SplitAxis::Columns,
+                self.split_ratio,
+                self.split_resizing,
+                t,
+                0,
+                cx,
+            ))
             .into_any_element()
     }
 }

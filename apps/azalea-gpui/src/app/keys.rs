@@ -15,7 +15,8 @@ actions!(
         FocusPaneLeft,
         FocusPaneRight,
         FocusPaneUp,
-        FocusPaneDown
+        FocusPaneDown,
+        CycleSplitLayout
     ]
 );
 
@@ -30,6 +31,7 @@ pub fn init(cx: &mut App) {
         // Split view, Windows Terminal style.
         KeyBinding::new("alt-shift-d", SplitPane, None),
         KeyBinding::new("alt-shift-z", ZoomPane, None),
+        KeyBinding::new("alt-shift-l", CycleSplitLayout, None),
         KeyBinding::new("alt-shift-left", FocusPaneLeft, None),
         KeyBinding::new("alt-shift-right", FocusPaneRight, None),
         KeyBinding::new("alt-shift-up", FocusPaneUp, None),

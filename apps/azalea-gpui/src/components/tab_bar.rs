@@ -188,7 +188,11 @@ impl AppState {
                 let split = panes >= 2;
                 if panes < crate::app::split::MAX_SPLIT_PANES {
                     acts.push((
-                        IconName::Columns2,
+                        if split {
+                            IconName::Plus
+                        } else {
+                            IconName::Columns2
+                        },
                         if split {
                             format!("Add a terminal to the split ({panes} open) · Alt+Shift+D")
                         } else {
@@ -199,6 +203,19 @@ impl AppState {
                     ));
                 }
                 if split {
+                    let layout = self.split_layout;
+                    acts.push((
+                        IconName::Columns2,
+                        format!(
+                            "Layout: {} → {} · Alt+Shift+L",
+                            layout.label(),
+                            layout.next().label()
+                        ),
+                        false,
+                        Box::new(move |this, _, cx| {
+                            this.set_split_layout(this.split_layout.next(), cx)
+                        }),
+                    ));
                     acts.push((
                         IconName::Square,
                         "Unsplit (keeps every tab open)".into(),

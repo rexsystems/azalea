@@ -195,6 +195,7 @@ pub struct AppState {
     pub split_resizing: Option<crate::app::split::SplitAxis>,
     /// The pane filling the grid while it is zoomed.
     pub split_zoomed: Option<String>,
+    pub split_layout: crate::app::split::SplitLayout,
     pub next_split_group: u64,
     /// Working directory each terminal's shell last reported (OSC 7).
     pub shell_cwd: HashMap<String, String>,
@@ -282,6 +283,7 @@ impl AppState {
             split_row_ratio: 0.5,
             split_resizing: None,
             split_zoomed: None,
+            split_layout: crate::app::split::stored_layout(),
             next_split_group: 0,
             shell_cwd: HashMap::new(),
             pending_cd: HashMap::new(),
@@ -567,6 +569,7 @@ impl Render for AppState {
             .on_action(cx.listener(Self::on_duplicate_active_tab))
             .on_action(cx.listener(Self::on_split_pane))
             .on_action(cx.listener(Self::on_zoom_pane))
+            .on_action(cx.listener(Self::on_cycle_split_layout))
             .on_action(cx.listener(Self::on_focus_pane_left))
             .on_action(cx.listener(Self::on_focus_pane_right))
             .on_action(cx.listener(Self::on_focus_pane_up))

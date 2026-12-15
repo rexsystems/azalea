@@ -27,6 +27,7 @@ pub enum PaletteAction {
     SplitPane,
     Unsplit,
     ShellIntegration,
+    CycleLayout,
     Recordings,
     SignIn,
     Host(String),
@@ -217,6 +218,20 @@ impl AppState {
                 "shell integration osc 7 133 prompt cwd folder notify bash zsh fish",
             ));
             if panes >= 2 {
+                let layout = self.split_layout;
+                actions.push(item(
+                    PaletteAction::CycleLayout,
+                    "Change split layout",
+                    match layout.next() {
+                        crate::app::split::SplitLayout::Grid => "Next: Grid · Alt+Shift+L",
+                        crate::app::split::SplitLayout::Columns => "Next: Columns · Alt+Shift+L",
+                        crate::app::split::SplitLayout::Rows => "Next: Rows · Alt+Shift+L",
+                        crate::app::split::SplitLayout::Main => "Next: Main + stack · Alt+Shift+L",
+                    },
+                    "Actions",
+                    IconName::Columns2,
+                    "split layout grid columns rows main stack arrange",
+                ));
                 actions.push(item(
                     PaletteAction::Unsplit,
                     "Unsplit",
@@ -343,6 +358,7 @@ impl AppState {
                 self.split_active_tab(cx);
             }
             PaletteAction::Unsplit => self.unsplit_active(cx),
+            PaletteAction::CycleLayout => self.set_split_layout(self.split_layout.next(), cx),
             PaletteAction::ShellIntegration => {
                 self.viewing_terminal = true;
                 self.after_view_change(cx);
