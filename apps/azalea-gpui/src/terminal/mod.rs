@@ -9,6 +9,7 @@ pub mod images;
 mod keys;
 mod palette;
 pub mod shell;
+pub mod suggest;
 mod view;
 
 use std::{
@@ -339,7 +340,7 @@ pub(crate) fn row_text(term: &Term<Listener>, line: Line, trim: bool) -> String 
 }
 
 /// The logical line under the cursor, joining soft-wrapped rows.
-fn cursor_line(term: &Term<Listener>) -> String {
+pub(crate) fn cursor_line(term: &Term<Listener>) -> String {
     let mut line = term.grid().cursor.point.line;
     let top = Line(-(term.grid().history_size() as i32));
     let mut parts = vec![row_text(term, line, true)];
@@ -364,6 +365,11 @@ pub struct CommandRecorder {
 }
 
 impl CommandRecorder {
+    /// The prompt captured at the first keystroke of the line being typed.
+    pub fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+
     pub fn record(&mut self, term: &Term<Listener>, data: &str) -> Option<String> {
         if term.mode().contains(TermMode::ALT_SCREEN) {
             self.prompt = None;
@@ -390,8 +396,9 @@ impl CommandRecorder {
         }
         let line = cursor_line(term);
         let rest = line.strip_prefix(captured.as_str())?;
-        let command = rest.trim();
-        (!command.is_empty()).then(|| command.to_string())
+        // Leading spaces stay: they mean "not in history" to the shell.
+        let command = rest.trim_end();
+        (!command.trim().is_empty()).then(|| command.to_string())
     }
 }
 
@@ -476,6 +483,36 @@ impl AppState {
         }
         let theme = crate::theme::current_theme_id(cx).as_str().to_string();
         let shared = shared(id).unwrap_or_else(|| create(id, &theme));
+        // Suggestions come from this host's history ("local" for this computer).
+        let host_key = if local {
+            "local".to_string()
+        } else {
+            self.tabs
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.host_id.clone())
+                .unwrap_or_else(|| id.to_string())
+        };
+        suggest::bind(id, &host_key);
+        if local && suggest::wants_remote("local") {
+            std::thread::spawn(|| {
+                let Some(home) = dirs::home_dir() else {
+                    return;
+                };
+                let mut text = String::new();
+                for f in [
+                    ".bash_history",
+                    ".zsh_history",
+                    ".local/share/fish/fish_history",
+                ] {
+                    if let Ok(bytes) = std::fs::read(home.join(f)) {
+                        text.push_str(&String::from_utf8_lossy(&bytes));
+                        text.push('\n');
+                    }
+                }
+                suggest::set_remote("local", suggest::parse_history(&text));
+            });
+        }
         let id_owned = id.to_string();
         let view = cx.new(|cx| TerminalView::new(id_owned, shared, local, cx));
         VIEWS.with(|v| v.borrow_mut().insert(id.to_string(), view.downgrade()));
@@ -503,6 +540,7 @@ impl AppState {
     /// The terminal's unmount: dispose of it.
     pub fn drop_terminal(&mut self, id: &str, _cx: &mut Context<Self>) {
         self.terminal_views.remove(id);
+        suggest::unbind(id);
         VIEWS.with(|v| v.borrow_mut().remove(id));
         remove(id);
     }

@@ -742,6 +742,34 @@ impl AppState {
                 tab.had_connected = true;
             }
         }
+        // The server's shell history, once per host, for suggestions.
+        if st == TabStatus::Connected {
+            let host_id = self
+                .tabs
+                .iter()
+                .find(|t| t.id == session_id)
+                .filter(|t| !api::is_local_session(&t.id) && self.tab_is_ssh(t))
+                .map(|t| t.host_id.clone());
+            if let Some(host_id) = host_id {
+                if crate::terminal::suggest::wants_remote(&host_id) {
+                    let core = bridge::core(cx);
+                    let sid = session_id.to_string();
+                    cx.spawn(async move |_, _| {
+                        let cmd = crate::terminal::suggest::REMOTE_HISTORY_COMMAND.to_string();
+                        if let Ok((_, out, _)) =
+                            bridge::run(async move { api::session_exec(&core, sid, cmd).await })
+                                .await
+                        {
+                            crate::terminal::suggest::set_remote(
+                                &host_id,
+                                crate::terminal::suggest::parse_history(&out),
+                            );
+                        }
+                    })
+                    .detach();
+                }
+            }
+        }
         // A tab opened from the tmux popover attaches once its shell is up.
         if st == TabStatus::Connected {
             if let Some(name) = self.pending_tmux.remove(session_id) {

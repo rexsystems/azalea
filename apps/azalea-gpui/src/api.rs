@@ -1078,3 +1078,15 @@ pub async fn tmux_detach(app: &AppHandle, sid: String, name: String) -> R<()> {
         .await
         .map_err(|e| e.to_string())
 }
+
+/// A command on the session's connection, beside the terminal:
+/// (exit status, stdout, stderr).
+pub async fn session_exec(
+    app: &AppHandle,
+    sid: String,
+    command: String,
+) -> R<(u32, String, String)> {
+    fm::exec(&mgr(app), &sid, &command)
+        .await
+        .map_err(|e| e.to_string())
+}

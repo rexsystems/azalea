@@ -804,6 +804,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tray-icon",
+ "unicode-width",
  "url",
  "uuid 1.29.3",
  "windows-sys 0.59.0",

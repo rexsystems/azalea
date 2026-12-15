@@ -627,6 +627,19 @@ impl TerminalView {
     // ---------- input ----------
 
     /// term.onData: the recorder sees it, then it goes to the session.
+    /// The dimmed rest of an earlier command, when typing at a prompt.
+    fn suggestion(&self) -> Option<String> {
+        if self.playback || !crate::prefs::terminal_settings().autosuggest {
+            return None;
+        }
+        let prompt = self.recorder.prompt()?;
+        let term = self.shared.term.lock();
+        let line = super::cursor_line(&term);
+        let typed = super::suggest::typed_after_prompt(&term, prompt, &line)?;
+        drop(term);
+        super::suggest::complete(&self.id, &typed)
+    }
+
     fn send_data(&mut self, data: &[u8], cx: &mut Context<Self>) {
         let text = String::from_utf8_lossy(data).into_owned();
         let command = {
@@ -636,6 +649,8 @@ impl TerminalView {
             self.recorder.record(&term, &text)
         };
         if let Some(command) = command {
+            super::suggest::record(&self.id, &command);
+            let command = command.trim().to_string();
             if super::log_typed() {
                 let broadcasting = super::broadcast_targets().iter().any(|t| t == &self.id);
                 super::log_command(
@@ -1000,6 +1015,24 @@ impl TerminalView {
                     drop(term);
                     cx.stop_propagation();
                     cx.notify();
+                    return;
+                }
+            }
+        }
+        // → or End at the end of the line takes the suggestion; Alt+→ (or
+        // Ctrl+→) one word of it.
+        if !m.shift && !m.platform && (key == "right" || (key == "end" && !m.alt && !m.control)) {
+            if let Some(rest) = self.suggestion() {
+                let take = if m.alt || m.control {
+                    super::suggest::first_word(&rest).to_string()
+                } else if !m.alt && !m.control {
+                    rest
+                } else {
+                    String::new()
+                };
+                if !take.is_empty() {
+                    cx.stop_propagation();
+                    self.send_data(take.as_bytes(), cx);
                     return;
                 }
             }
@@ -1692,6 +1725,7 @@ fn paint_grid(
     let matches = this.matches.clone();
     let active_match = this.active_match.clone();
     let shared = this.shared.clone();
+    let ghost = if focused { this.suggestion() } else { None };
     // Shell info before the terminal: the parser takes them in that order.
     let shell_info = shared.shell.lock();
     let term = shared.term.lock();
@@ -1808,6 +1842,37 @@ fn paint_grid(
             flags: cell.flags,
             underline_color,
         });
+    }
+
+    // The suggestion, dimmed, in the empty cells after the cursor.
+    if let Some(ghost) = ghost.as_deref() {
+        let row = cursor.point.line.0 + offset;
+        if row >= 0 && (row as usize) < rows {
+            let mut fg = colors.fg;
+            fg.a *= 0.4;
+            for (col, ch) in (cursor.point.column.0..).zip(ghost.chars()) {
+                if col >= cols || ch.is_control() {
+                    break;
+                }
+                // Wide characters would need two cells: stop before them.
+                if unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1) != 1 {
+                    break;
+                }
+                if grid[row as usize][col]
+                    .as_ref()
+                    .is_none_or(|c| c.c == ' ' || c.c == '\0')
+                {
+                    grid[row as usize][col] = Some(CellPaint {
+                        c: ch,
+                        extra: None,
+                        fg,
+                        bg: None,
+                        flags: Flags::empty(),
+                        underline_color: None,
+                    });
+                }
+            }
+        }
     }
 
     // Backgrounds, merged along each row.

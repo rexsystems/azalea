@@ -1532,6 +1532,29 @@ fn terminal(
                 prefs::set_terminal_settings(next, cx);
             }),
         )
+        .child(
+            setting_toggle(
+                "settings-autosuggest",
+                "Suggest earlier commands",
+                settings.autosuggest,
+            )
+            .description("While you type at a prompt, the rest of a command you ran before on that server shows dimmed. → or End takes it, Alt+→ one word. Uses the server's shell history too.")
+            .on_change(move |v, _, cx| {
+                let mut next = prefs::terminal_settings();
+                next.autosuggest = v;
+                prefs::set_terminal_settings(next, cx);
+            }),
+        )
+        .child(
+            div().child(
+                button("settings-forget-suggestions")
+                    .secondary()
+                    .sm()
+                    .icon(IconName::Trash2, 14.)
+                    .label("Forget commands saved for suggestions")
+                    .on_click(|_, _, _| crate::terminal::suggest::clear_all()),
+            ),
+        )
         // macOS pastes with Cmd+V, so Ctrl+V already reaches the program.
         .when(!cfg!(target_os = "macos"), |this| {
             this.child(

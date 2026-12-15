@@ -11,6 +11,7 @@ name = "azalea"
 path = "src/main.rs"
 
 [dependencies]
+unicode-width = "0.2"
 azalea-core = { path = "../../crates/azalea-core" }
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["x11", "wayland"] }

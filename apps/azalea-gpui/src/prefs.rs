@@ -74,6 +74,8 @@ pub struct TerminalSettings {
     /// Off sends Ctrl+V to the program (vim's visual block, nano's next page).
     pub ctrl_v_to_paste: bool,
     pub font_size: f32,
+    /// Dimmed suggestions from earlier commands while typing.
+    pub autosuggest: bool,
 }
 
 impl Default for TerminalSettings {
@@ -83,6 +85,7 @@ impl Default for TerminalSettings {
             right_click_to_paste: true,
             ctrl_v_to_paste: true,
             font_size: 16.0,
+            autosuggest: true,
         }
     }
 }
@@ -94,6 +97,7 @@ struct PartialTerminalSettings {
     right_click_to_paste: Option<bool>,
     ctrl_v_to_paste: Option<bool>,
     font_size: Option<f32>,
+    autosuggest: Option<bool>,
 }
 
 pub fn clamp_font_size(size: f32) -> f32 {
@@ -112,6 +116,7 @@ pub fn terminal_settings() -> TerminalSettings {
             right_click_to_paste: p.right_click_to_paste.unwrap_or(d.right_click_to_paste),
             ctrl_v_to_paste: p.ctrl_v_to_paste.unwrap_or(d.ctrl_v_to_paste),
             font_size: clamp_font_size(p.font_size.unwrap_or(d.font_size)),
+            autosuggest: p.autosuggest.unwrap_or(d.autosuggest),
         },
         None => d,
     }
