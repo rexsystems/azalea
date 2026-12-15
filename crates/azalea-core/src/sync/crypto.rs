@@ -1,4 +1,4 @@
-use aes_gcm::aead::{Aead, KeyInit, OsRng, Payload};
+use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::STANDARD as B64;
@@ -30,20 +30,18 @@ pub fn generate_salt() -> String {
 }
 
 pub fn generate_key() -> VaultKey {
-    let mut key = [0u8; KEY_LEN];
-    OsRng.fill_bytes(&mut key);
-    key
+    Aes256Gcm::generate_key(OsRng).into()
 }
 
 pub fn derive_key(passphrase: &str, salt_b64: &str) -> anyhow::Result<VaultKey> {
     let salt = B64
         .decode(salt_b64)
         .map_err(|_| anyhow::anyhow!("Invalid KDF salt"))?;
-    let mut out = [0u8; KEY_LEN];
+    let mut out = Key::<Aes256Gcm>::default();
     argon2()
         .hash_password_into(passphrase.as_bytes(), &salt, &mut out)
         .map_err(|err| anyhow::anyhow!("Key derivation failed: {err}"))?;
-    Ok(out)
+    Ok(out.into())
 }
 
 /// AEAD encrypt with no associated data. Kept for legacy call sites that seal
@@ -69,11 +67,10 @@ pub fn encrypt_with_aad(
     associated_data: &[u8],
 ) -> anyhow::Result<String> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
-    let mut nonce = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce);
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &nonce,
             Payload {
                 msg: plaintext,
                 aad: associated_data,
@@ -175,10 +172,7 @@ pub fn recovery_kek_from_string(recovery: &str) -> VaultKey {
         .filter(|c| c.is_ascii_alphanumeric())
         .collect::<String>()
         .to_uppercase();
-    let digest = Sha256::digest(normalized.as_bytes());
-    let mut key = [0u8; KEY_LEN];
-    key.copy_from_slice(&digest);
-    key
+    Sha256::digest(normalized.as_bytes()).into()
 }
 
 pub fn vault_hash(json: &str) -> String {
@@ -292,10 +286,8 @@ mod tests {
         // Simulate a V1 blob (no version prefix).
         let key = generate_key();
         let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-        let nonce = [0u8; NONCE_LEN];
-        let ciphertext = cipher
-            .encrypt(Nonce::from_slice(&nonce), b"legacy".as_ref())
-            .unwrap();
+        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let ciphertext = cipher.encrypt(&nonce, b"legacy".as_ref()).unwrap();
         let mut blob = Vec::new();
         blob.extend_from_slice(&nonce);
         blob.extend_from_slice(&ciphertext);

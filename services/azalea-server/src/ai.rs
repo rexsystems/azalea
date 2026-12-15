@@ -4,7 +4,7 @@ use crate::{
     state::AppState,
 };
 use aes_gcm::{
-    aead::{Aead, Payload},
+    aead::{Aead, AeadCore, OsRng, Payload},
     Aes256Gcm, KeyInit, Nonce,
 };
 use axum::{
@@ -17,7 +17,6 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::StreamExt;
-use rand::RngCore;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -53,11 +52,10 @@ impl AiRuntime {
 
     fn encrypt(&self, key: &str, scope: &str) -> ApiResult<String> {
         let cipher = Aes256Gcm::new_from_slice(&self.key).unwrap();
-        let mut nonce = [0u8; 12];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let encrypted = cipher
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &nonce,
                 Payload {
                     msg: key.as_bytes(),
                     aad: scope.as_bytes(),

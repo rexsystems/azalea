@@ -305,7 +305,7 @@ test("Markdown renders headings, tables, lists, safe links, and write approval",
   assert.match(rendered, /<strong/);
   assert.match(rendered, /write \/tmp\/test.conf/);
   assert.match(rendered, />Approve<\/button>/);
-  assert.doesNotMatch(rendered, /href="javascript:|<script>/);
+  assert.doesNotMatch(rendered, /href\s*=\s*["']?\s*javascript:|<script\b/i);
 });
 
 test("search requests must be complete, bounded, and deduplicated", () => {

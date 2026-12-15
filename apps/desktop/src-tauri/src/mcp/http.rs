@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -224,15 +223,15 @@ fn host_allowed(host: Option<&String>, port: u16) -> bool {
     .contains(&host)
 }
 
-/// Compares digests so the comparison time does not depend on where the
-/// two tokens first differ.
+/// Compares in constant time: the time taken doesn't depend on where the
+/// two tokens first differ. Only the length can show, and every token we
+/// issue has the same length.
 fn token_matches(given: &str, expected: &str) -> bool {
-    let a = Sha256::digest(given.as_bytes());
-    let b = Sha256::digest(expected.as_bytes());
-    a.iter()
-        .zip(b.iter())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
+    let (a, b) = (given.as_bytes(), expected.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 async fn respond(app: &AppHandle, port: u16, request: Request) -> Response {
