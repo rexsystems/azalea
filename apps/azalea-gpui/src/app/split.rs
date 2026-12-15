@@ -339,6 +339,12 @@ impl AppState {
         let Some(anchor_id) = self.active_tab_id.clone() else {
             return;
         };
+        // "Split here": the new pane follows the anchor's folder.
+        let cd = self
+            .split_cd_for_host
+            .take()
+            .filter(|(host_id, _)| *host_id == host.id)
+            .map(|(_, dir)| dir);
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let mut target = host.clone();
@@ -422,6 +428,9 @@ impl AppState {
                     this.split_zoomed = None;
                     this.normalize_splits();
                     this.ensure_terminal(&session_id, false, cx);
+                    if let Some(dir) = cd.clone() {
+                        this.cd_when_ready(&session_id, dir, cx);
+                    }
                     // The new pane takes the keyboard (and so becomes the
                     // active tab).
                     this.active_tab_id = Some(session_id.clone());
@@ -457,6 +466,27 @@ impl AppState {
             }
         })
         .detach();
+    }
+
+    /// Puts `tab_id` in `anchor_id`'s grid, right after its panes.
+    pub fn join_split(&mut self, anchor_id: &str, tab_id: &str, cx: &mut Context<Self>) {
+        if self.split_members_of(anchor_id).len() >= MAX_SPLIT_PANES {
+            return;
+        }
+        let Some(group) = self.anchor_group(anchor_id) else {
+            return;
+        };
+        if let Some(index) = self.tabs.iter().position(|t| t.id == tab_id) {
+            let mut tab = self.tabs.remove(index);
+            tab.split_group = Some(group);
+            let at = self.after_last_member(group);
+            self.tabs.insert(at, tab);
+        }
+        self.split_zoomed = None;
+        self.normalize_splits();
+        self.active_tab_id = Some(tab_id.to_string());
+        self.after_view_change(cx);
+        cx.notify();
     }
 
     /// splitWithExistingTab: add an open tab to the active tab's grid.

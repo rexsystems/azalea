@@ -249,6 +249,8 @@ impl AppState {
         self.reconnect_attempts.remove(tab_id);
         self.reconnect_ui.remove(tab_id);
         self.reconnect_timers.remove(tab_id);
+        self.shell_cwd.remove(tab_id);
+        self.pending_cd.remove(tab_id);
         let was_active = self.active_tab_id.as_deref() == Some(tab_id);
         // Closing a pane keeps the rest of its grid on screen.
         let grid_mate = was_active
@@ -827,12 +829,23 @@ impl AppState {
         let Some(tab) = self.active_tab().cloned() else {
             return;
         };
+        // The copy opens in the same folder when the shell told us which.
+        let cwd = self.tab_cwd(&tab.id);
         if api::is_local_session(&tab.id) {
-            self.open_local_terminal(cx);
+            let sid = self.open_local_terminal(cx);
+            if let Some(dir) = cwd {
+                self.cd_when_ready(&sid, dir, cx);
+            }
             return;
         }
         if let Some(host) = self.hosts.iter().find(|h| h.id == tab.host_id).cloned() {
-            self.connect_host(host, cx);
+            let task = self.connect_to_host(host, cx);
+            cx.spawn(async move |this, cx| {
+                if let (Some(sid), Some(dir)) = (task.await, cwd) {
+                    let _ = this.update(cx, |this, cx| this.cd_when_ready(&sid, dir, cx));
+                }
+            })
+            .detach();
         }
     }
 }

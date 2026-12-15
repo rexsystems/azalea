@@ -603,12 +603,17 @@ impl AppState {
             TabStatus::Error => Some("error"),
             TabStatus::Disconnected => Some("disconnected"),
         };
-        let subtitle = if local {
+        let base = if local {
             "local".to_string()
         } else if tab.port == 22 {
             format!("{}@{}", tab.username, tab.hostname)
         } else {
             format!("{}@{}:{}", tab.username, tab.hostname, tab.port)
+        };
+        // The folder the shell is in, when it says (OSC 7).
+        let subtitle = match self.short_cwd(&tab.id) {
+            Some(cwd) => format!("{base} · {cwd}"),
+            None => base,
         };
         let border = if focused { t.accent } else { t.border_subtle };
         let id = tab.id.clone();
@@ -640,7 +645,23 @@ impl AppState {
         let zoom_id = id.clone();
         let unsplit_id = id.clone();
         let close_id = id.clone();
-        let buttons = vec![
+        let here_id = id.clone();
+        let mut buttons = Vec::new();
+        if count < crate::app::split::MAX_SPLIT_PANES && !zoomed {
+            buttons.push(header_btn(
+                "here",
+                IconName::Plus,
+                if self.tab_cwd(&tab.id).is_some() {
+                    "New pane on this host, in this folder".into()
+                } else {
+                    "New pane on this host".into()
+                },
+                false,
+                std::rc::Rc::new(move |this, cx| this.split_here(&here_id, cx)),
+                cx,
+            ));
+        }
+        buttons.extend([
             header_btn(
                 "zoom",
                 if zoomed {
@@ -673,7 +694,7 @@ impl AppState {
                 std::rc::Rc::new(move |this, cx| this.request_close_tab(&close_id, cx)),
                 cx,
             ),
-        ];
+        ]);
 
         let header_id = id.clone();
         let header = div()

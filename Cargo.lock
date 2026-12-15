@@ -789,6 +789,7 @@ dependencies = [
  "ksni",
  "markdown",
  "minisign-verify",
+ "notify-rust",
  "parking_lot",
  "regex",
  "reqwest",

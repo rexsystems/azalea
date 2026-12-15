@@ -121,6 +121,8 @@ pub struct FileBrowserUi {
     listener: Option<bridge::Listen>,
     generation: u64,
     focus: Option<gpui::FocusHandle>,
+    /// After the first (home) listing, go here: the terminal's folder.
+    start_at: Option<String>,
 }
 
 fn clamp_width(width: f32, viewport_width: f32) -> f32 {
@@ -288,6 +290,7 @@ impl AppState {
             path_input: self.file_browser.path_input.take(),
             filter: self.file_browser.filter.take(),
             clear_filter: true,
+            start_at: self.tab_cwd(&session_id),
             ..Default::default()
         };
         let weak = cx.entity().downgrade();
@@ -355,6 +358,13 @@ impl AppState {
                         ui.selected = None;
                         if is_home {
                             ui.home_path = Some(list.path);
+                        }
+                        if let Some(dir) = ui.start_at.take() {
+                            if ui.path.as_deref() != Some(dir.as_str()) {
+                                ui.loading = false;
+                                this.fb_load(Some(dir), cx);
+                                return;
+                            }
                         }
                     }
                     Err(e) => ui.error = Some(e),
@@ -964,6 +974,25 @@ impl AppState {
                             "Upload file here (or drop or paste files and pictures)",
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.fb_upload_file(cx))),
+                    )
+                    .when_some(
+                        self.file_browser
+                            .session_id
+                            .as_deref()
+                            .and_then(|sid| self.tab_cwd(sid))
+                            .filter(|cwd| self.file_browser.path.as_ref() != Some(cwd)),
+                        |d, cwd| {
+                            d.child(
+                                icon_btn(
+                                    "fb-terminal-dir",
+                                    IconName::SquareTerminal,
+                                    "Go to the terminal's folder",
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| this.fb_load(Some(cwd.clone()), cx),
+                                )),
+                            )
+                        },
                     )
                     .child(
                         icon_btn("fb-home", IconName::Home, "Home").on_click(cx.listener(

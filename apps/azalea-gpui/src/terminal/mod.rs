@@ -7,6 +7,7 @@
 
 mod keys;
 mod palette;
+pub mod shell;
 mod view;
 
 use std::{
@@ -78,6 +79,11 @@ impl EventListener for Listener {
 pub struct TermShared {
     pub term: Mutex<Term<Listener>>,
     parser: Mutex<Processor<StdSyncHandler>>,
+    /// Picks OSC 7 / OSC 133 out of the output (see [`shell`]).
+    tap: Mutex<shell::Tap>,
+    pub shell: Mutex<shell::ShellInfo>,
+    /// Set when the shell reported something new (cwd, a finished command).
+    pub shell_dirty: AtomicBool,
     dirty: AtomicBool,
     /// The xterm palette is read once, when the terminal is created.
     pub theme: String,
@@ -106,6 +112,9 @@ fn create(id: &str, theme: &str) -> Arc<TermShared> {
     let shared = Arc::new(TermShared {
         term: Mutex::new(term),
         parser: Mutex::new(Processor::new()),
+        tap: Mutex::new(shell::Tap::default()),
+        shell: Mutex::new(shell::ShellInfo::default()),
+        shell_dirty: AtomicBool::new(false),
         dirty: AtomicBool::new(false),
         theme: theme.to_string(),
     });
@@ -156,12 +165,23 @@ pub fn feed(id: &str, bytes: &[u8]) -> bool {
     let Some(shared) = shared(id) else {
         return false;
     };
-    {
-        let mut parser = shared.parser.lock();
-        let mut term = shared.term.lock();
-        parser.advance(&mut *term, bytes);
-    }
+    advance_shared(&shared, bytes);
     !shared.dirty.swap(true, Ordering::AcqRel)
+}
+
+/// Parses output into the terminal, with the shell-integration sequences
+/// handled at their exact place in the stream.
+fn advance_shared(shared: &TermShared, bytes: &[u8]) {
+    let mut parser = shared.parser.lock();
+    let mut tap = shared.tap.lock();
+    let mut info = shared.shell.lock();
+    let mut term = shared.term.lock();
+    let changed = shell::feed(&mut tap, &mut info, &mut term, bytes, |term, chunk| {
+        parser.advance(term, chunk)
+    });
+    if changed {
+        shared.shell_dirty.store(true, Ordering::Release);
+    }
 }
 
 thread_local! {
@@ -456,6 +476,7 @@ impl AppState {
                 view::TerminalEvent::Status(status, error) => {
                     this.on_terminal_view_status(&id_owned, status, error.clone(), cx)
                 }
+                view::TerminalEvent::Shell => this.on_shell_event(&id_owned, cx),
                 view::TerminalEvent::Activate => {
                     if this.active_tab_id.as_deref() != Some(id_owned.as_str()) {
                         this.active_tab_id = Some(id_owned.clone());

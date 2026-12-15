@@ -196,6 +196,17 @@ pub struct AppState {
     /// The pane filling the grid while it is zoomed.
     pub split_zoomed: Option<String>,
     pub next_split_group: u64,
+    /// Working directory each terminal's shell last reported (OSC 7).
+    pub shell_cwd: HashMap<String, String>,
+    /// New terminals to take to a folder once their shell is up.
+    pub pending_cd: HashMap<String, String>,
+    /// The next split opened on this host goes to this folder.
+    pub split_cd_for_host: Option<(String, String)>,
+    /// Tabs where a long command finished while you were elsewhere:
+    /// true when it succeeded. Cleared when the tab is looked at.
+    pub tab_attention: HashMap<String, bool>,
+    /// Whether the main window had focus at its last render.
+    pub window_active: bool,
     pub split_picker_open: bool,
     pub files_panel_session_id: Option<String>,
     pub snippets_open: bool,
@@ -272,6 +283,11 @@ impl AppState {
             split_resizing: None,
             split_zoomed: None,
             next_split_group: 0,
+            shell_cwd: HashMap::new(),
+            pending_cd: HashMap::new(),
+            split_cd_for_host: None,
+            tab_attention: HashMap::new(),
+            window_active: true,
             split_picker_open: false,
             files_panel_session_id: None,
             snippets_open: false,
@@ -459,6 +475,14 @@ impl AppState {
 
     /// Effects that run when the visible page or tab changes.
     pub fn after_view_change(&mut self, cx: &mut Context<Self>) {
+        // Whatever is on screen now has been seen.
+        if self.viewing_terminal {
+            let mut seen = self.active_split_members();
+            seen.extend(self.active_tab_id.clone());
+            for id in seen {
+                self.tab_attention.remove(&id);
+            }
+        }
         // The drawer belongs to the page it was opened on.
         if self.drawer_open
             && (self.viewing_terminal
@@ -522,6 +546,7 @@ impl Focusable for AppState {
 impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.az().clone();
+        self.window_active = window.is_window_active();
         self.sync_nav();
         let main = crate::app::main_view::render_main(self, window, cx);
         let shell: AnyElement = if self.onboarded == Some(false) {

@@ -54,6 +54,12 @@ gpui::actions!(
         SelectAll,
         /// Opens the search box.
         FindInTerminal,
+        /// Scrolls up to the previous prompt (shell integration).
+        PreviousPrompt,
+        /// Scrolls down to the next prompt.
+        NextPrompt,
+        /// Copies what the last finished command printed.
+        CopyLastOutput,
     ]
 );
 
@@ -72,6 +78,18 @@ pub fn bind_keys(cx: &mut App) {
         gpui::KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
         #[cfg(not(target_os = "macos"))]
         gpui::KeyBinding::new("ctrl-c", gpui::NoAction, Some("Terminal")),
+        #[cfg(target_os = "macos")]
+        gpui::KeyBinding::new("cmd-up", PreviousPrompt, Some("Terminal")),
+        #[cfg(target_os = "macos")]
+        gpui::KeyBinding::new("cmd-down", NextPrompt, Some("Terminal")),
+        #[cfg(target_os = "macos")]
+        gpui::KeyBinding::new("cmd-shift-o", CopyLastOutput, Some("Terminal")),
+        #[cfg(not(target_os = "macos"))]
+        gpui::KeyBinding::new("ctrl-shift-up", PreviousPrompt, Some("Terminal")),
+        #[cfg(not(target_os = "macos"))]
+        gpui::KeyBinding::new("ctrl-shift-down", NextPrompt, Some("Terminal")),
+        #[cfg(not(target_os = "macos"))]
+        gpui::KeyBinding::new("ctrl-shift-o", CopyLastOutput, Some("Terminal")),
     ]);
 }
 
@@ -102,6 +120,9 @@ pub enum TerminalEvent {
     Status(String, Option<String>),
     /// The pane was pressed (onMouseDownCapture: make it the active tab).
     Activate,
+    /// The shell reported something (a new cwd, a finished command); read
+    /// it from the terminal's `shell` info.
+    Shell,
 }
 
 #[derive(Clone)]
@@ -527,7 +548,56 @@ impl TerminalView {
         if self.search_open && !self.search_query.is_empty() {
             self.refresh_matches();
         }
+        if self
+            .shared
+            .shell_dirty
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            cx.emit(TerminalEvent::Shell);
+        }
         cx.notify();
+    }
+
+    // ---------- shell integration ----------
+
+    /// Scrolls so the previous (or next) prompt is the top line.
+    fn jump_prompt(&mut self, up: bool, cx: &mut Context<Self>) {
+        let mut term = self.shared.term.lock();
+        let offset = term.grid().display_offset() as i32;
+        let top = Line(-offset);
+        let prompts: Vec<Line> = super::shell::marks(&term)
+            .into_iter()
+            .filter(|(_, kind, _)| *kind == super::shell::MarkKind::Prompt)
+            .map(|(line, _, _)| line)
+            .collect();
+        let target = if up {
+            prompts.iter().rev().find(|l| **l < top).copied()
+        } else {
+            prompts.iter().find(|l| **l > top).copied()
+        };
+        match target {
+            Some(line) => {
+                let history = term.grid().history_size() as i32;
+                let want = (-line.0).clamp(0, history);
+                term.scroll_display(Scroll::Delta(want - offset));
+            }
+            None if !up => term.scroll_display(Scroll::Bottom),
+            None => {}
+        }
+        drop(term);
+        cx.notify();
+    }
+
+    fn copy_last_output(&mut self, cx: &mut Context<Self>) {
+        // Same lock order as the parser: shell info, then the terminal.
+        let info = self.shared.shell.lock();
+        let term = self.shared.term.lock();
+        let text = super::shell::last_output(&term, &info);
+        drop(term);
+        drop(info);
+        if let Some(text) = text {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
     }
 
     fn restart_blink(&mut self, cx: &mut Context<Self>) {
@@ -1291,7 +1361,10 @@ impl TerminalView {
             term.grid();
         let cols = term.columns();
         // OSC 8 hyperlinks first.
-        if let Some(h) = grid[p.line][p.column].hyperlink() {
+        if let Some(h) = grid[p.line][p.column]
+            .hyperlink()
+            .filter(|h| !h.uri().starts_with(super::shell::MARK_URI))
+        {
             let mut cells = Vec::new();
             let mut start = p.column.0;
             while start > 0 && grid[p.line][Column(start - 1)].hyperlink().as_ref() == Some(&h) {
@@ -1614,7 +1687,35 @@ fn paint_grid(
     let matches = this.matches.clone();
     let active_match = this.active_match.clone();
     let shared = this.shared.clone();
+    // Shell info before the terminal: the parser takes them in that order.
+    let shell_info = shared.shell.lock();
     let term = shared.term.lock();
+    // Status bars beside prompts (shell integration), read before the
+    // content iterator borrows the terminal.
+    let prompt_marks: Vec<(usize, Option<Option<i32>>)> = if shell_info.integrated {
+        let offset = term.grid().display_offset() as i32;
+        (0..term.screen_lines())
+            .filter_map(|r| {
+                let line = Line(r as i32 - offset);
+                match super::shell::mark_on_line(&term, line) {
+                    Some((super::shell::MarkKind::Prompt, id)) => {
+                        let state = shell_info.exit_of(id).map(|c| {
+                            if c.finished {
+                                Some(c.exit.unwrap_or(0))
+                            } else {
+                                None
+                            }
+                        });
+                        Some((r, state))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    drop(shell_info);
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
     let cols = term.columns();
@@ -1694,6 +1795,22 @@ fn paint_grid(
                 bg,
             ));
         }
+    }
+
+    // Prompt marks: a thin bar at the left edge, green for exit 0, red for
+    // a failure, dim while running or when the command is unknown.
+    for (r, state) in &prompt_marks {
+        let color = match state {
+            Some(Some(0)) => css("#4ade80"),
+            Some(Some(_)) => css("#f87171"),
+            Some(None) => css("#fbbf24"),
+            None => colors.fg.opacity(0.25),
+        };
+        let y = origin.y + ch * *r as f32;
+        window.paint_quad(fill(
+            Bounds::new(point(origin.x, y + px(1.)), size(px(2.), ch - px(2.))),
+            color,
+        ));
     }
 
     // Search decorations.
@@ -2157,6 +2274,9 @@ impl Render for TerminalView {
             .on_action(
                 cx.listener(|this, _: &FindInTerminal, window, cx| this.open_search(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &PreviousPrompt, _, cx| this.jump_prompt(true, cx)))
+            .on_action(cx.listener(|this, _: &NextPrompt, _, cx| this.jump_prompt(false, cx)))
+            .on_action(cx.listener(|this, _: &CopyLastOutput, _, cx| this.copy_last_output(cx)))
             // Files dropped on the terminal go in like pasted files.
             .when(!self.playback, |d| {
                 d.drag_over::<ExternalPaths>(move |style, _, _, _| {

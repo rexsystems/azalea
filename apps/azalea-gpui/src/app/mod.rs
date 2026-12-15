@@ -12,6 +12,7 @@ pub mod popovers;
 pub mod recordings;
 pub mod sessions;
 pub mod shell;
+pub mod shell_events;
 pub mod single_instance;
 pub mod split;
 pub mod state;

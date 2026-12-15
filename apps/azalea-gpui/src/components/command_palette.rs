@@ -26,6 +26,7 @@ pub enum PaletteAction {
     LocalTerminal,
     SplitPane,
     Unsplit,
+    ShellIntegration,
     Recordings,
     SignIn,
     Host(String),
@@ -207,6 +208,14 @@ impl AppState {
                     "split pane grid tile side by side",
                 ));
             }
+            actions.push(item(
+                PaletteAction::ShellIntegration,
+                "Install shell integration here",
+                "Folder tracking, prompt marks, exit status, finished-command alerts",
+                "Actions",
+                IconName::SquareTerminal,
+                "shell integration osc 7 133 prompt cwd folder notify bash zsh fish",
+            ));
             if panes >= 2 {
                 actions.push(item(
                     PaletteAction::Unsplit,
@@ -334,6 +343,11 @@ impl AppState {
                 self.split_active_tab(cx);
             }
             PaletteAction::Unsplit => self.unsplit_active(cx),
+            PaletteAction::ShellIntegration => {
+                self.viewing_terminal = true;
+                self.after_view_change(cx);
+                self.type_shell_integration_installer(cx);
+            }
             PaletteAction::Recordings => self.open_recordings(cx),
             PaletteAction::SignIn => self.handle_sign_in_for_sync(cx),
             PaletteAction::Host(id) => {

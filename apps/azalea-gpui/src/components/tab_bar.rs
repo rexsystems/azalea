@@ -277,6 +277,8 @@ impl AppState {
             let in_split = in_pair(&tab.id);
             // The same number the pane's header shows.
             let pane_number = grid.iter().position(|g| g == &tab.id).map(|i| i + 1);
+            // A long command finished here while you were looking elsewhere.
+            let attention = self.tab_attention.get(&tab.id).copied();
             let with_prev = in_split && index > 0 && in_pair(&tabs[index - 1].id);
             let with_next = in_split && index + 1 < tabs.len() && in_pair(&tabs[index + 1].id);
             let dot = match tab.status {
@@ -368,6 +370,13 @@ impl AppState {
                                 .max_w(px(title_max))
                                 .child(tab.title.clone()),
                         )
+                        .when_some(attention, |d, ok| {
+                            d.child(div().flex_none().size(px(7.)).rounded_full().bg(if ok {
+                                crate::theme::css("#4ade80")
+                            } else {
+                                t.danger
+                            }))
+                        })
                         .when_some(pane_number, |d, n| {
                             d.child(
                                 div()
