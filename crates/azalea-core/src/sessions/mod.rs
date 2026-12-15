@@ -3,6 +3,7 @@ pub mod connect;
 pub mod local;
 pub mod manager;
 pub mod mosh;
+pub mod sftp_ops;
 pub mod socks;
 pub mod telnet;
 pub mod x11;

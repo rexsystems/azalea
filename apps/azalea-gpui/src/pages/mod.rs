@@ -1,5 +1,6 @@
 //! The pages behind the main navigation.
 
+pub mod files;
 pub mod home;
 pub mod hosts;
 pub mod keys;
@@ -15,6 +16,7 @@ use crate::app::AppState;
 pub enum NavPage {
     Home,
     Hosts,
+    Files,
     Keys,
     Snippets,
     Logs,
@@ -33,6 +35,8 @@ pub struct Pages {
     pub hosts: hosts::HostsUi,
     pub snippets: snippets::SnippetsUi,
     pub logs: logs::LogsUi,
+    /// The two-pane file manager, set up on first visit.
+    pub files: Option<files::FilesUi>,
     pub popovers: crate::app::popovers::PopoverUi,
     pub recordings: crate::app::recordings::RecordingsUi,
     pub palette: crate::components::command_palette::PaletteUi,
@@ -70,6 +74,7 @@ pub fn render_nav_page(
     match page {
         NavPage::Home => home::render(state, window, cx),
         NavPage::Hosts => hosts::render(state, window, cx),
+        NavPage::Files => files::render(state, window, cx),
         NavPage::Keys => keys::render(state, window, cx),
         NavPage::Snippets => snippets::render(state, window, cx),
         NavPage::Logs => logs::render(state, window, cx),

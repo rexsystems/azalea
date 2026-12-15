@@ -32,6 +32,11 @@ pub const SECONDARY_NAV: &[NavItem] = &[
         icon: IconName::Server,
     },
     NavItem {
+        id: NavPage::Files,
+        label: "Files",
+        icon: IconName::Folder,
+    },
+    NavItem {
         id: NavPage::Keys,
         label: "Keychain",
         icon: IconName::KeyRound,

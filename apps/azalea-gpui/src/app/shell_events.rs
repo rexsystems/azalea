@@ -12,6 +12,11 @@ fn quote(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
 }
 
+/// [`quote`] for other modules (cd into a folder from the file manager).
+pub fn quote_path(path: &str) -> String {
+    quote(path)
+}
+
 impl AppState {
     /// The working directory the shell in `tab_id` last reported.
     pub fn tab_cwd(&self, tab_id: &str) -> Option<String> {

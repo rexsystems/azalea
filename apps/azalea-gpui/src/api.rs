@@ -903,3 +903,152 @@ pub async fn sftp_write_text(
 ) -> R<u64> {
     c::sftp::sftp_write_text(db(app), sessions(app), session_id, remote_path, contents).await
 }
+
+// ---------- File manager (pages/files.rs) ----------
+
+use azalea_core::sessions::sftp_ops as fm;
+pub use azalea_core::sessions::sftp_ops::{Conflict, Progress as TransferProgress, RemoteEntry};
+
+pub type Shared<T> = std::sync::Arc<parking_lot::Mutex<T>>;
+
+fn mgr(app: &AppHandle) -> SharedSshSessionManager {
+    sessions(app).inner().clone()
+}
+
+pub async fn fm_list(
+    app: &AppHandle,
+    sid: String,
+    path: Option<String>,
+) -> R<(String, Vec<RemoteEntry>)> {
+    fm::list(&mgr(app), &sid, path)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_mkdir(app: &AppHandle, sid: String, path: String) -> R<()> {
+    fm::mkdir(&mgr(app), &sid, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_touch(app: &AppHandle, sid: String, path: String) -> R<()> {
+    fm::touch(&mgr(app), &sid, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_rename(app: &AppHandle, sid: String, from: String, to: String) -> R<()> {
+    fm::rename(&mgr(app), &sid, &from, &to)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_remove(
+    app: &AppHandle,
+    sid: String,
+    path: String,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> R<u64> {
+    fm::remove(&mgr(app), &sid, &path, &cancel)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_chmod(
+    app: &AppHandle,
+    sid: String,
+    path: String,
+    mode: u32,
+    dir_mode: Option<u32>,
+    recursive: bool,
+) -> R<u64> {
+    fm::chmod(&mgr(app), &sid, &path, mode, dir_mode, recursive)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_search(
+    app: &AppHandle,
+    sid: String,
+    root: String,
+    needle: String,
+) -> R<Vec<(String, bool, u64, Option<i64>)>> {
+    fm::search(&mgr(app), &sid, &root, &needle, 2000)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_remote_copy(app: &AppHandle, sid: String, from: String, to: String) -> R<()> {
+    fm::remote_copy(&mgr(app), &sid, &from, &to)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_folder_size(app: &AppHandle, sid: String, path: String) -> R<u64> {
+    fm::folder_size(&mgr(app), &sid, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_compress(
+    app: &AppHandle,
+    sid: String,
+    dir: String,
+    names: Vec<String>,
+    archive: String,
+) -> R<()> {
+    fm::compress(&mgr(app), &sid, &dir, &names, &archive)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_extract(app: &AppHandle, sid: String, archive: String) -> R<()> {
+    fm::extract(&mgr(app), &sid, &archive)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_disk_space(app: &AppHandle, sid: String, path: String) -> Option<(u64, u64)> {
+    fm::disk_space(&mgr(app), &sid, &path).await
+}
+/// The start of a remote file (for previews), at most `max` bytes.
+pub async fn fm_read_head(app: &AppHandle, sid: String, path: String, max: usize) -> R<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let s = azalea_core::sessions::manager::open_sftp(&mgr(app), &sid)
+        .await
+        .map_err(|e| e.to_string())?;
+    let f = s.open(path).await.map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.take(max as u64)
+        .read_to_end(&mut buf)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+pub async fn fm_write_file(app: &AppHandle, sid: String, path: String, data: Vec<u8>) -> R<()> {
+    let s = azalea_core::sessions::manager::open_sftp(&mgr(app), &sid)
+        .await
+        .map_err(|e| e.to_string())?;
+    s.write(path, &data).await.map_err(|e| e.to_string())
+}
+#[allow(clippy::too_many_arguments)]
+pub async fn fm_download(
+    app: &AppHandle,
+    sid: String,
+    remote: String,
+    local: std::path::PathBuf,
+    conflict: Conflict,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    progress: Shared<TransferProgress>,
+) -> R<u64> {
+    fm::download(&mgr(app), &sid, &remote, &local, conflict, &cancel, |p| {
+        *progress.lock() = p.clone()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+#[allow(clippy::too_many_arguments)]
+pub async fn fm_upload(
+    app: &AppHandle,
+    sid: String,
+    local: std::path::PathBuf,
+    remote: String,
+    conflict: Conflict,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    progress: Shared<TransferProgress>,
+) -> R<u64> {
+    fm::upload(&mgr(app), &sid, &local, &remote, conflict, &cancel, |p| {
+        *progress.lock() = p.clone()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}

@@ -18,6 +18,7 @@ pub enum PaletteAction {
     NavHome,
     NavHosts,
     NavLogs,
+    NavFiles,
     NavKeys,
     NavSnippets,
     NavSettings,
@@ -107,6 +108,14 @@ impl AppState {
                 "Navigate",
                 IconName::Server,
                 "servers ssh",
+            ),
+            item(
+                PaletteAction::NavFiles,
+                "Files",
+                "Two-pane file manager: this computer and your servers",
+                "Navigate",
+                IconName::Folder,
+                "sftp files transfer upload download winscp filezilla copy",
             ),
             item(
                 PaletteAction::NavLogs,
@@ -338,6 +347,10 @@ impl AppState {
             PaletteAction::NavHome => self.navigate(NavPage::Home, window, cx),
             PaletteAction::NavHosts => self.navigate(NavPage::Hosts, window, cx),
             PaletteAction::NavLogs => self.navigate(NavPage::Logs, window, cx),
+            PaletteAction::NavFiles => {
+                let sid = self.active_tab_id.clone();
+                self.open_files_for(sid.filter(|s| !crate::api::is_local_session(s)), window, cx)
+            }
             PaletteAction::NavKeys => self.navigate(NavPage::Keys, window, cx),
             PaletteAction::NavSnippets => self.navigate(NavPage::Snippets, window, cx),
             PaletteAction::NavSettings => self.navigate(NavPage::Settings, window, cx),

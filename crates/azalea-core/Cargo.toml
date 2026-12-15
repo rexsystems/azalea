@@ -63,3 +63,6 @@ portable-pty = "0.9"
 discord-rich-presence = "1.1"
 
 
+
+[dev-dependencies]
+tempfile = "3"

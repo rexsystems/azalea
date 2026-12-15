@@ -38,5 +38,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-shift-down", FocusPaneDown, None),
     ]);
     crate::components::file_browser::bind_keys(cx);
+    crate::pages::files::bind_keys(cx);
     crate::terminal::bind_keys(cx);
 }
