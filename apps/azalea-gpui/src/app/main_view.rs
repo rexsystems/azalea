@@ -702,8 +702,16 @@ impl AppState {
         ]);
 
         let header_id = id.clone();
+        let dragged = crate::app::split::DraggedPane {
+            id: id.clone(),
+            title: tab.title.clone(),
+        };
         let header = div()
             .id(SharedString::from(format!("pane-header-{}", tab.id)))
+            .cursor_grab()
+            .on_drag(dragged, |d, _, _, cx| {
+                crate::app::split::drag_preview(d, cx)
+            })
             .relative()
             .flex()
             .flex_none()
@@ -832,8 +840,21 @@ impl AppState {
         });
 
         let pane_id = id.clone();
+        let drop_id = id.clone();
+        let accent = t.accent;
         div()
             .id(SharedString::from(format!("pane-{}", tab.id)))
+            .drag_over::<crate::app::split::DraggedPane>(move |style, _, _, _| {
+                style
+                    .border_2()
+                    .border_color(accent)
+                    .bg(accent.opacity(0.12))
+            })
+            .on_drop(
+                cx.listener(move |this, d: &crate::app::split::DraggedPane, _, cx| {
+                    this.drop_on_pane(&d.id, &drop_id, cx)
+                }),
+            )
             .relative()
             .flex()
             .flex_col()

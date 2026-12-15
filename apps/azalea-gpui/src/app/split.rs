@@ -865,6 +865,131 @@ pub fn render_split_picker(
     ))
 }
 
+/// What is dragged when a pane header or a tab is picked up.
+#[derive(Clone)]
+pub struct DraggedPane {
+    pub id: String,
+    pub title: String,
+}
+
+/// The pill that follows the pointer while dragging.
+pub struct DragPreview {
+    title: String,
+}
+
+impl gpui::Render for DragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        use crate::theme::ActiveAz;
+        use crate::ui::style::Tw;
+        use gpui::{div, px, ParentElement, Styled};
+        let t = cx.az().clone();
+        div()
+            .rounded_md_tw()
+            .border_1()
+            .border_color(t.accent)
+            .bg(t.bg_panel)
+            .px(px(10.))
+            .py(px(4.))
+            .text_xs_tw()
+            .text_color(t.text)
+            .shadow(crate::ui::overlay::shadow_xl(cx))
+            .child(self.title.clone())
+    }
+}
+
+pub fn drag_preview(dragged: &DraggedPane, cx: &mut gpui::App) -> gpui::Entity<DragPreview> {
+    use gpui::AppContext;
+    cx.new(|_| DragPreview {
+        title: dragged.title.clone(),
+    })
+}
+
+impl AppState {
+    /// A pane or tab dropped on a pane: inside one grid they swap places;
+    /// a tab from elsewhere joins the grid where it was dropped.
+    pub fn drop_on_pane(&mut self, dragged: &str, target: &str, cx: &mut Context<Self>) {
+        if dragged == target {
+            return;
+        }
+        let members = self.split_members_of(target);
+        if members.is_empty() {
+            return;
+        }
+        let Some(group) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == target)
+            .and_then(|t| t.split_group)
+        else {
+            return;
+        };
+        if members.iter().any(|m| m == dragged) {
+            let a = self.tabs.iter().position(|t| t.id == dragged);
+            let b = self.tabs.iter().position(|t| t.id == target);
+            if let (Some(a), Some(b)) = (a, b) {
+                self.tabs.swap(a, b);
+            }
+        } else {
+            if members.len() >= MAX_SPLIT_PANES {
+                self.set_status(
+                    format!("Split view shows up to {MAX_SPLIT_PANES} terminals"),
+                    cx,
+                );
+                return;
+            }
+            let Some(from) = self.tabs.iter().position(|t| t.id == dragged) else {
+                return;
+            };
+            if self.tabs[from].popped_out {
+                return;
+            }
+            let mut tab = self.tabs.remove(from);
+            tab.split_group = Some(group);
+            let at = self
+                .tabs
+                .iter()
+                .position(|t| t.id == target)
+                .unwrap_or(self.tabs.len());
+            self.tabs.insert(at, tab);
+        }
+        self.split_zoomed = None;
+        self.normalize_splits();
+        self.active_tab_id = Some(dragged.to_string());
+        self.viewing_terminal = true;
+        self.after_view_change(cx);
+        self.after_tabs_changed(cx);
+        if let Some(view) = self.terminal_views.get(dragged) {
+            view.update(cx, |view, cx| view.request_focus(cx));
+        }
+        cx.notify();
+    }
+
+    /// A tab dropped on another tab in the tab bar: it moves there.
+    pub fn drop_on_tab(&mut self, dragged: &str, target: &str, cx: &mut Context<Self>) {
+        if dragged == target {
+            return;
+        }
+        let Some(from) = self.tabs.iter().position(|t| t.id == dragged) else {
+            return;
+        };
+        let to = self.tabs.iter().position(|t| t.id == target);
+        let Some(to) = to else {
+            return;
+        };
+        let tab = self.tabs.remove(from);
+        // Dropping rightwards lands after the target, leftwards before it.
+        let at = if from < to {
+            to
+        } else {
+            to.min(self.tabs.len())
+        };
+        self.tabs.insert(at.min(self.tabs.len()), tab);
+        self.normalize_splits();
+        self.after_tabs_changed(cx);
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

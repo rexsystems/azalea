@@ -309,9 +309,28 @@ impl AppState {
             let id = tab.id.clone();
             let close_id = tab.id.clone();
             let group: SharedString = format!("tab-{}", tab.id).into();
+            let dragged = crate::app::split::DraggedPane {
+                id: tab.id.clone(),
+                title: tab.title.clone(),
+            };
+            let drop_id = tab.id.clone();
+            let accent = t.accent;
             let mut el = div()
                 .id(ElementId::Name(format!("tab-{}", tab.id).into()))
                 .group(group.clone())
+                // Drag a tab onto another to reorder, or onto a pane to put
+                // it in that split.
+                .on_drag(dragged, |d, _, _, cx| {
+                    crate::app::split::drag_preview(d, cx)
+                })
+                .drag_over::<crate::app::split::DraggedPane>(move |style, _, _, _| {
+                    style.border_color(accent).bg(accent.opacity(0.15))
+                })
+                .on_drop(
+                    cx.listener(move |this, d: &crate::app::split::DraggedPane, _, cx| {
+                        this.drop_on_tab(&d.id, &drop_id, cx)
+                    }),
+                )
                 .relative()
                 .flex()
                 .items_center()
