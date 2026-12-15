@@ -499,6 +499,128 @@ impl AppState {
         cx.notify();
     }
 
+    /// "Connect all in a grid": every host (up to nine) in one split view.
+    /// Hosts that still need a key picked are skipped (one picker per host
+    /// would be a pile of dialogs); open those on their own.
+    pub fn open_hosts_in_grid(&mut self, hosts: Vec<Host>, cx: &mut Context<Self>) {
+        let (ready, need_key): (Vec<Host>, Vec<Host>) =
+            hosts.into_iter().partition(|h| !Self::host_needs_key(h));
+        let extra = ready.len().saturating_sub(MAX_SPLIT_PANES);
+        let ready: Vec<Host> = ready.into_iter().take(MAX_SPLIT_PANES).collect();
+        let mut notes = Vec::new();
+        if !need_key.is_empty() {
+            notes.push(format!("{} need a key picked first", need_key.len()));
+        }
+        if extra > 0 {
+            notes.push(format!("{extra} over the {MAX_SPLIT_PANES}-pane limit"));
+        }
+        match ready.len() {
+            0 => {
+                self.set_status(format!("Nothing to open ({})", notes.join(", ")), cx);
+                return;
+            }
+            1 => {
+                self.connect_host(ready[0].clone(), cx);
+                return;
+            }
+            _ => {}
+        }
+        let group = self.new_split_group();
+        let core = bridge::core(cx);
+        let total = ready.len();
+        cx.spawn(async move |this, cx| {
+            // Prepare in order so the grid matches the order of the list.
+            let mut started = Vec::new();
+            for host in ready {
+                let host_id = host.id.clone();
+                let core2 = core.clone();
+                let prepared =
+                    bridge::run(async move { api::prepare_ssh(&core2, host_id).await }).await;
+                let session_id = match prepared {
+                    Ok(id) => id,
+                    Err(err) => {
+                        let name = host.name.clone();
+                        let _ = this
+                            .update(cx, |this, cx| this.set_status(format!("{name}: {err}"), cx));
+                        continue;
+                    }
+                };
+                let sid = session_id.clone();
+                let ok = this
+                    .update(cx, |this, cx| {
+                        let at = this.after_last_member(group);
+                        this.tabs.insert(
+                            at,
+                            TabSession {
+                                id: sid.clone(),
+                                host_id: host.id.clone(),
+                                title: host.name.clone(),
+                                hostname: host.hostname.clone(),
+                                port: host.port,
+                                username: host.username.clone(),
+                                status: TabStatus::Connecting,
+                                error: None,
+                                logs: vec!["Starting session...".into()],
+                                had_connected: false,
+                                split_group: Some(group),
+                                popped_out: false,
+                            },
+                        );
+                        this.ensure_terminal(&sid, false, cx);
+                        let first = !this
+                            .split_members_of(&sid)
+                            .iter()
+                            .any(|m| this.active_tab_id.as_deref() == Some(m.as_str()));
+                        if first {
+                            this.active_tab_id = Some(sid.clone());
+                        }
+                        this.split_zoomed = None;
+                        this.viewing_terminal = true;
+                        this.after_tabs_changed(cx);
+                        this.after_view_change(cx);
+                        cx.notify();
+                    })
+                    .is_ok();
+                if ok {
+                    started.push(session_id);
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.normalize_splits();
+                let msg = format!("Opened {} of {total} in a grid", started.len());
+                if notes.is_empty() {
+                    this.set_status(msg, cx);
+                } else {
+                    this.set_status(format!("{msg} · {}", notes.join(", ")), cx);
+                }
+            });
+            // Connect all at once.
+            for sid in started {
+                let core2 = core.clone();
+                let this2 = this.clone();
+                cx.spawn(async move |cx| {
+                    let id = sid.clone();
+                    let result = bridge::run(async move {
+                        api::start_ssh(&core2, id, DEFAULT_COLS, DEFAULT_ROWS).await
+                    })
+                    .await;
+                    if let Err(err) = result {
+                        let _ = this2.update(cx, |this, cx| {
+                            if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == sid) {
+                                tab.status = TabStatus::Error;
+                                tab.error = Some(err.clone());
+                                tab.logs = vec![format!("Failed to start session: {err}")];
+                            }
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+        })
+        .detach();
+    }
+
     pub fn on_split_pane(&mut self, _: &SplitPane, _: &mut Window, cx: &mut Context<Self>) {
         if self.command_palette_open || !self.viewing_terminal {
             return;

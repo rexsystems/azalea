@@ -170,8 +170,23 @@ fn group_menu(group: Option<HostGroup>) -> Vec<MenuSection> {
         )])];
     };
     let (g1, g2, g3, g4) = (group.clone(), group.clone(), group.clone(), group.clone());
+    let g5 = group.clone();
     vec![
         MenuSection(vec![
+            item(
+                "open-grid",
+                "Connect all in a grid",
+                IconName::Columns2,
+                move |this, _, cx| {
+                    let hosts: Vec<Host> = this
+                        .hosts
+                        .iter()
+                        .filter(|h| h.group_id.as_deref() == Some(g5.id.as_str()))
+                        .cloned()
+                        .collect();
+                    this.open_hosts_in_grid(hosts, cx)
+                },
+            ),
             item("add", "Add server", IconName::Server, move |this, _, cx| {
                 this.open_add_drawer(Some(g1.id.clone()), None, cx)
             }),
@@ -612,6 +627,7 @@ fn render_grid(
     if n_sel > 0 {
         let selected_hosts = state.selected_hosts();
         let sel2 = selected_hosts.clone();
+        let sel_grid = selected_hosts.clone();
         let n_filtered = filtered.len();
         let mut count = div()
             .flex()
@@ -687,6 +703,29 @@ fn render_grid(
                                 .child(icon(IconName::SquareTerminal).size(15.))
                                 .child("Run command"),
                         )
+                        .when(n_sel >= 2, |d| {
+                            d.child(
+                                div()
+                                    .id("hosts-grid-selected")
+                                    .flex()
+                                    .min_h(r(2.75))
+                                    .items_center()
+                                    .gap(r(0.375))
+                                    .rounded_lg_tw()
+                                    .px_3()
+                                    .py_2()
+                                    .text_sm_tw()
+                                    .medium()
+                                    .cursor_pointer()
+                                    .text_color(t.text)
+                                    .hover(move |s| s.bg(t.bg_card_hover))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_hosts_in_grid(sel_grid.clone(), cx)
+                                    }))
+                                    .child(icon(IconName::Columns2).size(15.))
+                                    .child("Open in grid"),
+                            )
+                        })
                         .child(
                             small("hosts-clear-selected", t.text_secondary)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1489,6 +1528,7 @@ fn render_columns(
     if n_sel > 0 {
         let sel = state.selected_hosts();
         let sel2 = sel.clone();
+        let sel_grid = sel.clone();
         let act = |id: &'static str, color: gpui::Hsla| {
             div()
                 .id(id)
@@ -1528,6 +1568,16 @@ fn render_columns(
                                 }))
                                 .child("Run command"),
                         )
+                        .when(n_sel >= 2, |d| {
+                            d.child(
+                                act("hosts-col-grid", t.text)
+                                    .medium()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_hosts_in_grid(sel_grid.clone(), cx)
+                                    }))
+                                    .child("Grid"),
+                            )
+                        })
                         .child(
                             act("hosts-col-delete", t.danger)
                                 .medium()

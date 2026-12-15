@@ -362,6 +362,16 @@ impl AppState {
         if !self.broadcasting {
             return Vec::new();
         }
+        // In a split view, broadcast types into the panes on screen only.
+        let grid = self.active_split_members();
+        if !grid.is_empty() {
+            return self
+                .tabs
+                .iter()
+                .filter(|t| grid.contains(&t.id) && t.status == TabStatus::Connected)
+                .map(|t| t.id.clone())
+                .collect();
+        }
         self.tabs
             .iter()
             .filter(|t| !t.popped_out && t.status == TabStatus::Connected)
