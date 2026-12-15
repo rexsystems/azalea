@@ -1588,11 +1588,7 @@ async fn run_session(
         )
         .await;
     }
-    let config = Arc::new(client::Config {
-        inactivity_timeout: Some(std::time::Duration::from_secs(3600)),
-        preferred: strict_ssh_preferences(),
-        ..Default::default()
-    });
+    let config = Arc::new(ssh_session_config(&host));
 
     let target_id = host.id.clone();
     let make_handler = |hop: &Host, is_target: bool| {
@@ -1940,6 +1936,35 @@ async fn run_telnet(
         None,
     );
     Ok(())
+}
+
+/// Default seconds between keepalives (OpenSSH's ServerAliveInterval).
+pub const DEFAULT_KEEPALIVE_SECS: u32 = 30;
+/// Unanswered keepalives before the connection counts as dead.
+const KEEPALIVE_MAX: usize = 4;
+
+/// Client settings for an interactive session. Keepalives keep NAT and
+/// firewalls from dropping an idle connection, and notice a dead one in
+/// about two minutes (then the tab reconnects) instead of hanging.
+pub(crate) fn ssh_session_config(host: &Host) -> client::Config {
+    let secs = host
+        .options
+        .keepalive_secs
+        .unwrap_or(DEFAULT_KEEPALIVE_SECS);
+    let keepalive = (secs > 0).then(|| std::time::Duration::from_secs(secs as u64));
+    client::Config {
+        // With keepalives the connection is never idle; without, an hour of
+        // silence still closes it as before.
+        inactivity_timeout: if keepalive.is_some() {
+            None
+        } else {
+            Some(std::time::Duration::from_secs(3600))
+        },
+        keepalive_interval: keepalive,
+        keepalive_max: KEEPALIVE_MAX,
+        preferred: strict_ssh_preferences(),
+        ..Default::default()
+    }
 }
 
 fn maybe_record(app: &AppHandle, session_id: &str, host: &Host, cols: u32, rows: u32) {

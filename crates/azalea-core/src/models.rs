@@ -73,6 +73,10 @@ pub struct HostOptions {
     pub forward_x11: bool,
     /// Typed into the shell once it is ready, for example `tmux attach`.
     pub startup_command: Option<String>,
+    /// Seconds between keepalives (ServerAliveInterval). None: the default
+    /// (30s); Some(0): off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_secs: Option<u32>,
     pub notes: Option<String>,
     pub tags: Vec<String>,
     /// One of the fixed label colors, used to tell environments apart.
@@ -98,6 +102,7 @@ impl HostOptions {
             self.proxy_jump = None;
         }
         self.startup_command = clean(self.startup_command, 1024);
+        self.keepalive_secs = self.keepalive_secs.map(|s| s.min(3600));
         self.notes = clean(self.notes, 4000);
         self.color = clean(self.color, 16).filter(|c| HOST_COLORS.contains(&c.as_str()));
         let mut tags: Vec<String> = Vec::new();
