@@ -369,14 +369,207 @@ fn relaunch() -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn install(bytes: &[u8], version: &str) -> Result<(), String> {
     match bundle_type() {
-        Some(BundleType::Deb) => install_package(bytes, version, "dpkg", &["-i"], "deb"),
-        // The release RPMs carry no GPG signature, which rpm 6 refuses by
-        // default. download_and_install has already checked minisign.
-        Some(BundleType::Rpm) => {
-            install_package(bytes, version, "rpm", &["-U", "--nosignature"], "rpm")
-        }
+        Some(BundleType::Deb) => install_package(bytes, version, "deb"),
+        Some(BundleType::Rpm) => install_package(bytes, version, "rpm"),
         _ => install_appimage(bytes, version),
     }
+}
+
+/// The first of `paths` that exists.
+#[cfg(target_os = "linux")]
+fn first_existing(paths: &[&'static str]) -> Option<&'static str> {
+    paths
+        .iter()
+        .copied()
+        .find(|p| std::path::Path::new(p).exists())
+}
+
+/// How to install a downloaded package. apt and dnf pull in any new
+/// dependency the release added; plain dpkg -i / rpm -U would refuse the
+/// package (and dpkg leaves it half-configured). Paths are absolute so
+/// pkexec's cleaned-up environment can't pick something else.
+#[cfg(target_os = "linux")]
+fn package_command(ext: &str, pkg: &std::path::Path) -> (String, Vec<String>) {
+    let pkg = pkg.to_string_lossy().to_string();
+    let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    if ext == "deb" {
+        if let Some(apt) = first_existing(&["/usr/bin/apt-get", "/bin/apt-get"]) {
+            let mut args = own(&[
+                "install",
+                "-y",
+                "--allow-downgrades",
+                // Wait for unattended-upgrades instead of failing on the lock.
+                "-o",
+                "DPkg::Lock::Timeout=120",
+            ]);
+            args.push(pkg);
+            return (apt.into(), args);
+        }
+        let dpkg = first_existing(&["/usr/bin/dpkg", "/bin/dpkg"]).unwrap_or("dpkg");
+        return (dpkg.into(), vec!["-i".into(), pkg]);
+    }
+    // The release RPMs carry no GPG signature, which rpm 6 and dnf refuse by
+    // default. download_and_install has already checked minisign.
+    if let Some(dnf) = first_existing(&["/usr/bin/dnf5", "/usr/bin/dnf"]) {
+        let mut args = own(&["install", "-y", "--nogpgcheck"]);
+        args.push(pkg);
+        return (dnf.into(), args);
+    }
+    if let Some(zypper) = first_existing(&["/usr/bin/zypper"]) {
+        let mut args = own(&["--non-interactive", "install", "--allow-unsigned-rpm"]);
+        args.push(pkg);
+        return (zypper.into(), args);
+    }
+    let rpm = first_existing(&["/usr/bin/rpm", "/bin/rpm"]).unwrap_or("rpm");
+    (rpm.into(), vec!["-U".into(), "--nosignature".into(), pkg])
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum Elevated {
+    Done,
+    Cancelled,
+    /// pkexec can't ask here (no polkit agent, no pkexec): try sudo.
+    Unavailable,
+    Failed(String),
+}
+
+/// Runs the install through pkexec, telling a refused or wrong password
+/// apart from "pkexec can't ask on this desktop".
+#[cfg(target_os = "linux")]
+fn run_pkexec(program: &str, args: &[String]) -> Elevated {
+    let Some(pkexec) = first_existing(&["/usr/bin/pkexec", "/bin/pkexec"]) else {
+        return Elevated::Unavailable;
+    };
+    let Ok(out) = std::process::Command::new(pkexec)
+        .arg(program)
+        .args(args)
+        .output()
+    else {
+        return Elevated::Unavailable;
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    match out.status.code() {
+        Some(0) => Elevated::Done,
+        Some(126) => Elevated::Cancelled,
+        Some(127) => classify_127(&stderr),
+        _ => Elevated::Failed(install_error_with_stdout(&out.stderr, &out.stdout)),
+    }
+}
+
+/// pkexec's 127 means both "couldn't ask" and "asked, and the answer was
+/// no". Only the first deserves a second password prompt.
+#[cfg(target_os = "linux")]
+fn classify_127(stderr: &str) -> Elevated {
+    {
+        {
+            let lower = stderr.to_lowercase();
+            // pkexec never got to ask: no agent, polkit down, or it refused
+            // to run from here at all. Only then is a second prompt fair.
+            let cannot_ask = [
+                "no authentication agent",
+                "error getting authority",
+                "dead parents",
+                "/etc/shells",
+                "cannot run program",
+                "not a setuid",
+                "must be setuid root",
+            ]
+            .iter()
+            .any(|m| lower.contains(m));
+            if cannot_ask {
+                Elevated::Unavailable
+            } else if lower.contains("not authorized") {
+                Elevated::Failed(
+                    "The password wasn't accepted, or this account isn't allowed to install software."
+                        .into(),
+                )
+            } else {
+                Elevated::Failed(install_error(stderr.as_bytes()))
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn install_package(bytes: &[u8], version: &str, ext: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    let tmp = temp_dir_in(&std::env::temp_dir(), version)?;
+    // apt's download user (_apt) reads the file too; a private temp dir
+    // only earns a warning, but keep it readable all the same.
+    let _ = std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o755));
+    let pkg = tmp.path().join(format!("azalea-{version}.{ext}"));
+    std::fs::write(&pkg, bytes).map_err(|e| e.to_string())?;
+    let _ = std::fs::set_permissions(&pkg, std::fs::Permissions::from_mode(0o644));
+    let (program, args) = package_command(ext, &pkg);
+
+    match run_pkexec(&program, &args) {
+        Elevated::Done => return Ok(()),
+        Elevated::Cancelled => return Err("The update was cancelled.".into()),
+        Elevated::Failed(msg) => return Err(msg),
+        Elevated::Unavailable => {}
+    }
+
+    // No polkit agent on this desktop: ask for the password ourselves, once.
+    let password = [
+        (
+            "zenity",
+            vec![
+                "--password",
+                "--title=Authentication Required",
+                "--text=Enter your password to install the Azalea update:",
+            ],
+        ),
+        (
+            "kdialog",
+            vec![
+                "--password",
+                "Enter your password to install the Azalea update:",
+            ],
+        ),
+    ]
+    .into_iter()
+    .find_map(|(prog, args)| {
+        let out = Command::new(prog).args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    });
+    let Some(password) = password else {
+        return Err(
+            "Couldn't ask for your password (no polkit agent, zenity or kdialog). Install the update from the website instead."
+                .into(),
+        );
+    };
+    use std::io::Write;
+    let mut child = Command::new("sudo")
+        // -k: don't lean on a cached sudo ticket from elsewhere; -p '': no
+        // prompt text mixed into the error output.
+        .args(["-S", "-k", "-p", ""])
+        .arg(&program)
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Couldn't start sudo: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = writeln!(stdin, "{password}");
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).to_lowercase();
+    if stderr.contains("incorrect password") || stderr.contains("try again") {
+        return Err("The password wasn't accepted.".into());
+    }
+    if stderr.contains("not in the sudoers") || stderr.contains("not allowed") {
+        return Err("This account isn't allowed to install software (not in sudoers).".into());
+    }
+    Err(install_error_with_stdout(&out.stderr, &out.stdout))
 }
 
 #[cfg(target_os = "linux")]
@@ -434,82 +627,17 @@ fn install_appimage(bytes: &[u8], version: &str) -> Result<(), String> {
     std::fs::rename(&staged, &target).map_err(|e| e.to_string())
 }
 
+/// Like [`install_error`], but apt and dnf put some reasons on stdout.
 #[cfg(target_os = "linux")]
-fn install_package(
-    bytes: &[u8],
-    version: &str,
-    cmd: &str,
-    args: &[&str],
-    ext: &str,
-) -> Result<(), String> {
-    use std::process::{Command, Stdio};
-
-    let tmp = temp_dir_in(&std::env::temp_dir(), version)?;
-    let pkg = tmp.path().join(format!("package.{ext}"));
-    std::fs::write(&pkg, bytes).map_err(|e| e.to_string())?;
-
-    if let Ok(out) = Command::new("pkexec")
-        .arg(cmd)
-        .args(args)
-        .arg(&pkg)
-        .output()
-    {
-        match out.status.code() {
-            Some(0) => return Ok(()),
-            // 126: the password dialog was dismissed. 127: pkexec could not
-            // ask, so try the sudo prompt below.
-            Some(126) => return Err("The update was cancelled.".into()),
-            Some(127) => {}
-            _ => return Err(install_error(&out.stderr)),
-        }
+fn install_error_with_stdout(stderr: &[u8], stdout: &[u8]) -> String {
+    let has_text = String::from_utf8_lossy(stderr)
+        .lines()
+        .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with("W:"));
+    if has_text {
+        install_error(stderr)
+    } else {
+        install_error(stdout)
     }
-
-    // No polkit agent: ask for the password the way the plugin did.
-    let password = [
-        (
-            "zenity",
-            vec![
-                "--password",
-                "--title=Authentication Required",
-                "--text=Enter your password to install the update:",
-            ],
-        ),
-        (
-            "kdialog",
-            vec!["--password", "Enter your password to install the update:"],
-        ),
-    ]
-    .into_iter()
-    .find_map(|(prog, args)| {
-        let out = Command::new(prog).args(args).output().ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    });
-    if let Some(password) = password {
-        use std::io::Write;
-        if let Ok(mut child) = Command::new("sudo")
-            .arg("-S")
-            .arg(cmd)
-            .args(args)
-            .arg(&pkg)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = writeln!(stdin, "{password}");
-            }
-            if let Ok(out) = child.wait_with_output() {
-                if out.status.success() {
-                    return Ok(());
-                }
-                return Err(install_error(&out.stderr));
-            }
-        }
-    }
-    Err("Failed to install the update package.".into())
 }
 
 /// The package manager's last line, which names the reason it refused.
@@ -534,6 +662,8 @@ fn relaunch() -> Result<(), String> {
             .to_string(),
     );
     std::process::Command::new(exe)
+        // Tells the new copy to wait for this one to finish exiting.
+        .env(crate::app::single_instance::RELAUNCH_ENV, "1")
         .spawn()
         .map_err(|e| e.to_string())?;
     std::process::exit(0);
@@ -663,6 +793,34 @@ mod tests {
             assert_eq!(bundle_type(), Some(BundleType::App));
         } else {
             assert_eq!(bundle_type(), None);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_password_is_not_asked_again() {
+        assert_eq!(
+            classify_127("Error executing command as another user: No authentication agent found."),
+            Elevated::Unavailable
+        );
+        assert!(matches!(
+            classify_127("Error executing command as another user: Not authorized\n\nThis incident has been reported."),
+            Elevated::Failed(_)
+        ));
+        assert_eq!(
+            classify_127("Refusing to render service to dead parents."),
+            Elevated::Unavailable
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn packages_go_through_the_package_manager() {
+        let (prog, args) = package_command("deb", std::path::Path::new("/tmp/x/azalea.deb"));
+        assert!(prog.starts_with('/') || prog == "dpkg");
+        assert_eq!(args.last().map(String::as_str), Some("/tmp/x/azalea.deb"));
+        if prog.ends_with("apt-get") {
+            assert!(args.contains(&"--allow-downgrades".to_string()));
         }
     }
 

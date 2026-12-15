@@ -34,9 +34,39 @@ fn endpoint(app: &AppHandle) -> PathBuf {
     }
 }
 
+/// Set by the updater on the copy it starts: the old one is still exiting,
+/// so its socket may answer for a moment. Wait for it instead of waking it.
+pub const RELAUNCH_ENV: &str = "AZALEA_RELAUNCHED";
+
+/// After an update the old process exits right after starting the new one.
+/// Until it's gone, its socket can still take a connection; give it a few
+/// seconds so the new copy doesn't hand itself to the dying one and quit.
+fn wait_for_old_instance(path: &std::path::Path) {
+    if std::env::var_os(RELAUNCH_ENV).is_none() {
+        return;
+    }
+    // Not for anything started from this one (local shells inherit env).
+    std::env::remove_var(RELAUNCH_ENV);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while std::time::Instant::now() < deadline {
+        #[cfg(unix)]
+        let alive = std::os::unix::net::UnixStream::connect(path).is_ok();
+        #[cfg(not(unix))]
+        let alive = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|p| p.trim().parse::<u16>().ok())
+            .is_some_and(|port| std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+        if !alive {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// True when this process is the only Azalea; false after waking the other one.
 pub fn acquire(app: &AppHandle) -> bool {
     let path = endpoint(app);
+    wait_for_old_instance(&path);
     #[cfg(unix)]
     {
         use std::os::unix::net::{UnixListener, UnixStream};
