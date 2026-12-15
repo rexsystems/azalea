@@ -873,6 +873,24 @@ pub async fn ai_credentials(
     Ok((format!("{}/v1/ai", base.trim_end_matches('/')), token))
 }
 
+/// The account's server and a fresh access token, for live sharing.
+pub async fn share_credentials(
+    state: &mut SyncState,
+    account_id: &str,
+) -> anyhow::Result<(String, String)> {
+    if state.account_id.as_deref() != Some(account_id) {
+        anyhow::bail!("Account is changing. Try again after it finishes.");
+    }
+    let base = api_base_url(state)?;
+    ensure_https_or_loopback(&base)?;
+    ensure_session(state).await?;
+    let token = state
+        .access_token
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Sign in to your Azalea server account first."))?;
+    Ok((base.trim_end_matches('/').to_string(), token))
+}
+
 /// True if we still have a persisted refresh token (even if access token refresh
 /// just failed transiently).
 fn has_persisted_login(state: &SyncState) -> bool {

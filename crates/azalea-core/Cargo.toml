@@ -54,6 +54,7 @@ scraper = "0.24"
 rfd = { version = "0.15", default-features = false, features = ["tokio", "xdg-portal"] }
 open = "5"
 dirs = "6"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 # Serial consoles (USB-serial adapters, COM ports). No libudev: ports are

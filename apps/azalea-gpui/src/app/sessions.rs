@@ -256,6 +256,9 @@ impl AppState {
         self.shell_cwd.remove(tab_id);
         self.pending_cd.remove(tab_id);
         self.pending_tmux.remove(tab_id);
+        if self.live_shares.contains_key(tab_id) {
+            self.stop_share(tab_id, cx);
+        }
         let was_active = self.active_tab_id.as_deref() == Some(tab_id);
         // Closing a pane keeps the rest of its grid on screen.
         let grid_mate = was_active

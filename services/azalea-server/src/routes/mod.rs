@@ -1,6 +1,7 @@
 mod admin;
 mod auth_routes;
 pub(crate) mod extractors;
+mod share;
 mod vault;
 
 use axum::extract::State;
@@ -16,6 +17,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/v1/health", get(health))
         .merge(auth_routes::router())
         .merge(vault::router())
+        .merge(share::router())
         .merge(admin::router())
         .merge(crate::ai::router())
         .merge(crate::updates::router())

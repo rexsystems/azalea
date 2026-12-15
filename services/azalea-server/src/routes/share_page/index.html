@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Shared terminal · Azalea</title>
+<link rel="stylesheet" href="assets/xterm.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0a0a0a; color: #e5e5e5;
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+    border-bottom: 1px solid #1f1f1f; background: #0f0f0f; flex: none; }
+  .logo { font-weight: 600; letter-spacing: .01em; }
+  .title { color: #a3a3a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .grow { flex: 1; }
+  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid #2a2a2a; color: #a3a3a3; white-space: nowrap; }
+  .pill.live { color: #4ade80; border-color: #14532d; }
+  .pill.live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: #4ade80; margin-right: 6px; vertical-align: 1px; animation: pulse 1.6s infinite; }
+  .pill.control { color: #fbbf24; border-color: #713f12; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  main { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 12px; }
+  #term { background: #000; border-radius: 10px; padding: 8px; box-shadow: 0 0 0 1px #1f1f1f, 0 20px 60px rgba(0,0,0,.6); }
+  #cover { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(10,10,10,.92); text-align: center; padding: 24px; }
+  #cover[hidden] { display: none; }
+  #cover h1 { font-size: 18px; margin: 0 0 8px; font-weight: 600; }
+  #cover p { margin: 0; color: #a3a3a3; max-width: 420px; }
+  .lock { color: #737373; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">Azalea</span>
+  <span class="title" id="title">Shared terminal</span>
+  <span class="grow"></span>
+  <span class="lock" title="The key is in the link after #, which never reaches the server">🔒 End-to-end encrypted</span>
+  <span class="pill" id="mode">View only</span>
+  <span class="pill" id="state">Connecting…</span>
+</header>
+<main><div id="term"></div></main>
+<div id="cover"><div><h1 id="cover-title">Connecting…</h1><p id="cover-text">Opening the shared session.</p></div></div>
+<script src="assets/xterm.js"></script>
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const cover = (title, text) => {
+    $("cover-title").textContent = title;
+    $("cover-text").textContent = text;
+    $("cover").hidden = !title;
+  };
+  const m = location.pathname.match(/^(.*)\/s\/([0-9a-f]{32})\/?$/);
+  const keyText = new URLSearchParams(location.hash.slice(1)).get("k");
+  if (!m || !keyText) {
+    cover("This link is incomplete", "Ask for the whole link: the part after # is the key that unlocks the session.");
+    return;
+  }
+  const [, base, id] = m;
+  let key;
+  try {
+    const raw = Uint8Array.from(atob(keyText.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  } catch {
+    cover("This link is damaged", "The key in it can't be read. Ask for the link again.");
+    return;
+  }
+
+  const term = new Terminal({
+    fontFamily: '"JetBrains Mono", "SF Mono", Menlo, Consolas, monospace',
+    fontSize: 14, cursorBlink: true, scrollback: 2000, allowProposedApi: false,
+    theme: { background: "#000000", foreground: "#e5e5e5", cursor: "#e5e5e5" },
+    disableStdin: true,
+  });
+  term.open($("term"));
+  let cols = 80, rows = 24, control = false;
+  const fit = () => {
+    const w = window.innerWidth - 48, h = window.innerHeight - 90;
+    const size = Math.max(7, Math.min(18, Math.floor(Math.min(w / (cols * 0.602), h / (rows * 1.18)))));
+    if (term.options.fontSize !== size) term.options.fontSize = size;
+    term.resize(cols, rows);
+  };
+  window.addEventListener("resize", fit);
+
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const open = async (buf) => {
+    const data = new Uint8Array(buf);
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, 12) }, key, data.slice(12));
+    return new Uint8Array(plain);
+  };
+  const seal = async (bytes) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes));
+    const out = new Uint8Array(12 + ct.length);
+    out.set(iv); out.set(ct, 12);
+    return out;
+  };
+
+  let ws, ended = false, retry = 0, gotFrame = false;
+  const setState = (text, live) => {
+    $("state").textContent = text;
+    $("state").className = "pill" + (live ? " live" : "");
+  };
+  const send = async (text) => {
+    if (!control || !ws || ws.readyState !== 1) return;
+    const body = enc.encode(text);
+    const msg = new Uint8Array(1 + body.length);
+    msg[0] = 0x10; msg.set(body, 1);
+    ws.send(await seal(msg));
+  };
+  term.onData(send);
+  term.onBinary((s) => send(s));
+
+  // Frames are decrypted one at a time, in order.
+  let chain = Promise.resolve();
+  const handle = async (buf) => {
+    let p;
+    try { p = await open(buf); } catch {
+      cover("Can't read this session", "The key in the link doesn't match. Ask for the link again.");
+      return;
+    }
+    const kind = p[0], body = p.subarray(1);
+    if (!gotFrame) { gotFrame = true; cover(""); }
+    if (kind === 1) term.write(body);
+    else if (kind === 2) { term.reset(); term.write(body); }
+    else if (kind === 3) { const s = JSON.parse(dec.decode(body)); cols = s.cols; rows = s.rows; fit(); }
+    else if (kind === 4) {
+      const meta = JSON.parse(dec.decode(body));
+      if (meta.title) { $("title").textContent = meta.title; document.title = meta.title + " · Azalea"; }
+      control = !!meta.control;
+      term.options.disableStdin = !control;
+      $("mode").textContent = control ? "You can type" : "View only";
+      $("mode").className = "pill" + (control ? " control" : "");
+      if (control) term.focus();
+    } else if (kind === 5) { ended = true; ws.close(); finish(); }
+  };
+  const finish = () => {
+    setState("Ended", false);
+    cover("The session has ended", "The person sharing it stopped sharing. You can close this page.");
+  };
+  const connect = () => {
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + base + "/v1/shares/" + id + "/view";
+    ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => { retry = 0; setState("Live", true); };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === "string") {
+        try { if (JSON.parse(ev.data).t === "ended") { ended = true; finish(); } } catch {}
+        return;
+      }
+      chain = chain.then(() => handle(ev.data));
+    };
+    ws.onclose = (ev) => {
+      if (ended) return;
+      if (!gotFrame && retry >= 2) {
+        cover("This share isn't available", "It may have ended, or the link is old. Ask for a new link.");
+        setState("Offline", false);
+        return;
+      }
+      setState("Reconnecting…", false);
+      retry++;
+      setTimeout(connect, Math.min(10000, 800 * retry));
+    };
+  };
+  fit();
+  connect();
+})();
+</script>
+</body>
+</html>

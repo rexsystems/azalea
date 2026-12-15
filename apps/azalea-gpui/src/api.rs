@@ -1090,3 +1090,11 @@ pub async fn session_exec(
         .await
         .map_err(|e| e.to_string())
 }
+
+// ---------- live sharing (app/share_ui.rs) ----------
+
+pub use azalea_core::share as share_core;
+
+pub async fn share_create(app: &AppHandle) -> R<share_core::Created> {
+    share_core::create(sync(app).inner(), reg(app).inner()).await
+}

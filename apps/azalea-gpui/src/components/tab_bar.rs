@@ -115,6 +115,7 @@ impl AppState {
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
                             this.tmux_open = false;
+                            this.share_ui.open = false;
                             this.forwards_open = !this.forwards_open;
                             cx.notify();
                         }),
@@ -137,6 +138,17 @@ impl AppState {
                     self.pages.recordings.list_open,
                     Box::new(|this, _, cx| this.open_recordings(cx)),
                 ));
+                let shared = self.is_shared(&active.id);
+                acts.push((
+                    IconName::Share,
+                    if shared {
+                        "Sharing live (click for the link)".into()
+                    } else {
+                        "Share session".into()
+                    },
+                    shared || self.share_ui.open,
+                    Box::new(|this, _, cx| this.toggle_share_popover(cx)),
+                ));
                 if !api::is_local_session(&active.id) && self.tab_is_ssh(&active) {
                     acts.push((
                         IconName::Layers,
@@ -146,6 +158,7 @@ impl AppState {
                             this.forwards_open = false;
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
+                            this.share_ui.open = false;
                             this.tmux_open = !this.tmux_open;
                             cx.notify();
                         }),
@@ -159,6 +172,7 @@ impl AppState {
                         this.forwards_open = false;
                         this.ai_panel_session_id = None;
                         this.tmux_open = false;
+                        this.share_ui.open = false;
                         this.snippets_open = !this.snippets_open;
                         cx.notify();
                     }),
@@ -274,7 +288,9 @@ impl AppState {
                         title == "Port forwarding"
                             || title == "Snippets"
                             || title == "AI"
-                            || title == "tmux sessions",
+                            || title == "tmux sessions"
+                            || title == "Share session"
+                            || title.starts_with("Sharing live"),
                         |d| {
                             d.on_hover(cx.listener(|this, hovered: &bool, _, _| {
                                 this.pages.popovers.trigger_hovered = *hovered;

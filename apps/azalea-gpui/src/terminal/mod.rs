@@ -8,6 +8,7 @@
 pub mod images;
 mod keys;
 mod palette;
+pub mod share_tap;
 pub mod shell;
 pub mod suggest;
 mod view;
@@ -168,6 +169,7 @@ pub fn feed(id: &str, bytes: &[u8]) -> bool {
         return false;
     };
     let replies = advance_shared(&shared, bytes);
+    share_tap::on_output(id, bytes);
     if !replies.is_empty() {
         // Answers to the program (kitty graphics), like any terminal reply.
         let text = String::from_utf8_lossy(&replies).into_owned();

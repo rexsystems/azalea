@@ -156,6 +156,7 @@ pub(super) fn panel(
             this.snippets_open = false;
             this.forwards_open = false;
             this.tmux_open = false;
+            this.share_ui.open = false;
             cx.notify();
         }))
 }
@@ -442,6 +443,9 @@ impl AppState {
             out.push(self.render_snippets_popover(window, cx));
         }
         if let Some(el) = self.render_tmux_popover(window, cx) {
+            out.push(el);
+        }
+        if let Some(el) = self.render_share_popover(window, cx) {
             out.push(el);
         }
         if show_forwards {

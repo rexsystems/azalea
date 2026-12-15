@@ -174,6 +174,14 @@ where
     async move { handle.await.expect("backend task panicked") }
 }
 
+/// Starts a long-lived task on the backend runtime, not waited for.
+pub fn spawn_detached<F>(future: F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    drop(async_runtime::spawn(future));
+}
+
 /// Runs blocking work on the backend's blocking pool.
 pub fn blocking<F, T>(f: F) -> impl Future<Output = T> + 'static
 where

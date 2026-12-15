@@ -215,6 +215,9 @@ pub struct AppState {
     pub tmux_open: bool,
     /// New tabs that attach a tmux session when they connect.
     pub pending_tmux: HashMap<String, String>,
+    /// Terminals shared live, by tab id.
+    pub live_shares: HashMap<String, crate::app::share_ui::LiveShare>,
+    pub share_ui: crate::app::share_ui::ShareUi,
     pub ai_panel_session_id: Option<String>,
     pub forwards_open: bool,
     pub forward_statuses: HashMap<String, HashMap<String, PortForwardStatus>>,
@@ -299,6 +302,8 @@ impl AppState {
             snippets_open: false,
             tmux_open: false,
             pending_tmux: HashMap::new(),
+            live_shares: HashMap::new(),
+            share_ui: Default::default(),
             ai_panel_session_id: None,
             forwards_open: false,
             forward_statuses: HashMap::new(),

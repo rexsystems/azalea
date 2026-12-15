@@ -11,6 +11,7 @@ pub mod popout;
 pub mod popovers;
 pub mod recordings;
 pub mod sessions;
+pub mod share_ui;
 pub mod shell;
 pub mod shell_events;
 pub mod single_instance;
