@@ -610,6 +610,9 @@ impl AppState {
         };
         let base = if local {
             "local".to_string()
+        } else if tab.username.is_empty() {
+            // A serial console: device and baud.
+            format!("{} · {}", tab.hostname, tab.port)
         } else if tab.port == 22 {
             format!("{}@{}", tab.username, tab.hostname)
         } else {

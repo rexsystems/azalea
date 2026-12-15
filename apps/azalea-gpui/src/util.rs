@@ -31,6 +31,10 @@ pub fn format_host_endpoint(username: &str, hostname: &str, hide_address: bool) 
     if hide_address {
         return username.to_string();
     }
+    if username.is_empty() {
+        // Serial consoles have a device and no user.
+        return hostname.to_string();
+    }
     format!("{}@{}", username, shorten_host_for_card(hostname))
 }
 
@@ -197,6 +201,16 @@ pub fn parse_port_input(raw: &str) -> Option<i64> {
     (1..=65535).contains(&port).then_some(port)
 }
 
+/// A serial console's baud rate, typed where the port goes.
+pub fn parse_baud_input(raw: &str) -> Option<i64> {
+    let t = raw.trim();
+    if t.is_empty() || !t.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let baud: i64 = t.parse().ok()?;
+    (50..=4_000_000).contains(&baud).then_some(baud)
+}
+
 pub fn is_valid_port(port: i64) -> bool {
     (1..=65535).contains(&port)
 }
@@ -255,6 +269,15 @@ pub fn is_valid_hostname(hostname: &str) -> bool {
 
 pub fn validate_host_form(values: &HostFormValues) -> Option<String> {
     let hostname = values.hostname.trim();
+    if values.options.serial.is_some() {
+        if hostname.is_empty() {
+            return Some("Pick the serial port, like /dev/ttyUSB0 or COM3.".into());
+        }
+        if !(50..=4_000_000).contains(&values.port) {
+            return Some("Baud rate must be a number like 9600 or 115200.".into());
+        }
+        return None;
+    }
     if hostname.is_empty() {
         return Some("Address is required.".into());
     }

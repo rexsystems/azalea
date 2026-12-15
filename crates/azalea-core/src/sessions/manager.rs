@@ -1573,6 +1573,21 @@ async fn run_session(
     mut cancel_rx: oneshot::Receiver<()>,
     key_mismatch: Arc<parking_lot::Mutex<bool>>,
 ) -> anyhow::Result<()> {
+    if host.options.serial.is_some() {
+        let _ = generation;
+        return run_serial(
+            &app,
+            &db,
+            &connected_at,
+            &session_id,
+            &host,
+            (cols, rows),
+            input_rx,
+            resize_rx,
+            cancel_rx,
+        )
+        .await;
+    }
     if host.options.telnet {
         let _ = generation;
         return run_telnet(
@@ -1813,6 +1828,131 @@ async fn run_session(
         None,
     );
     Ok(())
+}
+
+/// A serial console session: the device in a reader thread (serial ports
+/// are blocking), typed input written straight through.
+#[allow(clippy::too_many_arguments)]
+async fn run_serial(
+    app: &AppHandle,
+    db: &SharedDatabase,
+    connected_at: &Arc<std::sync::atomic::AtomicI64>,
+    session_id: &str,
+    host: &Host,
+    (cols, rows): (u32, u32),
+    mut input_rx: mpsc::Receiver<Vec<u8>>,
+    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut cancel_rx: oneshot::Receiver<()>,
+) -> anyhow::Result<()> {
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (
+            db,
+            connected_at,
+            cols,
+            rows,
+            &mut input_rx,
+            &mut resize_rx,
+            &mut cancel_rx,
+        );
+        emit_log(app, session_id, "Serial consoles need the desktop app");
+        anyhow::bail!("Serial consoles need the desktop app");
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let settings = host.options.serial.clone().unwrap_or_default();
+        let device = host.hostname.trim().to_string();
+        let baud = u32::try_from(host.port)
+            .ok()
+            .filter(|b| *b > 0)
+            .unwrap_or(115_200);
+        emit_log(
+            app,
+            session_id,
+            &format!("Opening {device} at {baud} baud, {}…", settings.short()),
+        );
+        let (d, s) = (device.clone(), settings.clone());
+        let port = tokio::task::spawn_blocking(move || super::serial::open(&d, baud, &s))
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let mut port = match port {
+            Ok(p) => p,
+            Err(why) => {
+                emit_log(app, session_id, &why);
+                anyhow::bail!(why);
+            }
+        };
+        let mut reader = port
+            .try_clone()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, mut rx) = mpsc::channel::<Option<Vec<u8>>>(64);
+        {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while !stop.load(Ordering::SeqCst) {
+                    match reader.read(&mut buf) {
+                        Ok(0) => {}
+                        Ok(n) => {
+                            if tx.blocking_send(Some(buf[..n].to_vec())).is_err() {
+                                return;
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                        Err(_) => {
+                            // Unplugged.
+                            let _ = tx.blocking_send(None);
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+        connected_at.store(chrono::Utc::now().timestamp(), Ordering::SeqCst);
+        let _ = db.lock().touch_host_connected(&host.id);
+        crate::activity::record(
+            db,
+            crate::activity::entry("connect", host, session_id, format!("Opened {device}")),
+        );
+        maybe_record(app, session_id, host, cols, rows);
+        emit_log(app, session_id, "Connected");
+        emit_status(app, session_id, "connected", None);
+        let mut unplugged = false;
+        loop {
+            tokio::select! {
+                _ = &mut cancel_rx => break,
+                data = rx.recv() => match data {
+                    Some(Some(bytes)) => emit_output(app, session_id, &bytes),
+                    _ => {
+                        unplugged = true;
+                        break;
+                    }
+                },
+                input = input_rx.recv() => match input {
+                    Some(data) => {
+                        use std::io::Write;
+                        if port.write_all(&data).and_then(|_| port.flush()).is_err() {
+                            unplugged = true;
+                            break;
+                        }
+                    }
+                    None => break,
+                },
+                resized = resize_rx.recv() => {
+                    if let Some((c, r)) = resized {
+                        crate::recording::on_resize(session_id, c, r);
+                    }
+                }
+            }
+        }
+        stop.store(true, Ordering::SeqCst);
+        if unplugged {
+            emit_log(app, session_id, &format!("{device} went away (unplugged?)"));
+        }
+        emit_status(app, session_id, "disconnected", None);
+        Ok(())
+    }
 }
 
 /// A Telnet session: TCP to the host, the option dance in

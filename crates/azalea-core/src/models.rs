@@ -41,6 +41,65 @@ pub struct Host {
     pub options: HostOptions,
 }
 
+/// Line settings of a serial console (the baud rate is the host's port).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SerialSettings {
+    /// 5 to 8.
+    pub data_bits: u8,
+    /// "none", "even" or "odd".
+    pub parity: String,
+    /// 1 or 2.
+    pub stop_bits: u8,
+    /// "none", "hardware" (RTS/CTS) or "software" (XON/XOFF).
+    pub flow: String,
+}
+
+impl Default for SerialSettings {
+    fn default() -> Self {
+        Self {
+            data_bits: 8,
+            parity: "none".into(),
+            stop_bits: 1,
+            flow: "none".into(),
+        }
+    }
+}
+
+impl SerialSettings {
+    /// "8N1" style.
+    pub fn short(&self) -> String {
+        let p = match self.parity.as_str() {
+            "even" => 'E',
+            "odd" => 'O',
+            _ => 'N',
+        };
+        format!("{}{p}{}", self.data_bits, self.stop_bits)
+    }
+
+    /// Reads "8N1" / "7E1" / "8N2".
+    pub fn parse_short(s: &str, flow: &str) -> Option<Self> {
+        let s = s.trim().to_uppercase();
+        let mut c = s.chars();
+        let data_bits = c.next()?.to_digit(10)? as u8;
+        let parity = match c.next()? {
+            'N' => "none",
+            'E' => "even",
+            'O' => "odd",
+            _ => return None,
+        };
+        let stop_bits = c.next()?.to_digit(10)? as u8;
+        if c.next().is_some() || !(5..=8).contains(&data_bits) || !(1..=2).contains(&stop_bits) {
+            return None;
+        }
+        Some(Self {
+            data_bits,
+            parity: parity.into(),
+            stop_bits,
+            flow: flow.into(),
+        })
+    }
+}
+
 /// Per-host extras, stored as one JSON column so new ones need no migration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "snake_case")]
@@ -61,6 +120,10 @@ pub struct HostOptions {
     /// keys, jump hosts or forwarding.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub telnet: bool,
+    /// A serial console instead of the network: the host's address is the
+    /// device (/dev/ttyUSB0, COM3) and its port the baud rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<SerialSettings>,
     /// Record every terminal session to this host (asciicast files).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub record_sessions: bool,

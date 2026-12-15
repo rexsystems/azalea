@@ -56,6 +56,9 @@ open = "5"
 dirs = "6"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+# Serial consoles (USB-serial adapters, COM ports). No libudev: ports are
+# found through sysfs, so nothing extra is needed to build or run.
+serialport = { version = "4.10", default-features = false }
 cpal = "0.18.2"
 whisper-rs = { version = "0.16", default-features = false }
 md-5 = "0.10"

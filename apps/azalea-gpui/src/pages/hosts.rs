@@ -1989,6 +1989,8 @@ fn host_detail(state: &AppState, host: &Host, cx: &mut Context<AppState>) -> Any
                                 .text_color(t.text_muted)
                                 .child(if hide {
                                     host.username.clone()
+                                } else if host.username.is_empty() {
+                                    host.hostname.clone()
                                 } else {
                                     format!("{}@{}", host.username, host.hostname)
                                 }),

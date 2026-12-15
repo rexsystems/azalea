@@ -12,7 +12,7 @@ use crate::ui::field::{bare_input, is_focused, set_value, text_field, value};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::{r, Tw};
 use crate::ui::{button, checkbox, drawer, opt, select};
-use crate::util::{parse_port_input, validate_host_form, HostFormValues};
+use crate::util::{parse_baud_input, parse_port_input, validate_host_form, HostFormValues};
 
 pub struct HostDrawerForm {
     name: Entity<InputState>,
@@ -24,6 +24,10 @@ pub struct HostDrawerForm {
     notes: Entity<TextareaState>,
     startup: Entity<InputState>,
     keepalive: Entity<InputState>,
+    /// Serial line settings, "8N1".
+    serial_line: Entity<InputState>,
+    /// Serial ports found on this computer: (device, description).
+    serial_ports: Vec<(String, String)>,
     certificate: Entity<InputState>,
     mac: Entity<InputState>,
     proxy_jump: Entity<InputState>,
@@ -167,6 +171,21 @@ impl AppState {
                     .map(|s| s.to_string())
                     .unwrap_or_default(),
             ),
+            serial_line: mk(
+                window,
+                cx,
+                "8N1",
+                &options
+                    .serial
+                    .as_ref()
+                    .map(|s| s.short())
+                    .unwrap_or_else(|| "8N1".into()),
+            ),
+            serial_ports: if options.serial.is_some() {
+                azalea_core::sessions::serial::list_ports()
+            } else {
+                Vec::new()
+            },
             certificate: mk(
                 window,
                 cx,
@@ -225,7 +244,12 @@ impl AppState {
         // The port keeps its last valid number.
         let port_text = value(&f.port_input, cx);
         if port_text != f.port.to_string() {
-            if let Some(p) = parse_port_input(&port_text) {
+            let parsed = if f.options.serial.is_some() {
+                parse_baud_input(&port_text)
+            } else {
+                parse_port_input(&port_text)
+            };
+            if let Some(p) = parsed {
                 f.port = p;
             }
             if port_text != f.port.to_string() {
@@ -278,6 +302,19 @@ impl AppState {
         values.options.keepalive_secs = value(&f.keepalive, cx).trim().parse::<u32>().ok();
         let cert = value(&f.certificate, cx).trim().to_string();
         values.options.certificate = (!cert.is_empty()).then_some(cert);
+        if let Some(serial) = values.options.serial.clone() {
+            let line = value(&f.serial_line, cx);
+            match azalea_core::models::SerialSettings::parse_short(&line, &serial.flow) {
+                Some(s) => values.options.serial = Some(s),
+                None => {
+                    f.error = Some(
+                        "Line settings look like 8N1 (data bits, parity N/E/O, stop bits).".into(),
+                    );
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         if f.custom_jump {
             let spec = value(&f.proxy_jump, cx).trim().to_string();
             values.options.jump_host_id = None;
@@ -353,6 +390,155 @@ impl AppState {
         }
     }
 
+    /// The serial console switch and, when on, the ports found and the
+    /// line settings.
+    fn render_serial_block(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.az().clone();
+        let view = cx.entity().downgrade();
+        let Some(f) = self.host_form.as_ref() else {
+            return div().into_any_element();
+        };
+        let on = f.options.serial.is_some();
+        let v_toggle = view.clone();
+        let mut block = div().flex().flex_col().gap_3().child(
+            checkbox("drawer-serial", "Serial console", on)
+                .description("A USB-serial adapter or COM port instead of the network: routers, switches, Raspberry Pi, ESP32, UPSes. Pick the port and the baud rate (115200 for most, 9600 for older Cisco gear).")
+                .on_change(move |on, window, cx| {
+                    let _ = v_toggle.update(cx, |this, cx| {
+                        if let Some(f) = this.host_form.as_mut() {
+                            if on {
+                                f.options.serial = Some(Default::default());
+                                f.options.telnet = false;
+                                f.options.mosh = false;
+                                f.serial_ports = azalea_core::sessions::serial::list_ports();
+                                f.port = 115_200;
+                                set_value(&f.port_input, "115200", window, cx);
+                                let host = value(&f.hostname, cx);
+                                if host.trim().is_empty() {
+                                    if let Some((dev, _)) = f.serial_ports.first() {
+                                        set_value(&f.hostname, dev.clone(), window, cx);
+                                    }
+                                }
+                            } else {
+                                f.options.serial = None;
+                                if f.port > 65535 || f.port == 9600 || f.port == 115_200 {
+                                    f.port = 22;
+                                    set_value(&f.port_input, "22", window, cx);
+                                }
+                            }
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
+        if !on {
+            return block.into_any_element();
+        }
+        // Ports found on this computer, one click to pick.
+        let mut ports = div().flex().flex_wrap().gap_2();
+        if f.serial_ports.is_empty() {
+            ports = ports.child(
+                div()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child("No serial ports found. Plug the adapter in, then refresh."),
+            );
+        }
+        for (i, (dev, desc)) in f.serial_ports.iter().enumerate() {
+            let v = view.clone();
+            let d = dev.clone();
+            let label = if desc.is_empty() {
+                dev.clone()
+            } else {
+                format!("{dev} · {desc}")
+            };
+            ports = ports.child(
+                button(ElementId::Name(format!("serial-port-{i}").into()))
+                    .secondary()
+                    .xs()
+                    .icon(IconName::EthernetPort, 12.)
+                    .label(label)
+                    .on_click(move |_, window, cx| {
+                        let d = d.clone();
+                        let _ = v.update(cx, |this, cx| {
+                            if let Some(f) = this.host_form.as_mut() {
+                                set_value(&f.hostname, d, window, cx);
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        let v_refresh = view.clone();
+        ports = ports.child(
+            button("serial-refresh")
+                .ghost()
+                .xs()
+                .icon(IconName::RefreshCw, 12.)
+                .label("Refresh")
+                .on_click(move |_, _, cx| {
+                    let _ = v_refresh.update(cx, |this, cx| {
+                        if let Some(f) = this.host_form.as_mut() {
+                            f.serial_ports = azalea_core::sessions::serial::list_ports();
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
+        block = block.child(ports);
+        let flow = f
+            .options
+            .serial
+            .as_ref()
+            .map(|s| s.flow.clone())
+            .unwrap_or_else(|| "none".into());
+        let v_flow = view.clone();
+        block = block.child(
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(104.))
+                        .flex_none()
+                        .child(text_field(&f.serial_line).label("Line").mono()),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        select(
+                            "drawer-serial-flow",
+                            flow,
+                            vec![
+                                opt("none", "No flow control"),
+                                opt("hardware", "Hardware (RTS/CTS)"),
+                                opt("software", "Software (XON/XOFF)"),
+                            ],
+                        )
+                        .label("Flow control")
+                        .on_change(move |id, _, cx| {
+                            let id = id.to_string();
+                            let _ = v_flow.update(cx, |this, cx| {
+                                if let Some(s) = this
+                                    .host_form
+                                    .as_mut()
+                                    .and_then(|f| f.options.serial.as_mut())
+                                {
+                                    s.flow = id;
+                                }
+                                cx.notify();
+                            });
+                        }),
+                    ),
+                ),
+        );
+        if cfg!(target_os = "linux") {
+            block = block.child(div().text_xs_tw().text_color(t.text_muted).child(
+                "On Linux your user needs to be in the dialout group to open serial ports.",
+            ));
+        }
+        block.into_any_element()
+    }
+
     pub fn render_host_drawer(
         &mut self,
         window: &mut Window,
@@ -406,6 +592,7 @@ impl AppState {
         };
         let hint = |text: &'static str| div().text_xs_tw().text_color(t.text_muted).child(text);
 
+        let serial_on = f.options.serial.is_some();
         let mut body = div().flex().flex_col().gap_5();
         body = body
             .child(section_title("Connection"))
@@ -418,20 +605,29 @@ impl AppState {
                 div()
                     .flex()
                     .gap_3()
+                    .child(div().flex_1().min_w_0().child(
+                        text_field(&f.hostname).label(if serial_on {
+                            "Serial port"
+                        } else {
+                            "Address"
+                        }),
+                    ))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(text_field(&f.hostname).label("Address")),
-                    )
-                    .child(
-                        div()
-                            .w(px(80.))
+                            .w(px(if serial_on { 104. } else { 80. }))
                             .flex_none()
-                            .child(text_field(&f.port_input).label("Port")),
+                            .child(text_field(&f.port_input).label(if serial_on {
+                                "Baud"
+                            } else {
+                                "Port"
+                            })),
                     ),
-            )
-            .child(text_field(&f.username).label("Username"));
+            );
+        body = body.child(self.render_serial_block(window, cx));
+        let f = self.host_form.as_ref()?;
+        if !serial_on {
+            body = body.child(text_field(&f.username).label("Username"));
+        }
 
         if !groups.is_empty() {
             let mut opts = vec![opt("", "No group").icon(IconName::WindowClose)];
