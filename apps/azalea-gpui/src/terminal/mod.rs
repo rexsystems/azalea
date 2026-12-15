@@ -5,6 +5,7 @@
 //! new to paint. Each tab owns a [`TerminalView`] that draws the grid and turns
 //! keys and mouse input into bytes for the session.
 
+pub mod images;
 mod keys;
 mod palette;
 pub mod shell;
@@ -165,13 +166,21 @@ pub fn feed(id: &str, bytes: &[u8]) -> bool {
     let Some(shared) = shared(id) else {
         return false;
     };
-    advance_shared(&shared, bytes);
+    let replies = advance_shared(&shared, bytes);
+    if !replies.is_empty() {
+        // Answers to the program (kitty graphics), like any terminal reply.
+        let text = String::from_utf8_lossy(&replies).into_owned();
+        bridge::send_shell(bridge::ShellMsg::TermEvent(
+            id.to_string(),
+            Event::PtyWrite(text),
+        ));
+    }
     !shared.dirty.swap(true, Ordering::AcqRel)
 }
 
 /// Parses output into the terminal, with the shell-integration sequences
 /// handled at their exact place in the stream.
-fn advance_shared(shared: &TermShared, bytes: &[u8]) {
+fn advance_shared(shared: &TermShared, bytes: &[u8]) -> Vec<u8> {
     let mut parser = shared.parser.lock();
     let mut tap = shared.tap.lock();
     let mut info = shared.shell.lock();
@@ -182,6 +191,7 @@ fn advance_shared(shared: &TermShared, bytes: &[u8]) {
     if changed {
         shared.shell_dirty.store(true, Ordering::Release);
     }
+    std::mem::take(&mut info.replies)
 }
 
 thread_local! {

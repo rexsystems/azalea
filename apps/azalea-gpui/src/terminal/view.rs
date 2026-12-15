@@ -1363,7 +1363,7 @@ impl TerminalView {
         // OSC 8 hyperlinks first.
         if let Some(h) = grid[p.line][p.column]
             .hyperlink()
-            .filter(|h| !h.uri().starts_with(super::shell::MARK_URI))
+            .filter(|h| !h.uri().starts_with(super::shell::HIDDEN_URI))
         {
             let mut cells = Vec::new();
             let mut start = p.column.0;
@@ -1631,6 +1631,11 @@ impl TerminalView {
         let cols = ((bounds.size.width / m.cell_w).floor() as usize).max(2);
         let rows = ((bounds.size.height / m.cell_h).floor() as usize).max(1);
         let size = GridSize { cols, rows };
+        {
+            // Pictures are sized in cells from their pixels.
+            let mut info = self.shared.shell.lock();
+            info.cell = (f32::from(m.cell_w), f32::from(m.cell_h));
+        }
         if self.size != Some(size) {
             self.size = Some(size);
             self.shared.term.lock().resize(size);
@@ -1715,6 +1720,37 @@ fn paint_grid(
     } else {
         Vec::new()
     };
+    // Pictures: the first visible marked row of each gives its top-left.
+    let mut pictures: Vec<(usize, i32, usize, usize, Arc<gpui::RenderImage>)> = Vec::new();
+    if !shell_info.images.images.is_empty() {
+        let offset = term.grid().display_offset() as i32;
+        let cols = term.columns();
+        let mut seen = std::collections::HashSet::new();
+        for r in 0..term.screen_lines() {
+            let line = Line(r as i32 - offset);
+            let row = &term.grid()[line];
+            for c in 0..cols {
+                let Some(h) = row[Column(c)].hyperlink() else {
+                    continue;
+                };
+                let Some((id, img_row)) = super::images::parse_image_uri(h.uri()) else {
+                    continue;
+                };
+                if !seen.insert(id) {
+                    continue;
+                }
+                if let Some(stored) = shell_info.images.images.get(&id) {
+                    pictures.push((
+                        c,
+                        r as i32 - img_row as i32,
+                        stored.cols,
+                        stored.rows,
+                        stored.render.clone(),
+                    ));
+                }
+            }
+        }
+    }
     drop(shell_info);
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
@@ -1795,6 +1831,22 @@ fn paint_grid(
                 bg,
             ));
         }
+    }
+
+    // Pictures, over the backgrounds and under any text drawn on top.
+    for (col, top, w, h, render) in &pictures {
+        let image_bounds = Bounds::new(
+            point(origin.x + cw * *col as f32, origin.y + ch * *top as f32),
+            size(cw * *w as f32, ch * *h as f32),
+        );
+        let _ = window.paint_image(
+            bounds,
+            image_bounds,
+            Default::default(),
+            render.clone(),
+            0,
+            false,
+        );
     }
 
     // Prompt marks: a thin bar at the left edge, green for exit 0, red for

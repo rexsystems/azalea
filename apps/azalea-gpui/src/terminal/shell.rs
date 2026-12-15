@@ -25,6 +25,8 @@ use alacritty_terminal::{
 
 /// URI prefix of the hidden hyperlinks that mark prompts and output.
 pub const MARK_URI: &str = "azalea-mark:";
+/// Every hidden mark (prompts, pictures) starts with this; never a link.
+pub const HIDDEN_URI: &str = "azalea-";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkKind {
@@ -60,7 +62,6 @@ pub struct Finished {
     pub exit: Option<i32>,
 }
 
-#[derive(Default)]
 pub struct ShellInfo {
     pub cwd: Option<String>,
     /// The shell sends OSC 133 marks.
@@ -70,6 +71,28 @@ pub struct ShellInfo {
     pub commands: HashMap<u64, CommandInfo>,
     /// Finished commands not yet picked up by the UI.
     pub finished: Vec<Finished>,
+    /// Pictures shown in this terminal.
+    pub images: super::images::ImageStore,
+    /// Cell size in pixels (kept up to date by the view), for sizing pictures.
+    pub cell: (f32, f32),
+    /// Answers for the program (kitty graphics replies).
+    pub replies: Vec<u8>,
+}
+
+impl Default for ShellInfo {
+    fn default() -> Self {
+        Self {
+            cwd: None,
+            integrated: false,
+            next_id: 0,
+            current: None,
+            commands: HashMap::new(),
+            finished: Vec::new(),
+            images: Default::default(),
+            cell: (8., 16.),
+            replies: Vec::new(),
+        }
+    }
 }
 
 impl ShellInfo {
@@ -88,9 +111,18 @@ enum State {
     Csi,
     Osc,
     OscEsc,
-    /// DCS / SOS / PM / APC: skipped until ST.
+    /// DCS / SOS / PM / APC: until ST. DCS and APC bodies are kept
+    /// (sixel, kitty graphics).
     Str,
     StrEsc,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum StrKind {
+    #[default]
+    Skip,
+    Dcs,
+    Apc,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -108,15 +140,19 @@ pub struct Tap {
     state: State,
     buf: Vec<u8>,
     pending: Pending,
+    str_kind: StrKind,
 }
 
 enum Action {
     Osc(Vec<u8>),
+    Dcs(Vec<u8>),
+    Apc(Vec<u8>),
     /// The marked character is written: stop marking.
     Unmark,
 }
 
-const OSC_MAX: usize = 4096;
+/// Big enough for an inline picture (OSC 1337 File=, sixel, kitty).
+const OSC_MAX: usize = super::images::MAX_PAYLOAD;
 
 impl Tap {
     /// Scans a chunk and returns where to stop the parser, and what to do
@@ -168,7 +204,15 @@ impl Tap {
                     self.buf.clear();
                     State::Osc
                 }
-                (State::Esc, b'P' | b'X' | b'^' | b'_') => State::Str,
+                (State::Esc, b'P' | b'X' | b'^' | b'_') => {
+                    self.buf.clear();
+                    self.str_kind = match b {
+                        b'P' => StrKind::Dcs,
+                        b'_' => StrKind::Apc,
+                        _ => StrKind::Skip,
+                    };
+                    State::Str
+                }
                 (State::Esc, 0x20..=0x2f) => State::Esc,
                 (State::Esc, 0x1b) => State::Esc,
                 (State::Esc, _) => State::Ground,
@@ -197,8 +241,21 @@ impl Tap {
                 }
                 (State::OscEsc, _) => State::Ground,
                 (State::Str, 0x1b) => State::StrEsc,
-                (State::Str, _) => State::Str,
-                (State::StrEsc, b'\\') => State::Ground,
+                (State::Str, _) => {
+                    if self.str_kind != StrKind::Skip && self.buf.len() < OSC_MAX {
+                        self.buf.push(b);
+                    }
+                    State::Str
+                }
+                (State::StrEsc, b'\\') => {
+                    let body = std::mem::take(&mut self.buf);
+                    match self.str_kind {
+                        StrKind::Dcs => out.push((i + 1, Action::Dcs(body))),
+                        StrKind::Apc => out.push((i + 1, Action::Apc(body))),
+                        StrKind::Skip => {}
+                    }
+                    State::Ground
+                }
                 (State::StrEsc, _) => State::Str,
             };
         }
@@ -235,7 +292,28 @@ where
         match action {
             Action::Unmark => unmark(term),
             Action::Osc(payload) => {
-                changed |= handle_osc(tap, info, term, &payload);
+                if let Some(rest) = payload.strip_prefix(b"1337;File=") {
+                    let rest = format!("File={}", String::from_utf8_lossy(rest));
+                    let outcome = super::images::iterm(&rest, info.cell);
+                    changed |= apply_image(info, term, outcome, &mut advance);
+                } else {
+                    changed |= handle_osc(tap, info, term, &payload);
+                }
+            }
+            Action::Apc(body) => {
+                if let Some(rest) = body.strip_prefix(b"G") {
+                    let (outcome, reply) = super::images::kitty(&mut info.images, rest);
+                    if let Some(reply) = reply {
+                        info.replies.extend(reply.as_bytes());
+                    }
+                    changed |= apply_image(info, term, outcome, &mut advance);
+                }
+            }
+            Action::Dcs(body) => {
+                if let Some(pic) = super::images::sixel(&body) {
+                    changed |=
+                        apply_image(info, term, super::images::Outcome::Place(pic), &mut advance);
+                }
             }
         }
     }
@@ -243,6 +321,50 @@ where
         advance(term, &bytes[last..]);
     }
     changed
+}
+
+/// Puts a picture at the cursor: marks the first cell of every row it
+/// covers and moves the cursor below it, like a sixel terminal does.
+fn apply_image<L, F>(
+    info: &mut ShellInfo,
+    term: &mut Term<L>,
+    outcome: super::images::Outcome,
+    advance: &mut F,
+) -> bool
+where
+    L: alacritty_terminal::event::EventListener,
+    F: FnMut(&mut Term<L>, &[u8]),
+{
+    use super::images::{Outcome, IMAGE_URI};
+    let pic = match outcome {
+        Outcome::Nothing => return false,
+        Outcome::ClearAll => {
+            info.images.clear();
+            return true;
+        }
+        Outcome::Place(pic) => pic,
+    };
+    let (mut cols, mut rows) = pic.cells(info.cell);
+    let col = term.grid().cursor.point.column;
+    // Wider than what's left of the screen: shrink, keeping the shape.
+    let room = term.columns().saturating_sub(col.0).max(1);
+    if cols > room {
+        rows = ((rows * room) as f32 / cols as f32).ceil().max(1.) as usize;
+        cols = room;
+    }
+    let rows = rows.min(term.screen_lines().max(1) * 4);
+    let id = info.images.insert(&pic, cols, rows);
+    for r in 0..rows {
+        let line = term.grid().cursor.point.line;
+        let link = Hyperlink::new(
+            Some(format!("azalea-img-{id}-{r}")),
+            format!("{IMAGE_URI}{id}:{r}"),
+        );
+        term.grid_mut()[line][col].set_hyperlink(Some(link));
+        advance(term, b"\n");
+    }
+    advance(term, b"\r");
+    true
 }
 
 fn set_mark<L>(tap: &mut Tap, term: &mut Term<L>, kind: &str, id: u64) {
@@ -525,6 +647,57 @@ mod tests {
         assert_eq!(last_output(&term, &info).as_deref(), Some("a.txt\nb.txt"));
         // Only the first character carries the mark.
         assert!(term.grid()[Line(0)][Column(1)].hyperlink().is_none());
+    }
+
+    #[test]
+    fn pictures_are_anchored_and_answered() {
+        use alacritty_terminal::{
+            event::VoidListener,
+            term::Config,
+            vte::ansi::{Processor, StdSyncHandler},
+        };
+        let mut term = Term::new(
+            Config::default(),
+            &crate::terminal::GridSize { cols: 40, rows: 10 },
+            VoidListener,
+        );
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        let mut tap = Tap::default();
+        let mut info = ShellInfo {
+            cell: (10., 20.),
+            ..Default::default()
+        };
+        // A 20×40 px red sixel (2 cols × 2 rows of 10×20 cells) after "ab",
+        // then a kitty query, in odd-sized chunks.
+        let mut stream = b"ab\x1bP0;1;0q\"1;1;20;40#1;2;100;0;0".to_vec();
+        for band in 0..7 {
+            if band > 0 {
+                stream.push(b'-');
+            }
+            stream.extend(b"#1!20~");
+        }
+        stream.extend(b"\x1b\\x\x1b_Ga=q,i=5,s=1,v=1,f=24;AAAA\x1b\\");
+        for chunk in stream.chunks(7) {
+            feed(&mut tap, &mut info, &mut term, chunk, |t, c| {
+                parser.advance(t, c)
+            });
+        }
+        assert_eq!(info.images.images.len(), 1);
+        let marks: Vec<(i32, usize, (u64, usize))> = (0..10)
+            .flat_map(|l| (0..40).map(move |c| (l, c)))
+            .filter_map(|(l, c)| {
+                let h = term.grid()[Line(l)][Column(c)].hyperlink()?;
+                super::super::images::parse_image_uri(h.uri()).map(|m| (l, c, m))
+            })
+            .collect();
+        // 42 px tall (7 bands) at 20 px rows: 3 rows, anchored at column 2.
+        assert_eq!(
+            marks.iter().map(|m| (m.0, m.1, m.2 .1)).collect::<Vec<_>>(),
+            vec![(0, 2, 0), (1, 2, 1), (2, 2, 2)]
+        );
+        // The text after the picture starts below it, at column 0.
+        assert_eq!(term.grid()[Line(3)][Column(0)].c, 'x');
+        assert_eq!(String::from_utf8_lossy(&info.replies), "\x1b_Gi=5;OK\x1b\\");
     }
 
     #[test]
