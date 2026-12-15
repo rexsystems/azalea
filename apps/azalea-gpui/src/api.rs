@@ -1052,3 +1052,29 @@ pub async fn fm_upload(
     .await
     .map_err(|e| e.to_string())
 }
+
+// ---------- tmux on the server (app/tmux_ui.rs) ----------
+
+use azalea_core::sessions::tmux as tmuxc;
+pub use azalea_core::sessions::tmux::Listing as TmuxListing;
+
+pub async fn tmux_list(app: &AppHandle, sid: String) -> R<TmuxListing> {
+    tmuxc::list(&mgr(app), &sid)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn tmux_create(app: &AppHandle, sid: String, name: String) -> R<String> {
+    tmuxc::create(&mgr(app), &sid, &name)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn tmux_kill(app: &AppHandle, sid: String, name: String) -> R<()> {
+    tmuxc::kill(&mgr(app), &sid, &name)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn tmux_detach(app: &AppHandle, sid: String, name: String) -> R<()> {
+    tmuxc::detach(&mgr(app), &sid, &name)
+        .await
+        .map_err(|e| e.to_string())
+}

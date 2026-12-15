@@ -255,6 +255,7 @@ impl AppState {
         self.reconnect_timers.remove(tab_id);
         self.shell_cwd.remove(tab_id);
         self.pending_cd.remove(tab_id);
+        self.pending_tmux.remove(tab_id);
         let was_active = self.active_tab_id.as_deref() == Some(tab_id);
         // Closing a pane keeps the rest of its grid on screen.
         let grid_mate = was_active
@@ -739,6 +740,13 @@ impl AppState {
             tab.error = error;
             if st == TabStatus::Connected {
                 tab.had_connected = true;
+            }
+        }
+        // A tab opened from the tmux popover attaches once its shell is up.
+        if st == TabStatus::Connected {
+            if let Some(name) = self.pending_tmux.remove(session_id) {
+                let line = azalea_core::sessions::tmux::switch_line(&name);
+                crate::terminal::write_raw(session_id, format!("{line}\r").as_bytes(), cx);
             }
         }
         self.after_tabs_changed(cx);

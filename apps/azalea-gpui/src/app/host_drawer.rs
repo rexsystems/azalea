@@ -24,6 +24,8 @@ pub struct HostDrawerForm {
     notes: Entity<TextareaState>,
     startup: Entity<InputState>,
     keepalive: Entity<InputState>,
+    /// The tmux session kept on the server.
+    tmux_name: Entity<InputState>,
     /// Serial line settings, "8N1".
     serial_line: Entity<InputState>,
     /// Serial ports found on this computer: (device, description).
@@ -144,6 +146,7 @@ impl AppState {
             || options.use_agent
             || options.forward_agent
             || options.mosh
+            || options.tmux.is_some()
             || options.telnet
             || options.forward_x11
             || options.record_sessions;
@@ -170,6 +173,12 @@ impl AppState {
                     .keepalive_secs
                     .map(|s| s.to_string())
                     .unwrap_or_default(),
+            ),
+            tmux_name: mk(
+                window,
+                cx,
+                azalea_core::sessions::tmux::DEFAULT_SESSION,
+                options.tmux.as_deref().unwrap_or(""),
             ),
             serial_line: mk(
                 window,
@@ -312,6 +321,12 @@ impl AppState {
         values.options.keepalive_secs = value(&f.keepalive, cx).trim().parse::<u32>().ok();
         let cert = value(&f.certificate, cx).trim().to_string();
         values.options.certificate = (!cert.is_empty()).then_some(cert);
+        if values.options.tmux.is_some() {
+            values.options.tmux = Some(azalea_core::sessions::tmux::clean_name(&value(
+                &f.tmux_name,
+                cx,
+            )));
+        }
         if let Some(serial) = values.options.serial.clone() {
             let line = value(&f.serial_line, cx);
             match azalea_core::models::SerialSettings::parse_short(&line, &serial.flow) {
@@ -1112,6 +1127,31 @@ impl AppState {
                                 });
                             }),
                     )
+                    .child({
+                        let v_tmux = view.clone();
+                        let tmux_on = f.options.tmux.is_some();
+                        let mut col = div().flex().flex_col().gap_3().child(
+                            checkbox("drawer-tmux", "Keep a tmux session", tmux_on)
+                                .description("Lands you in the same tmux session on every connect, created if missing. Programs keep running when the connection drops or you close the laptop; reconnecting picks up where you were. Needs tmux on the server.")
+                                .on_change(move |on, _, cx| {
+                                    let _ = v_tmux.update(cx, |this, cx| {
+                                        if let Some(f) = this.host_form.as_mut() {
+                                            f.options.tmux = on.then(String::new);
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
+                        );
+                        if tmux_on {
+                            col = col.child(
+                                text_field(&f.tmux_name)
+                                    .label("Session name")
+                                    .mono()
+                                    .hint("Empty is \"azalea\". Every tab of this host shares it; open more from the toolbar's tmux button."),
+                            );
+                        }
+                        col
+                    })
                     .child(
                         checkbox("drawer-record", "Record sessions", f.options.record_sessions)
                             .description("Saves every terminal session to this server as a recording you can play back. Everything shown on screen is saved, including anything secret printed there.")

@@ -114,6 +114,7 @@ impl AppState {
                         Box::new(|this, _, cx| {
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
+                            this.tmux_open = false;
                             this.forwards_open = !this.forwards_open;
                             cx.notify();
                         }),
@@ -136,6 +137,20 @@ impl AppState {
                     self.pages.recordings.list_open,
                     Box::new(|this, _, cx| this.open_recordings(cx)),
                 ));
+                if !api::is_local_session(&active.id) && self.tab_is_ssh(&active) {
+                    acts.push((
+                        IconName::Layers,
+                        "tmux sessions".into(),
+                        self.tmux_open,
+                        Box::new(|this, _, cx| {
+                            this.forwards_open = false;
+                            this.snippets_open = false;
+                            this.ai_panel_session_id = None;
+                            this.tmux_open = !this.tmux_open;
+                            cx.notify();
+                        }),
+                    ));
+                }
                 acts.push((
                     IconName::FileCode,
                     "Snippets".into(),
@@ -143,6 +158,7 @@ impl AppState {
                     Box::new(|this, _, cx| {
                         this.forwards_open = false;
                         this.ai_panel_session_id = None;
+                        this.tmux_open = false;
                         this.snippets_open = !this.snippets_open;
                         cx.notify();
                     }),
@@ -255,7 +271,10 @@ impl AppState {
                     }))
                     // `data-azalea-popover-trigger`: the popovers ignore a press here.
                     .when(
-                        title == "Port forwarding" || title == "Snippets" || title == "AI",
+                        title == "Port forwarding"
+                            || title == "Snippets"
+                            || title == "AI"
+                            || title == "tmux sessions",
                         |d| {
                             d.on_hover(cx.listener(|this, hovered: &bool, _, _| {
                                 this.pages.popovers.trigger_hovered = *hovered;

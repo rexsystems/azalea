@@ -7,6 +7,7 @@ pub mod serial;
 pub mod sftp_ops;
 pub mod socks;
 pub mod telnet;
+pub mod tmux;
 pub mod x11;
 
 pub use local::{init_local_terminal_manager, SharedLocalTerminalManager};

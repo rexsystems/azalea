@@ -1757,6 +1757,11 @@ async fn run_session(
             entry
         });
     }
+    if let Some(name) = host.options.tmux.as_deref() {
+        emit_log(&app, &session_id, "Attaching tmux session");
+        let line = format!("{}\n", super::tmux::attach_line(name));
+        channel.data(line.as_bytes()).await?;
+    }
 
     manager
         .lock()
@@ -2188,6 +2193,10 @@ async fn run_mosh(
             entry.source = Some("startup".into());
             entry
         });
+    }
+    if let Some(name) = host.options.tmux.as_deref() {
+        let _ = writer.write_all(format!("{}\r", super::tmux::attach_line(name)).as_bytes());
+        let _ = writer.flush();
     }
     let mut cancelled = false;
     loop {

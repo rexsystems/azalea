@@ -44,9 +44,10 @@ pub struct PopoverUi {
     fw_placeholders_for: String,
     snippet_reset: bool,
     poll_generation: u64,
+    pub(super) tmux: super::tmux_ui::TmuxUi,
 }
 
-fn small_input(
+pub(super) fn small_input(
     state: &Entity<InputState>,
     mono: bool,
     window: &Window,
@@ -76,7 +77,7 @@ fn small_input(
         )
 }
 
-fn header(
+pub(super) fn header(
     title: &'static str,
     new_title: &'static str,
     on_new: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
@@ -128,7 +129,11 @@ fn header(
         .into_any_element()
 }
 
-fn panel(id: &'static str, width: f32, cx: &mut Context<AppState>) -> gpui::Stateful<gpui::Div> {
+pub(super) fn panel(
+    id: &'static str,
+    width: f32,
+    cx: &mut Context<AppState>,
+) -> gpui::Stateful<gpui::Div> {
     let t = cx.az().clone();
     div()
         .id(id)
@@ -150,11 +155,12 @@ fn panel(id: &'static str, width: f32, cx: &mut Context<AppState>) -> gpui::Stat
             }
             this.snippets_open = false;
             this.forwards_open = false;
+            this.tmux_open = false;
             cx.notify();
         }))
 }
 
-fn save_button(
+pub(super) fn save_button(
     id: &'static str,
     label: &'static str,
     cx: &Context<AppState>,
@@ -434,6 +440,9 @@ impl AppState {
 
         if show_snippets {
             out.push(self.render_snippets_popover(window, cx));
+        }
+        if let Some(el) = self.render_tmux_popover(window, cx) {
+            out.push(el);
         }
         if show_forwards {
             if let Some(tab) = active {

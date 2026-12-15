@@ -18,6 +18,7 @@ pub mod split;
 pub mod state;
 pub mod sync_dialogs;
 pub mod sync_flow;
+pub mod tmux_ui;
 pub mod tray;
 pub mod workspaces;
 

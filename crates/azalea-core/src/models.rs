@@ -124,6 +124,10 @@ pub struct HostOptions {
     /// device (/dev/ttyUSB0, COM3) and its port the baud rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<SerialSettings>,
+    /// Attach this tmux session on every connect (created when missing),
+    /// so work survives dropped connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmux: Option<String>,
     /// Record every terminal session to this host (asciicast files).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub record_sessions: bool,

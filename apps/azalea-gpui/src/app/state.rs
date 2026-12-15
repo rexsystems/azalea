@@ -211,6 +211,10 @@ pub struct AppState {
     pub split_picker_open: bool,
     pub files_panel_session_id: Option<String>,
     pub snippets_open: bool,
+    /// The tmux sessions popover.
+    pub tmux_open: bool,
+    /// New tabs that attach a tmux session when they connect.
+    pub pending_tmux: HashMap<String, String>,
     pub ai_panel_session_id: Option<String>,
     pub forwards_open: bool,
     pub forward_statuses: HashMap<String, HashMap<String, PortForwardStatus>>,
@@ -293,6 +297,8 @@ impl AppState {
             split_picker_open: false,
             files_panel_session_id: None,
             snippets_open: false,
+            tmux_open: false,
+            pending_tmux: HashMap::new(),
             ai_panel_session_id: None,
             forwards_open: false,
             forward_statuses: HashMap::new(),
