@@ -89,7 +89,7 @@ impl ImageStore {
         let id = self.next_id;
         // gpui wants BGRA.
         let mut bgra = pic.rgba.clone();
-        for px in bgra.chunks_exact_mut(4) {
+        for px in bgra.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
         let render = image::RgbaImage::from_raw(pic.width, pic.height, bgra)
@@ -273,7 +273,9 @@ fn decode_kitty(keys: &HashMap<char, String>, data: &str) -> Result<Picture, Str
                 bytes[..need].to_vec()
             } else {
                 bytes[..need]
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .flat_map(|p| [p[0], p[1], p[2], 255])
                     .collect()
             };

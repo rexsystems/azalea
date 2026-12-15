@@ -41,7 +41,6 @@ url = "2"
 # files the Tauri updater plugin used.
 minisign-verify = "0.3"
 flate2 = "1"
-tar = "0.4"
 tempfile = "3"
 
 # The system tray icon. On Linux a StatusNotifierItem over D-Bus (no GTK loop
@@ -59,3 +58,7 @@ windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "W
 # taskbar icon from resource 1, and the tray uses the same resource.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+# Unpacking update archives (the macOS app, AppImages).
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+tar = "0.4"
