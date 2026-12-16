@@ -237,11 +237,56 @@ jobs:
       - name: cargo test
         run: cargo test -p azalea-core -p azalea-gpui
 
+  # The tests that need a real sshd (file transfers, certificates,
+  # containers). Everywhere else they skip themselves.
+  ssh-live:
+    name: SSH against a real server
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.gpui == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libxcb1-dev \
+            openssh-server openssh-sftp-server
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: ci-ssh-live
+
+      - name: Start the SSH servers
+        run: .github/start-test-sshd.sh >> "$GITHUB_ENV"
+
+      - name: cargo test
+        shell: bash # the default has no pipefail, so tee would hide a failure
+        run: |
+          cargo test -p azalea-core \
+            --test sftp_ops_live --test ssh_cert_live --test containers_live \
+            -- --nocapture 2>&1 | tee live.log
+          if grep -q "not set; skipping" live.log; then
+            echo "::error::A live test skipped itself"
+            exit 1
+          fi
+
   # Single required check for branch protection: skipped path-filtered jobs
   # count as OK; only failure/cancelled of a scheduled job fails the gate.
   ci:
     name: CI
-    needs: [changes, web, server, desktop, gpui]
+    needs: [changes, web, server, desktop, gpui, ssh-live]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -253,7 +298,8 @@ jobs:
             "${{ needs.web.result }}" \
             "${{ needs.server.result }}" \
             "${{ needs.desktop.result }}" \
-            "${{ needs.gpui.result }}"
+            "${{ needs.gpui.result }}" \
+            "${{ needs.ssh-live.result }}"
           do
             case "$result" in
               success|skipped) ;;

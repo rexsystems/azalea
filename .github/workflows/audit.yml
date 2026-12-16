@@ -1,0 +1,55 @@
+name: Audit
+
+# Checks the lockfiles of everything that ships against the RustSec and npm
+# advisory databases: every Monday, and when a lockfile changes. Accepted
+# findings and the reasons for them are in docs/security-audit.md.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  push:
+    branches: [master]
+    paths:
+      - "**/Cargo.lock"
+      - "**/package-lock.json"
+      - ".github/workflows/audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: app
+            path: .
+          - name: sync server
+            path: services/azalea-server
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: cargo audit
+        working-directory: ${{ matrix.path }}
+        run: cargo audit
+
+  web:
+    name: Web dashboard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - name: npm audit
+        working-directory: apps/azalea-server-web
+        run: npm audit --omit=dev --no-workspaces
