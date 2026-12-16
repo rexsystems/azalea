@@ -1,88 +1,68 @@
-# Azalea security audit: findings and exceptions
+# Azalea dependency audit: findings and exceptions
 
-Known third-party dependency vulnerabilities at the last security review.
-Every entry has an acceptance rationale below or a tracked upgrade.
+The [Audit workflow](../.github/workflows/audit.yml) checks every lockfile that
+ships, each Monday and whenever one changes. It fails on a known vulnerability.
+This page lists what we accept and why. Last reviewed on 2026-12-17.
 
-Reproduce the sweep:
+To run it yourself (`cargo install cargo-audit` first):
 
 ```bash
-cargo audit                                   # repo root: azalea-core + azalea-gpui, the desktop app that ships
-cd services/azalea-server && cargo audit
-cd apps/desktop/src-tauri && cargo audit      # earlier Tauri app, still built for Android and iOS
-cd apps/desktop && npm audit --omit=dev
-cd apps/azalea-server-web && npm audit --omit=dev
+cargo audit                                        # desktop app
+(cd services/azalea-server && cargo audit)         # sync server
+(cd apps/azalea-server-web && npm audit --omit=dev --no-workspaces)
 ```
 
-Since the GPUI port the desktop app is built from the root Cargo workspace
-(`Cargo.lock` at the repo root), not from `apps/desktop/src-tauri`. Audit the
-root workspace first; its findings go in the section below. Dependabot alerts
-on the root `Cargo.lock` cover it between reviews.
+## Desktop app (`Cargo.lock`)
 
-`cargo audit` reads from https://github.com/RustSec/advisory-db. Install with
-`cargo install cargo-audit` if it is not on your PATH.
+No known vulnerabilities.
 
-## Desktop app (root workspace: `crates/azalea-core`, `apps/azalea-gpui`)
+The app ships `glib` 0.18.5 with the fix for
+[RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429) applied on
+top, because the GTK 3 tray icon stops at that version. See
+[AZALEA-PATCH.md](../apps/desktop/src-tauri/patches/glib/AZALEA-PATCH.md).
+Scanners that only read version numbers may still report it.
 
-Not yet reviewed with `cargo audit` in this file: record the findings from the
-next run here. Expect the `rsa` advisory listed for the phone app below as
-well: `rsa` 0.10.0 is in the root `Cargo.lock`, and RUSTSEC-2023-0071 has no
-fixed release.
+Unmaintained crates, all without a known vulnerability:
 
-## Server (`services/azalea-server`)
+| Advisory | Crate |
+|---|---|
+| [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543) | `chrono` (used directly) |
+| [RUSTSEC-2025-0057](https://rustsec.org/advisories/RUSTSEC-2025-0057) | `fxhash` |
+| [RUSTSEC-2024-0384](https://rustsec.org/advisories/RUSTSEC-2024-0384) | `instant` |
+| [RUSTSEC-2024-0436](https://rustsec.org/advisories/RUSTSEC-2024-0436) | `paste` |
+| [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370) | `proc-macro-error` (build time only) |
+| [RUSTSEC-2025-0134](https://rustsec.org/advisories/RUSTSEC-2025-0134) | `rustls-pemfile` |
+| [RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192) | `ttf-parser` |
+| [RUSTSEC-2026-0371](https://rustsec.org/advisories/RUSTSEC-2026-0371) | `zbus_names` |
+| [RUSTSEC-2026-0370](https://rustsec.org/advisories/RUSTSEC-2026-0370), [RUSTSEC-2026-0372](https://rustsec.org/advisories/RUSTSEC-2026-0372) | `zvariant`, `zvariant_derive` |
 
-Currently clean. Re-run `cargo audit` before every release.
+## Sync server (`services/azalea-server/Cargo.lock`)
 
-## Phone app (`apps/desktop/src-tauri`, formerly the desktop app)
+No known vulnerabilities. `chrono` is unmaintained, as above.
 
-### Vulnerabilities
+Fixed in the 2026-12-17 review:
 
-| ID | Crate @ Version | Severity | Fixed in | Status |
-|---|---|---|---|---|
-| [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071) | `rsa` 0.10.0-rc.18 | medium 5.9 | no fix available | Accepted |
+- `serde_json` ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650)
+  and two more): parsing deeply nested JSON could overflow the stack
+- SQLite ([RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459),
+  CVE-2026-119375), through `rusqlite` 0.44. The desktop app had it too
+- `rustls-webpki` and `webpki-roots`: certificates from distrusted issuers could
+  be accepted
+- `quinn-proto`, `quinn-udp`, `url` and `tokio`
 
-**RUSTSEC-2023-0071 (rsa Marvin attack).** Timing side-channel on PKCS#1 v1.5
-RSA decrypt. Exploitation needs many precise timing measurements of RSA
-operations. Azalea uses RSA only during SSH host-key verification and when the
-user exports or imports an RSA private key locally. The attacker model is a
-remote network adversary; they cannot make repeated timing measurements of
-local disk-level operations. No fixed release upstream yet. We will pick up the
-fix when the `rsa` crate publishes one.
+## Web dashboard (`apps/azalea-server-web`)
 
-**Closed - RUSTSEC-2026-015{3,4} (russh unbounded allocations).** Desktop now
-depends on `russh` 0.63.3 / `russh-sftp` 3.0.1 from crates.io (keys live under
-`russh::keys`; the local `patches/russh` path patch was removed). Both advisories
-are fixed in russh ≥ 0.60.3. Strict KEX/cipher/MAC preferences remain in
-`apps/desktop/src-tauri/src/sessions/manager.rs` `strict_ssh_preferences`.
+No known vulnerabilities in production dependencies.
 
-### Warnings (unmaintained / unsound / yanked)
+## Earlier Tauri app (`apps/desktop`)
 
-| ID | Crate | Category |
-|---|---|---|
-| [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370) | `proc-macro-error` 1.0.4 | unmaintained (build-time only) |
-| [RUSTSEC-2025-0081](https://rustsec.org/advisories/RUSTSEC-2025-0081) | `unic-char-property` 0.9.0 | unmaintained (transitive) |
-| [RUSTSEC-2025-0075](https://rustsec.org/advisories/RUSTSEC-2025-0075) | `unic-char-range` 0.9.0 | unmaintained (transitive) |
-| [RUSTSEC-2025-0080](https://rustsec.org/advisories/RUSTSEC-2025-0080) | `unic-common` 0.9.0 | unmaintained (transitive) |
-| [RUSTSEC-2025-0100](https://rustsec.org/advisories/RUSTSEC-2025-0100) | `unic-ucd-ident` 0.9.0 | unmaintained (transitive) |
-| [RUSTSEC-2025-0098](https://rustsec.org/advisories/RUSTSEC-2025-0098) | `unic-ucd-version` 0.9.0 | unmaintained (transitive) |
-| [RUSTSEC-2026-0221](https://rustsec.org/advisories/RUSTSEC-2026-0221) | `event-listener` 5.4.1 | unsound (transitive) |
-| [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429) | `glib` 0.18.5 | unsound (transitive from tauri) |
-| yanked | `chacha20` 0.10.1 | yanked (transitive from `aes-gcm` chain) |
-| yanked | `spin` 0.9.8 | yanked (transitive) |
+Not part of desktop releases, and not covered by the workflow. The unsigned
+phone test builds still come from it.
 
-Azalea does not import these directly. They arrive through `tauri`, `russh`,
-and the WebKit-GTK bindings. We refresh them when upstream crates publish
-supported versions.
+## Adding an exception
 
-## npm
-
-Both `apps/desktop` and `apps/azalea-server-web` report **0 production
-vulnerabilities** as of the last audit run.
-
-## How to add an exception
-
-1. Confirm the vulnerability is not exploitable under Azalea's threat model.
-   Do not paper over an actively exploitable finding.
-2. Add a row to the table above with the RustSec / CVE ID, the crate and pinned
-   version, severity, and either the tracked upgrade or the acceptance
-   rationale.
-3. If the finding is a transitive dep, note the immediate parent crate.
+1. Check that the problem cannot be reached in Azalea. An exploitable finding
+   gets a fix, not an exception.
+2. Add the advisory to `.cargo/audit.toml` next to the lockfile, and a row here
+   with the crate, the version and the reason.
+3. If another crate brings it in, name that crate.

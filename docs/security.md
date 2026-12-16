@@ -6,7 +6,7 @@ Trust boundaries, what we defend against, what we do not, and how to report issu
 
 Email **security@rexsystems.me** with:
 
-- Component (`apps/azalea-gpui` / `crates/azalea-core`, `services/azalea-server`, `apps/azalea-server-web`, telemetry, or CI).
+- Component (the desktop app, `services/azalea-server`, `apps/azalea-server-web`, telemetry, or CI).
 - Version or commit.
 - Reproduction steps.
 - Expected impact.
@@ -19,7 +19,8 @@ credit you in the release notes unless you ask otherwise.
 
 | Component | Runs as | Trust level | Notes |
 |---|---|---|---|
-| `apps/azalea-gpui` + `crates/azalea-core` (desktop client) | End user | User-trusted | Holds decrypted secrets in memory. The earlier Tauri client in `apps/desktop` still builds the phone app. |
+| Desktop app (`apps/azalea-gpui`, `crates/azalea-core`) | End user | User-trusted | Holds decrypted secrets in memory. |
+| Phone builds (`apps/desktop`, Tauri) | End user | User-trusted | Unsigned test builds. |
 | `services/azalea-server` | User (self-host) | Sees only ciphertext | Never handles vault plaintext. |
 | Personal cloud (Drive / OneDrive / Dropbox) | User’s provider | Sees opaque vault file + metadata | OAuth app-folder only; no Azalea server in the path. |
 | `apps/azalea-server-web` (in-repo) | Static export behind nginx | Public | Login and admin UI for the sync API. |
@@ -66,7 +67,7 @@ We assume the attacker can:
   and a locked-down `Permissions-Policy`. The self-host dashboard CSP allows
   `'unsafe-inline'` scripts because Next.js static export injects flight
   payloads; Turnstile is limited to `challenges.cloudflare.com`. The desktop
-  Tauri window sets `frame-ancestors 'none'`.
+  app has no webview, so web content never runs inside it.
 
 We do not defend against:
 
@@ -109,7 +110,7 @@ We do not defend against:
 ## Build and release integrity
 
 - All GitHub Actions are SHA-pinned in `.github/workflows/*.yml`.
-- Tauri signing secrets (`TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`) exist only in
+- Updater signing secrets (`TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`) exist only in
   the env of the specific build and signer steps, not job-wide.
 - `services/azalea-server/install.sh` refuses `curl | sh` of external
   installers, requires Docker via the OS package manager, and prints the
@@ -120,17 +121,9 @@ We do not defend against:
 
 ## Dependency audits
 
-See [`security-audit.md`](./security-audit.md) for the current `cargo audit` /
-`npm audit` findings and the acceptance rationale for each. Re-run before every
-release:
-
-```bash
-cd services/azalea-server && cargo audit
-cargo audit                      # repo root: azalea-core and azalea-gpui (shipped desktop app)
-cd apps/desktop/src-tauri && cargo audit   # Tauri phone app
-cd apps/desktop && npm audit --omit=dev
-cd apps/azalea-server-web && npm audit --omit=dev
-```
+The [Audit workflow](../.github/workflows/audit.yml) runs `cargo audit` and
+`npm audit` every Monday and whenever a lockfile changes. See
+[`security-audit.md`](./security-audit.md) for the findings we accept and why.
 
 ## Deployment checklist
 

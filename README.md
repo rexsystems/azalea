@@ -20,27 +20,52 @@ Browse the [full screenshot gallery](docs/screenshots/README.md) for desktop pag
 
 ## Features
 
-- **SSH terminal** - native GPU-rendered terminal with multi-tab sessions, split view, search, clickable links and a local shell
-- **Saved workspaces** - save tab order, split pairs, and the active tab from Home; reopen as new sessions. Stored locally per account, without credentials or terminal output. Find workspaces in the existing `Ctrl+/` command menu.
-- **Hosts & groups** - password or key auth, reconnect, host key change warnings
-- **SSH keys** - generate ed25519 or import existing keys; secrets stay in the OS keychain
-- **SFTP** - browse, upload/download, drag-and-drop upload, edit remote text files
-- **Jump hosts** - reach a server through one or more bastions, picked from your saved hosts or typed as `user@host:port` (comma-separated, like OpenSSH `ProxyJump`). `ProxyJump` is read when importing `~/.ssh/config` and written back when Azalea keeps that file in sync
-- **Port forwarding** - local (`-L`), remote (`-R`) and dynamic SOCKS 4/5 proxy (`-D`) forwards, managed and started from a session
-- **Session recording** - record any terminal tab, or every session of a host, as [asciicast v2](https://docs.asciinema.org/manual/asciicast/v2/) files, then play them back inside Azalea with pause, speed and idle gaps trimmed. The files are standard asciicast v2, so other players such as `asciinema play` can open them too
-- **Mosh** - turn on Mosh per host for sessions that survive roaming and sleep. Azalea starts `mosh-server` over SSH and runs the local `mosh-client`; if either is missing, or the host is behind a jump host, it says why and uses SSH instead
-- **Snippets** - save and run common commands
-- **Batch commands** - run a command or snippet on selected hosts or a group, with separate output, exit codes, timeout and cancellation. See [batch commands](docs/batch-commands.md)
-- **Import / export** - Azalea backups (passphrase-encrypted or plain), OpenSSH `config`, and JSON host lists
-- **Encrypted sync** (optional) - vault encrypted on your device, stored in OneDrive / Dropbox or your self-hosted server (Google Drive is temporarily turned off). See [sync](docs/cloud-sync.md)
-- **Self-hosted server** - run your own sync server with Docker, an install script, or the admin CLI. See [self-host](docs/self-host.md)
-- **Web dashboard** - login, accounts, two-factor sign-in, custom plans and per-user vault quotas for a self-hosted server (`apps/azalea-server-web`). See [web apps](docs/web.md)
-- **Two-factor sign-in** (self-hosted server) - authenticator app codes (TOTP) with single-use recovery codes, asked for by the web dashboard and the desktop app; admins can reset it for a locked-out user
-- **Auto-update** - signed updates on Windows, Linux (AppImage) and macOS. See [updater](docs/updater.md)
-- **Themes & settings** - Midnight / Noir, font size, connect screen
-- **Terminal AI** (opt-in) - Ask / Agent, command approval, live output, provider model catalogs and custom model IDs. See [AI setup and behavior](docs/ai.md).
-- **AI tools via MCP** (opt-in) - let Claude Code, Codex or Cursor list your hosts, create keys, run commands and read files, with a switch for each. See [MCP setup](docs/mcp.md).
-- **Voice assistant** (opt-in) - local “Hey Azalea” recognition, voice replies, Wake-on-LAN and background tray support. See [voice setup](docs/voice.md).
+### Terminal
+
+- GPU-rendered terminal with tabs, search, clickable links and a local shell
+- Split view with up to nine terminals, in a grid, columns, rows or one main pane with a stack. Drag panes and tabs to rearrange them
+- Type into every open terminal at once, or connect a whole host group in one grid
+- Pictures in the terminal: kitty graphics, iTerm2 images and sixel, so `kitty icat`, `timg` and `yazi` work
+- Shell integration for bash, zsh and fish: jump between prompts, copy the last command's output, open new panes in the same folder, and get a notification when a long command finishes
+- Command suggestions from your history and the server's (off by default)
+- Session recording as [asciicast v2](https://docs.asciinema.org/manual/asciicast/v2/) files, with a player inside Azalea. `asciinema play` opens them too
+- Saved workspaces: tab order, splits and the active tab, reopened as new sessions
+
+### Share a session
+
+Share a terminal as a link that opens in any browser. Viewers watch live, and can type if you allow it. The key is only in the link, so the Azalea server passes on frames it cannot read. Sharing needs a [self-hosted server](docs/self-host.md).
+
+### Connections
+
+- SSH with passwords, keys, the SSH agent, OpenSSH certificates and FIDO/U2F security keys
+- Jump hosts, from your saved hosts or typed as `user@host:port`. `ProxyJump` is read from `~/.ssh/config` and written back
+- Port forwarding: local (`-L`), remote (`-R`) and a SOCKS 4/5 proxy (`-D`)
+- X11 forwarding, so programs on the server open their windows on your computer
+- Mosh per host, for connections that survive roaming and sleep. Azalea uses SSH instead, and says why, when Mosh is missing on either side or the host is behind a jump host
+- Serial consoles (USB adapters and COM ports) and Telnet, for switches, routers and boards
+- Keepalives, reconnecting, and a warning when a server's host key changes
+
+### On the server
+
+- Docker and Podman containers: see what is running, open a shell or follow the logs in a new tab, start, stop and restart
+- tmux sessions: list, attach and create them, or have a host always come back to the same one
+- File manager with two panes, between your computer and a server or between two servers. Transfers queue and resume, folders can be compared, and permissions, archives and text files are handled in place
+- Snippets, and [batch commands](docs/batch-commands.md) that run on many hosts with separate output and exit codes
+
+### Hosts, keys and sync
+
+- Host groups, and import or export as Azalea backups (encrypted with a passphrase, or plain), OpenSSH `config` or JSON
+- Generate ed25519 keys or import existing ones. Secrets stay in the OS keychain
+- Optional [sync](docs/cloud-sync.md), encrypted on your device, through OneDrive, Dropbox or your own server (Google Drive is turned off for now)
+- [Self-hosted server](docs/self-host.md) with a [web dashboard](docs/web.md) for accounts, plans and quotas. Two-factor sign-in with an authenticator app and recovery codes
+
+### AI and voice, if you turn them on
+
+- [Terminal AI](docs/ai.md) that answers questions or runs commands you approve, with the provider and model you pick
+- [MCP server](docs/mcp.md) so Claude Code, Codex or Cursor can work with your hosts, with a separate switch for each kind of access
+- [Voice assistant](docs/voice.md) with local "Hey Azalea" recognition
+
+12 themes, two icon sets and custom CSS. Signed updates on Windows, Linux and macOS, from a stable or a nightly channel ([updater](docs/updater.md)).
 
 ## Development
 
@@ -95,13 +120,20 @@ cargo test -p azalea-core -p azalea-gpui
 cd services/azalea-server && cargo test
 ```
 
+CI also runs the file transfer, certificate and container tests against a real OpenSSH server. To run them on Linux:
+
+```bash
+eval "$(.github/start-test-sshd.sh | sed 's/^/export /')"
+cargo test -p azalea-core --test sftp_ops_live --test ssh_cert_live --test containers_live
+```
+
 ### Build
 
 ```bash
 cargo build -p azalea-gpui --release      # binary in target/release/azalea
 ```
 
-Installers are built by GitHub Actions. `release.yml` builds the release binary and packages it as **Windows** (NSIS, MSI), **Linux** (deb, rpm, AppImage) and **macOS** (Apple Silicon and Intel DMG), signed for the updater and listed in `latest.json`. Every push to `master` also builds unsigned test packages (`gpui.yml`). See [docs/updater.md](docs/updater.md).
+Installers are built by GitHub Actions. `release.yml` packages the app for Windows (NSIS, MSI), Linux (deb, rpm, AppImage) and macOS (Apple Silicon and Intel DMG), signed for the updater. Every push to `master` becomes a nightly pre-release; stable releases are started by hand and take their notes from [CHANGELOG.md](CHANGELOG.md). See [docs/updater.md](docs/updater.md).
 
 ## Project structure
 
@@ -133,7 +165,8 @@ azalea/
 - [Self-host (VPS / Docker / CLI)](docs/self-host.md)
 - [Sync server CLI and env](services/azalea-server/README.md)
 - [Sync API v1](docs/sync-api-v1.md)
-- [Updater](docs/updater.md)
+- [Updater and release channels](docs/updater.md)
+- [Changelog](CHANGELOG.md)
 - [Web apps](docs/web.md)
 - [Terminal AI](docs/ai.md)
 - [AI tools (MCP)](docs/mcp.md)
