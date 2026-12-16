@@ -14,7 +14,7 @@ path = "src/main.rs"
 unicode-width = "0.2"
 azalea-core = { path = "../../crates/azalea-core" }
 gpui = { package = "gpui-pre", version = "=0.3.16" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["x11", "wayland"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "x11", "wayland"] }
 gpui-component = "0.13.0"
 gpui-kit-assets = "0.13.0"
 anyhow = "1"
