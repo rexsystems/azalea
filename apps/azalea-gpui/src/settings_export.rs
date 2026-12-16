@@ -49,7 +49,7 @@ pub fn apply_imported_settings(settings: Option<&Value>, cx: &mut App) {
         if let Some(v) = patch.get("ctrlVToPaste").and_then(Value::as_bool) {
             next.ctrl_v_to_paste = v;
         }
-        if let Some(v) = patch.get("autosuggest").and_then(Value::as_bool) {
+        if let Some(v) = patch.get("suggestCommands").and_then(Value::as_bool) {
             next.autosuggest = v;
         }
         if let Some(v) = patch.get("fontSize").and_then(Value::as_f64) {

@@ -74,7 +74,10 @@ pub struct TerminalSettings {
     /// Off sends Ctrl+V to the program (vim's visual block, nano's next page).
     pub ctrl_v_to_paste: bool,
     pub font_size: f32,
-    /// Dimmed suggestions from earlier commands while typing.
+    /// Dimmed suggestions from earlier commands while typing. Off unless
+    /// turned on. Stored under a new name so a value saved while it was on
+    /// by default doesn't carry over.
+    #[serde(rename = "suggestCommands")]
     pub autosuggest: bool,
 }
 
@@ -85,7 +88,7 @@ impl Default for TerminalSettings {
             right_click_to_paste: true,
             ctrl_v_to_paste: true,
             font_size: 16.0,
-            autosuggest: true,
+            autosuggest: false,
         }
     }
 }
@@ -97,6 +100,7 @@ struct PartialTerminalSettings {
     right_click_to_paste: Option<bool>,
     ctrl_v_to_paste: Option<bool>,
     font_size: Option<f32>,
+    #[serde(rename = "suggestCommands")]
     autosuggest: Option<bool>,
 }
 
