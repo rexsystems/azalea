@@ -1102,6 +1102,30 @@ pub async fn tmux_detach(app: &AppHandle, sid: String, name: String) -> R<()> {
         .map_err(|e| e.to_string())
 }
 
+// ---------- containers on the server (app/containers_ui.rs) ----------
+
+use azalea_core::sessions::containers as containersc;
+pub use azalea_core::sessions::containers::{
+    Action as ContainerAction, Engine as ContainerEngine, Listing as ContainerListing,
+};
+
+pub async fn containers_list(app: &AppHandle, sid: String) -> R<ContainerListing> {
+    containersc::list(&mgr(app), &sid)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn container_act(
+    app: &AppHandle,
+    sid: String,
+    engine: ContainerEngine,
+    name: String,
+    action: ContainerAction,
+) -> R<()> {
+    containersc::act(&mgr(app), &sid, engine, &name, action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// A command on the session's connection, beside the terminal:
 /// (exit status, stdout, stderr).
 pub async fn session_exec(

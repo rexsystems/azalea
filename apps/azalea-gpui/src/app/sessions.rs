@@ -255,7 +255,7 @@ impl AppState {
         self.reconnect_timers.remove(tab_id);
         self.shell_cwd.remove(tab_id);
         self.pending_cd.remove(tab_id);
-        self.pending_tmux.remove(tab_id);
+        self.pending_line.remove(tab_id);
         if self.live_shares.contains_key(tab_id) {
             self.stop_share(tab_id, cx);
         }
@@ -773,10 +773,9 @@ impl AppState {
                 }
             }
         }
-        // A tab opened from the tmux popover attaches once its shell is up.
+        // A tab opened from the tmux or containers popover.
         if st == TabStatus::Connected {
-            if let Some(name) = self.pending_tmux.remove(session_id) {
-                let line = azalea_core::sessions::tmux::switch_line(&name);
+            if let Some(line) = self.pending_line.remove(session_id) {
                 crate::terminal::write_raw(session_id, format!("{line}\r").as_bytes(), cx);
             }
         }

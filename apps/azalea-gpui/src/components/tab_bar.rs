@@ -115,6 +115,7 @@ impl AppState {
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
                             this.tmux_open = false;
+                            this.containers_open = false;
                             this.share_ui.open = false;
                             this.forwards_open = !this.forwards_open;
                             cx.notify();
@@ -159,7 +160,22 @@ impl AppState {
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
                             this.share_ui.open = false;
+                            this.containers_open = false;
                             this.tmux_open = !this.tmux_open;
+                            cx.notify();
+                        }),
+                    ));
+                    acts.push((
+                        IconName::Container,
+                        "Containers".into(),
+                        self.containers_open,
+                        Box::new(|this, _, cx| {
+                            this.forwards_open = false;
+                            this.snippets_open = false;
+                            this.ai_panel_session_id = None;
+                            this.share_ui.open = false;
+                            this.tmux_open = false;
+                            this.containers_open = !this.containers_open;
                             cx.notify();
                         }),
                     ));
@@ -172,6 +188,7 @@ impl AppState {
                         this.forwards_open = false;
                         this.ai_panel_session_id = None;
                         this.tmux_open = false;
+                        this.containers_open = false;
                         this.share_ui.open = false;
                         this.snippets_open = !this.snippets_open;
                         cx.notify();
@@ -289,6 +306,7 @@ impl AppState {
                             || title == "Snippets"
                             || title == "AI"
                             || title == "tmux sessions"
+                            || title == "Containers"
                             || title == "Share session"
                             || title.starts_with("Sharing live"),
                         |d| {

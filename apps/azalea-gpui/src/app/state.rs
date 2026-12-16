@@ -218,8 +218,11 @@ pub struct AppState {
     pub snippets_open: bool,
     /// The tmux sessions popover.
     pub tmux_open: bool,
-    /// New tabs that attach a tmux session when they connect.
-    pub pending_tmux: HashMap<String, String>,
+    /// The Docker and Podman containers popover.
+    pub containers_open: bool,
+    /// Lines typed into new tabs once their shell is up (tmux attach, a
+    /// container's shell or logs).
+    pub pending_line: HashMap<String, String>,
     /// Terminals shared live, by tab id.
     pub live_shares: HashMap<String, crate::app::share_ui::LiveShare>,
     pub share_ui: crate::app::share_ui::ShareUi,
@@ -306,7 +309,8 @@ impl AppState {
             files_panel_session_id: None,
             snippets_open: false,
             tmux_open: false,
-            pending_tmux: HashMap::new(),
+            containers_open: false,
+            pending_line: HashMap::new(),
             live_shares: HashMap::new(),
             share_ui: Default::default(),
             ai_panel_session_id: None,

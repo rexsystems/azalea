@@ -1,5 +1,6 @@
 pub mod batch;
 pub mod connect;
+pub mod containers;
 pub mod local;
 pub mod manager;
 pub mod mosh;

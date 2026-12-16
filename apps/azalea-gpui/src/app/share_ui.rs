@@ -39,6 +39,7 @@ impl AppState {
         self.snippets_open = false;
         self.forwards_open = false;
         self.tmux_open = false;
+        self.containers_open = false;
         self.share_ui.open = !self.share_ui.open;
         self.share_ui.error = None;
         self.share_ui.copied = false;

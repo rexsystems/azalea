@@ -3,6 +3,7 @@
 pub mod account_flows;
 pub mod actions;
 pub mod connect_screen;
+pub mod containers_ui;
 pub mod dialogs;
 pub mod host_drawer;
 pub mod keys;

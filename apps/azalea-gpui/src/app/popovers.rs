@@ -45,6 +45,7 @@ pub struct PopoverUi {
     snippet_reset: bool,
     poll_generation: u64,
     pub(super) tmux: super::tmux_ui::TmuxUi,
+    pub(super) containers: super::containers_ui::ContainersUi,
 }
 
 pub(super) fn small_input(
@@ -84,6 +85,18 @@ pub(super) fn header(
     on_close: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    header_with(title, new_title, IconName::Plus, on_new, on_close, cx)
+}
+
+/// `header` with another icon on its first button.
+pub(super) fn header_with(
+    title: &'static str,
+    new_title: &'static str,
+    new_icon: IconName,
+    on_new: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+    on_close: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let t = cx.az().clone();
     let small = |id: &'static str, tip: &'static str| {
         div()
@@ -118,7 +131,7 @@ pub(super) fn header(
                 .child(
                     small("popover-new", new_title)
                         .on_click(cx.listener(move |this, _, _, cx| on_new(this, cx)))
-                        .child(icon(IconName::Plus).size(15.)),
+                        .child(icon(new_icon).size(15.)),
                 )
                 .child(
                     small("popover-close", "Close")
@@ -150,12 +163,15 @@ pub(super) fn panel(
         .bg(t.bg_panel)
         .shadow(crate::ui::overlay::shadow_xl(cx))
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            if this.pages.popovers.trigger_hovered {
+            // A press in a confirmation the popover opened isn't a press away
+            // from it: it stays, and shows how the action went.
+            if this.pages.popovers.trigger_hovered || this.pending_confirm.is_some() {
                 return;
             }
             this.snippets_open = false;
             this.forwards_open = false;
             this.tmux_open = false;
+            this.containers_open = false;
             this.share_ui.open = false;
             cx.notify();
         }))
@@ -443,6 +459,9 @@ impl AppState {
             out.push(self.render_snippets_popover(window, cx));
         }
         if let Some(el) = self.render_tmux_popover(window, cx) {
+            out.push(el);
+        }
+        if let Some(el) = self.render_containers_popover(cx) {
             out.push(el);
         }
         if let Some(el) = self.render_share_popover(window, cx) {

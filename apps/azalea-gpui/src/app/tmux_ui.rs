@@ -97,14 +97,19 @@ impl AppState {
 
     /// Another connection to the same host, attached to the session.
     fn tmux_open_in_tab(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.tmux_open = false;
+        self.open_tab_with_line(azalea_core::sessions::tmux::switch_line(name), cx);
+    }
+
+    /// Another connection to the active tab's host that types `line` once
+    /// its shell is up.
+    pub(super) fn open_tab_with_line(&mut self, line: String, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab().cloned() else {
             return;
         };
         let Some(host) = self.hosts.iter().find(|h| h.id == tab.host_id).cloned() else {
             return;
         };
-        self.tmux_open = false;
-        let name = name.to_string();
         let task = self.connect_to_host(host, cx);
         cx.spawn(async move |this, cx| {
             if let Some(sid) = task.await {
@@ -113,10 +118,9 @@ impl AppState {
                         t.id == sid && t.status == crate::app::state::TabStatus::Connected
                     });
                     if connected {
-                        let line = azalea_core::sessions::tmux::switch_line(&name);
                         crate::terminal::write_raw(&sid, format!("{line}\r").as_bytes(), cx);
                     } else {
-                        this.pending_tmux.insert(sid, name);
+                        this.pending_line.insert(sid, line);
                     }
                 });
             }
