@@ -1,6 +1,6 @@
 [package]
 name = "azalea-core"
-version = "0.2.2"
+version = "0.3.0"
 description = "Azalea's SSH, keys, sync, AI and voice backend, independent of the UI toolkit"
 authors = ["RexSystems"]
 license = "AGPL-3.0-or-later"
@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
 tokio = { version = "1", features = ["full"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 keyring = { version = "3", features = [
     "apple-native",
     "windows-native",
