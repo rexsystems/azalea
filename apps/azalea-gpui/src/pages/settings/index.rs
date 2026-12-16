@@ -229,7 +229,7 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "Check for and install the latest release.",
         Tab::About,
         Some("Updates"),
-        "update upgrade release download new version",
+        "update upgrade release download new version channel stable nightly",
     ),
 ];
 

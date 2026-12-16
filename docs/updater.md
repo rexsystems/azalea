@@ -1,7 +1,34 @@
 # Azalea auto-updater
 
-The desktop app uses [Tauri updater](https://v2.tauri.app/plugin/updater/) with
-signed releases on **Windows**, **Linux (AppImage)**, and **macOS**.
+The desktop app updates itself from signed releases on Windows, Linux
+(AppImage, deb, rpm) and macOS. Packages and signatures are the ones
+[Tauri's updater](https://v2.tauri.app/plugin/updater/) uses; the app reads
+them with its own code in `apps/azalea-gpui/src/updater.rs`.
+
+## Channels
+
+| Channel | Published | Who gets it | Manifest |
+|---|---|---|---|
+| Stable | By hand: Actions → Release → Run workflow → `stable` | Everyone, unless they chose nightly | `latest.json` |
+| Nightly | Every push to `master` that changes the app | Installs set to Nightly in Settings → About → Updates | `nightly.json` |
+
+A stable release updates both manifests, so nightly installs get it too. On
+GitHub, nightly builds are pre-releases and the latest stable build is the
+"Latest" release.
+
+To publish a stable release:
+
+1. Write the version's section in [CHANGELOG.md](../CHANGELOG.md), for example
+   `## 0.3.1`. The workflow stops in its first job when the section is missing.
+2. Set the same version in `apps/azalea-gpui/tauri.conf.json` if it changed.
+3. Run the Release workflow with the `stable` channel, or:
+
+```bash
+gh workflow run release.yml -f channel=stable
+```
+
+Releases run one at a time. If a nightly is building, the stable run waits, and
+a push to `master` in the meantime cancels it: start it again.
 
 Installer binaries and `latest.json` are published to **Cloudflare R2**
 (`azalea-updates` bucket) behind the custom domain:
@@ -11,7 +38,8 @@ Installer binaries and `latest.json` are published to **Cloudflare R2**
 ## R2 layout
 
 ```
-latest.json                              # updater entrypoint (always at root)
+latest.json                              # stable channel
+nightly.json                             # nightly channel
 builds/v0.1.2-build.72/
   Azalea_0.1.2+72_amd64.AppImage
   Azalea_0.1.2+72_amd64.AppImage.sig
@@ -28,11 +56,13 @@ CI renames before publish so arm64 and Intel do not overwrite each other in the
 flat R2 / GitHub asset folder (that collision made one arch fail signature
 verification).
 
-Each release lands in `builds/<git-tag>/`. CI keeps only the live folder (plus
-`latest.json`) so free-tier storage does not accumulate history. Manual prune:
-Actions → **Cleanup R2**.
+Each release lands in `builds/<git-tag>/`. CI keeps only the folders the two
+manifests point at, so free-tier storage does not accumulate history. Manual
+prune: Actions → **Cleanup R2**.
 
 ## Endpoints (in order)
+
+Nightly installs ask `https://updates.azalea.rexsystems.me/nightly.json` first, then the stable endpoints:
 
 1. `https://updates.azalea.rexsystems.me/latest.json` (primary; R2)
 2. `https://azalea.rexsystems.me/updates/latest.json` (site fallback)
@@ -82,9 +112,8 @@ Generate a new Tauri keypair locally:
 npx tauri signer generate -w ~/.azalea/tauri-signing.key -p "your-password" -f
 ```
 
-The **public** key is already in `apps/azalea-gpui/tauri.conf.json` (the
-shipped app) and `apps/desktop/src-tauri/tauri.conf.json` (the earlier Tauri
-app). If you rotate keys, update it in both.
+The public key is `PUBKEY` in `apps/azalea-gpui/src/updater.rs`, and the same
+key is in both `tauri.conf.json` files. If you rotate keys, update all three.
 
 macOS builds from CI are **not** Apple Developer ID signed (Gatekeeper may
 warn). Users can right-click → Open the first time, or clear quarantine.
@@ -109,16 +138,16 @@ Plain semver treats `+build` as ignored metadata, so Azalea uses a custom
 updater comparator that compares the numeric build when major/minor/patch match.
 Artifact URLs encode `+` as `%2B`.
 
-## After each master release
+## What a release does
 
 1. CI resolves `0.x.y+N`, then builds Windows, Linux (deb/rpm/AppImage), and
    macOS.
 2. CI merges platform fragments into `latest.json` with download URLs under
    `https://updates.azalea.rexsystems.me/builds/<tag>/…`.
-3. CI uploads installers into `builds/<tag>/` and writes `latest.json` at the
-   bucket root, then prunes older build folders.
+3. CI uploads installers into `builds/<tag>/` and writes the channel's manifest
+   at the bucket root, then prunes build folders no manifest points at.
 4. CI also attaches the same files to the GitHub Release (archive / fallback).
-5. Optionally copy `latest.json` into **azalea-web** `public/updates/` so the
+5. After a stable release, optionally copy `latest.json` into **azalea-web** `public/updates/` so the
    marketing site fallback stays in sync:
 
 ```bash
@@ -149,9 +178,25 @@ node .github/cleanup-r2.mjs
 
 Confirm: `https://updates.azalea.rexsystems.me/latest.json`
 
+## Package managers
+
+Each stable release run has a `package-manifests` artifact with ready files for
+winget, Homebrew and the AUR. To write them for any release:
+
+```bash
+node .github/package-manifests.mjs v0.3.0-build.4 package-manifests
+```
+
+- winget: copy `winget/` to `manifests/r/RexSystems/Azalea/<version>/` in a fork of
+  [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) and open a
+  pull request. Check it first with `winget validate --manifest winget`.
+- Homebrew: put `homebrew/Casks/azalea.rb` in a `rexsystems/homebrew-tap`
+  repository. People install with `brew install --cask rexsystems/tap/azalea`.
+- AUR: push `aur/` to `ssh://aur@aur.archlinux.org/azalea-bin.git`.
+
 ## In the app
 
-Settings → **Updates** → Check for updates.
+Settings → **About** → Updates: check for updates, and pick the channel.
 
 Updates only work in **release builds** (signed installer / AppImage / app
-bundle), not in `tauri dev`.
+bundle), not in debug builds.

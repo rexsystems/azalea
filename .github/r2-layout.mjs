@@ -1,7 +1,8 @@
 /**
  * R2 object layout for Azalea updater artifacts.
  *
- *   latest.json                         ← always at bucket root
+ *   latest.json                         ← stable channel, at the bucket root
+ *   nightly.json                        ← nightly channel, at the bucket root
  *   builds/v0.1.2-build.72/<artifact>   ← one folder per stamped release
  *
  * Folder names match git tags (no `+`) so paths stay URL-safe.
@@ -38,4 +39,41 @@ export function encodeArtifactPath(objectKey) {
 export function artifactPublicUrl(baseUrl, objectKey) {
   const base = String(baseUrl || "").replace(/\/$/, "");
   return `${base}/${encodeArtifactPath(objectKey)}`;
+}
+
+export function keyFromUrl(url) {
+  try {
+    const u = new URL(url);
+    return decodeURIComponent(u.pathname.replace(/^\//, ""));
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Splits the bucket into what the live manifests need and what can go.
+ * `manifests` are the parsed latest.json and nightly.json (null if absent).
+ */
+export function planPrune(objects, manifests) {
+  const keep = new Set(["latest.json", "nightly.json"]);
+  const folders = [];
+  for (const manifest of manifests) {
+    if (!manifest?.version) continue;
+    folders.push(`${buildPrefixFromVersion(manifest.version)}/`);
+    for (const platform of Object.values(manifest.platforms || {})) {
+      const key = keyFromUrl(platform?.url || "");
+      if (!key) continue;
+      keep.add(key);
+      keep.add(`${key}.sig`);
+    }
+  }
+  const remove = [];
+  for (const object of objects) {
+    if (folders.some((folder) => object.key.startsWith(folder))) {
+      keep.add(object.key);
+    } else if (!keep.has(object.key)) {
+      remove.push(object);
+    }
+  }
+  return { keep, remove };
 }

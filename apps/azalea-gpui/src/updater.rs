@@ -18,6 +18,50 @@ const ENDPOINTS: &[&str] = &[
     "https://github.com/rexsystems/azalea/releases/latest/download/latest.json",
 ];
 
+/// Written by every release, stable ones included.
+const NIGHTLY_ENDPOINT: &str = "https://updates.azalea.rexsystems.me/nightly.json";
+
+const CHANNEL_KEY: &str = "azalea-update-channel";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Nightly,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Stable => "stable",
+            Channel::Nightly => "nightly",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "nightly" => Channel::Nightly,
+            _ => Channel::Stable,
+        }
+    }
+}
+
+pub fn channel() -> Channel {
+    Channel::parse(crate::kv::get(CHANNEL_KEY).as_deref().unwrap_or_default())
+}
+
+pub fn set_channel(channel: Channel) {
+    crate::kv::set(CHANNEL_KEY, channel.as_str());
+}
+
+/// Where to look, in order. Nightly falls back to the stable manifests.
+fn endpoints(channel: Channel) -> Vec<&'static str> {
+    let nightly = (channel == Channel::Nightly).then_some(NIGHTLY_ENDPOINT);
+    nightly
+        .into_iter()
+        .chain(ENDPOINTS.iter().copied())
+        .collect()
+}
+
 /// plugins.updater.pubkey in tauri.conf.json.
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM0Rjg1ODJDOUYxOTYyQUEKUldTcVlobWZMRmo0TkpJSzZPeG96bVp6QVYzbk0vcXFWbWRIOW5hV2lMem93NmRWMVVkenlYZ20K";
 
@@ -129,8 +173,8 @@ fn client() -> Result<reqwest::Client, String> {
 async fn fetch_release() -> Result<serde_json::Value, String> {
     let client = client()?;
     let mut last = String::from("Could not fetch a valid release JSON from the remote");
-    for url in ENDPOINTS {
-        match client.get(*url).send().await {
+    for url in endpoints(channel()) {
+        match client.get(url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 match resp.json::<serde_json::Value>().await {
                     Ok(json) => return Ok(json),
@@ -369,6 +413,10 @@ fn relaunch() -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn install(bytes: &[u8], version: &str) -> Result<(), String> {
     match bundle_type() {
+        // The AUR package holds the same binary as the .deb.
+        Some(BundleType::Deb) if first_existing(&["/usr/bin/dpkg", "/bin/dpkg"]).is_none() => {
+            Err("Azalea was installed by your package manager. Update it there.".into())
+        }
         Some(BundleType::Deb) => install_package(bytes, version, "deb"),
         Some(BundleType::Rpm) => install_package(bytes, version, "rpm"),
         _ => install_appimage(bytes, version),
@@ -772,6 +820,16 @@ mod tests {
         assert!(!is_newer("0.2.2+6", "0.2.2+7"));
         assert!(is_newer("0.2.3+1", "0.2.2+9"));
         assert!(is_newer("0.2.2+1", "0.2.2"));
+    }
+
+    #[test]
+    fn nightly_looks_at_its_own_manifest_first() {
+        assert_eq!(endpoints(Channel::Stable), ENDPOINTS);
+        let nightly = endpoints(Channel::Nightly);
+        assert_eq!(nightly[0], NIGHTLY_ENDPOINT);
+        assert_eq!(&nightly[1..], ENDPOINTS);
+        assert_eq!(Channel::parse("nightly"), Channel::Nightly);
+        assert_eq!(Channel::parse(""), Channel::Stable);
     }
 
     #[test]

@@ -3,10 +3,11 @@
  * Prune / organize Azalea installers on Cloudflare R2.
  *
  * Layout:
- *   latest.json                      ← bucket root (updater entrypoint)
+ *   latest.json, nightly.json        ← bucket root (updater entrypoints)
  *   builds/v0.1.2-build.72/<file>    ← one folder per release
  *
- * Keeps latest.json + the live build folder. Optionally migrates leftover
+ * Keeps the manifests + the build folder each one points at (stable and
+ * nightly are usually different builds). Optionally migrates leftover
  * flat root artifacts into that folder and rewrites latest.json URLs.
  *
  * Env:
@@ -22,6 +23,8 @@ import {
   artifactPublicUrl,
   buildPrefixFromVersion,
   encodeArtifactPath,
+  keyFromUrl,
+  planPrune,
 } from "./r2-layout.mjs";
 
 const bucket = process.env.R2_BUCKET || "azalea-updates";
@@ -74,15 +77,6 @@ function listAllKeys() {
     token = page.IsTruncated ? page.NextContinuationToken : undefined;
   } while (token);
   return keys;
-}
-
-function keyFromUrl(url) {
-  try {
-    const u = new URL(url);
-    return decodeURIComponent(u.pathname.replace(/^\//, ""));
-  } catch {
-    return "";
-  }
 }
 
 function fmt(n) {
@@ -150,6 +144,17 @@ console.log(`Live folder: ${livePrefix}/`);
 
 let objects = listAllKeys();
 const keySet = new Set(objects.map((o) => o.key));
+
+// Missing until the first nightly. Any other failure has to stop the prune,
+// or it would delete the installers nightly users are downloading.
+let nightly = null;
+if (keySet.has("nightly.json")) {
+  const tmpNightly = join(tmpdir(), `azalea-nightly-${process.pid}.json`);
+  aws(["s3", "cp", `s3://${bucket}/nightly.json`, tmpNightly]);
+  nightly = JSON.parse(readFileSync(tmpNightly, "utf8"));
+  unlinkSync(tmpNightly);
+  console.log(`Nightly version: ${nightly.version}`);
+}
 
 // --- migrate flat root installers into builds/<tag>/ when needed ---
 const platformKeys = Object.values(latest.platforms || {})
@@ -234,29 +239,12 @@ if (needsMigrate) {
   objects = dryRun ? objects : listAllKeys();
 }
 
-// --- prune anything outside latest.json + live build folder ---
-const keep = new Set(["latest.json"]);
-for (const platform of Object.values(latest.platforms || {})) {
-  const key = keyFromUrl(platform?.url || "");
-  if (!key) continue;
-  keep.add(key);
-  keep.add(`${key}.sig`);
-}
-
-const toDelete = [];
-for (const { key, size } of objects) {
-  if (key === "latest.json") continue;
-  if (key.startsWith(livePrefixSlash)) {
-    keep.add(key);
-    continue;
-  }
-  if (keep.has(key)) continue;
-  toDelete.push({ key, size });
-}
+// --- prune anything outside the manifests + live build folders ---
+const { keep, remove: toDelete } = planPrune(objects, [latest, nightly]);
 
 const totalBytes = objects.reduce((n, o) => n + o.size, 0);
 const keepBytes = objects
-  .filter((o) => keep.has(o.key) || o.key.startsWith(livePrefixSlash) || o.key === "latest.json")
+  .filter((o) => keep.has(o.key))
   .reduce((n, o) => n + o.size, 0);
 const deleteBytes = toDelete.reduce((n, o) => n + o.size, 0);
 

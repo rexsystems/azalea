@@ -1,7 +1,7 @@
 name: Cleanup R2
 
 # One-shot / occasional prune of old Azalea installers on Cloudflare R2.
-# Keeps latest.json + artifacts for the live stamped version only.
+# Keeps the manifests + the builds they point at (stable and nightly).
 
 on:
   workflow_dispatch:
@@ -10,6 +10,11 @@ on:
         description: List deletes only (no changes)
         type: boolean
         default: false
+
+# Never while a release is uploading: its folder is not in a manifest yet.
+concurrency:
+  group: release-desktop
+  cancel-in-progress: false
 
 permissions:
   contents: read

@@ -7,8 +7,9 @@ use crate::bridge;
 use crate::theme::ActiveAz;
 use crate::ui::controls::button;
 use crate::ui::icon::{icon, IconName};
+use crate::ui::select::{opt, select};
 use crate::ui::style::{r, Tw};
-use crate::updater::{self, UpdateCheck};
+use crate::updater::{self, Channel, UpdateCheck};
 
 #[derive(Default)]
 pub struct UpdateUi {
@@ -79,6 +80,21 @@ impl AppState {
         .detach();
     }
 
+    /// Checks again at once: the two channels rarely offer the same build.
+    fn update_set_channel(&mut self, channel: Channel, cx: &mut Context<Self>) {
+        if updater::channel() == channel {
+            return;
+        }
+        updater::set_channel(channel);
+        let ui = &mut self.pages.settings.update;
+        *ui = UpdateUi {
+            generation: ui.generation + 1,
+            ..Default::default()
+        };
+        self.update_run_check(false, cx);
+        cx.notify();
+    }
+
     fn update_install(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.pages.settings.update;
         let (Some(update), Some(_)) = (ui.pending.clone(), ui.pending_version.as_ref()) else {
@@ -146,7 +162,28 @@ pub(super) fn render(
         .bg(t.bg_card)
         .px(r(0.875))
         .py_3()
-        .child(buttons);
+        .child(buttons)
+        .child(
+            div().mt_3().child(
+                select(
+                    "settings-update-channel",
+                    updater::channel().as_str(),
+                    vec![
+                        opt("stable", "Stable"),
+                        opt("nightly", "Nightly (every change, less tested)"),
+                    ],
+                )
+                .label("Release channel")
+                .disabled(busy)
+                .on_change({
+                    let view = cx.entity();
+                    move |v, _, cx| {
+                        let channel = Channel::parse(&v);
+                        view.update(cx, |this, cx| this.update_set_channel(channel, cx))
+                    }
+                }),
+            ),
+        );
     if let Some(status) = ui.status.clone() {
         card = card.child(
             div()

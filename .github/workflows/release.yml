@@ -1,7 +1,13 @@
 name: Release
 
-# Builds installable desktop apps and publishes GitHub Releases for downloads.
-# Runs only on master. The dev branch is intentionally excluded.
+# Builds installable desktop apps and publishes them on one of two channels:
+#
+# - nightly: every push to master. A GitHub pre-release, and nightly.json on
+#   R2 for installs that chose the nightly channel.
+# - stable: started by hand (Run workflow, channel "stable"). The latest
+#   GitHub release, latest.json for everyone, and nightly.json too, so
+#   nightly installs never stay behind stable. Its notes come from the
+#   version's section in CHANGELOG.md, and it fails without one.
 #
 # The app that ships is the GPUI app (apps/azalea-gpui). It is compiled with
 # cargo and packaged with the Tauri bundler (`tauri bundle`, config in
@@ -22,14 +28,25 @@ name: Release
 on:
   push:
     branches: [master]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "services/**"
+      - "apps/azalea-server-web/**"
   workflow_dispatch:
     inputs:
+      channel:
+        description: "Who gets this build"
+        type: choice
+        options: [stable, nightly]
+        default: stable
       dry_run:
         description: "Build every platform but skip the R2 upload and GitHub Release"
         type: boolean
         default: false
 
-# One release at a time so per-base build numbers stay unique.
+# One release at a time so per-base build numbers stay unique. GitHub keeps a
+# single run waiting: a push cancels a stable run that is still queued.
 concurrency:
   group: release-desktop
   cancel-in-progress: false
@@ -55,6 +72,7 @@ jobs:
   version:
     runs-on: ubuntu-24.04
     outputs:
+      channel: ${{ steps.notes.outputs.channel }}
       base: ${{ steps.resolve.outputs.base }}
       build: ${{ steps.resolve.outputs.build }}
       stamped: ${{ steps.resolve.outputs.stamped }}
@@ -67,6 +85,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/resolve-release-build.mjs
+
+      - name: Only master ships
+        if: ${{ github.ref != 'refs/heads/master' && !inputs.dry_run }}
+        run: |
+          echo "::error::Run releases from master, or tick dry_run"
+          exit 1
+
+      # Before the builds, so a missing changelog fails in seconds.
+      - name: Check the release notes
+        id: notes
+        env:
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          BASE: ${{ steps.resolve.outputs.base }}
+        run: |
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          if [ "$CHANNEL" = stable ]; then
+            node .github/release-notes.mjs "$BASE"
+          fi
 
   build-windows:
     needs: [version]
@@ -494,6 +530,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       VITE_AZALEA_BUILD: ${{ needs.version.outputs.build }}
+      CHANNEL: ${{ needs.version.outputs.channel }}
 
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -588,25 +625,40 @@ jobs:
             echo "R2 upload attempt $attempt failed; retrying in $((attempt * 20))s"
             sleep $((attempt * 20))
           done
-          # Updater manifest always lives at the bucket root.
-          aws s3 cp release-r2/latest.json "s3://${R2_BUCKET}/latest.json" \
-            --endpoint-url "$R2_ENDPOINT" \
-            --content-type application/json \
-            --cache-control "public, max-age=60"
-          # Drop older build folders + any leftover flat root installers.
-          node .github/cleanup-r2.mjs
-          echo "Published https://updates.azalea.rexsystems.me/latest.json"
+          # Updater manifests live at the bucket root, one per channel.
+          MANIFESTS=(nightly.json)
+          if [ "$CHANNEL" = stable ]; then MANIFESTS+=(latest.json); fi
+          for manifest in "${MANIFESTS[@]}"; do
+            aws s3 cp release-r2/latest.json "s3://${R2_BUCKET}/$manifest" \
+              --endpoint-url "$R2_ENDPOINT" \
+              --content-type application/json \
+              --cache-control "public, max-age=60"
+            echo "Published https://updates.azalea.rexsystems.me/$manifest"
+          done
+          # Drop build folders neither channel points at. The build is already
+          # live here, so a failed cleanup must not stop its GitHub release.
+          node .github/cleanup-r2.mjs || echo "::warning::R2 cleanup failed; run Cleanup R2 by hand"
           echo "Artifacts under https://updates.azalea.rexsystems.me/${LIVE_BUILD_PREFIX}/"
+
+      - name: Write the release notes
+        run: |
+          if [ "$CHANNEL" = stable ]; then
+            node .github/release-notes.mjs "${{ needs.version.outputs.base }}" > release-notes.md
+          else
+            echo "Built from the latest commit on master. For everyday use, take the [latest stable release](https://github.com/$GITHUB_REPOSITORY/releases/latest)." > release-notes.md
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@62c96d0c4e8a889135c1f3a25910db8dbe0e85f7 # v2.3.4
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Azalea v${{ steps.meta.outputs.version }} (build ${{ steps.meta.outputs.build }})
+          name: Azalea ${{ env.CHANNEL == 'nightly' && 'nightly ' || '' }}v${{ steps.meta.outputs.version }} (build ${{ steps.meta.outputs.build }})
+          body_path: release-notes.md
           generate_release_notes: true
           files: release-gh/*
           draft: false
-          prerelease: false
+          prerelease: ${{ env.CHANNEL == 'nightly' }}
+          make_latest: ${{ env.CHANNEL == 'stable' }}
 
   mobile-assets:
     needs: [version, publish, build-mobile]
@@ -628,3 +680,23 @@ jobs:
           ls -la mobile
           gh release upload "$TAG" mobile/*.apk mobile/*.ipa \
             --repo "$GITHUB_REPOSITORY" --clobber
+
+  # winget, Homebrew and AUR files for this release, to submit by hand (see
+  # docs/updater.md).
+  package-manifests:
+    needs: [version, publish]
+    if: ${{ !inputs.dry_run && needs.version.outputs.channel == 'stable' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Write the package files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/package-manifests.mjs "${{ needs.version.outputs.tag }}" package-manifests
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-manifests
+          path: package-manifests
+          include-hidden-files: true
