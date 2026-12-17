@@ -58,13 +58,10 @@ pub fn detect_os() -> &'static str {
     }
 }
 
-/// detectArch. The web read this from the WebView's user agent, which names
-/// the CPU on Linux and Windows but not on macOS ("Intel Mac OS X" on both
-/// kinds of Mac), so macOS reported "unknown" and still does.
+/// detectArch: the CPU the app was built for. The web read this from the
+/// WebView's user agent, which says "Intel Mac OS X" on both kinds of Mac, so
+/// macOS used to report "unknown"; the native build knows its own target.
 pub fn detect_arch() -> &'static str {
-    if cfg!(target_os = "macos") {
-        return "unknown";
-    }
     match std::env::consts::ARCH {
         "aarch64" => "aarch64",
         "x86_64" => "x86_64",
@@ -119,5 +116,12 @@ mod tests {
         assert_eq!(keys, ["install_id", "app_version", "os", "arch"]);
         assert_eq!(body["app_version"].as_str().unwrap().len(), 32);
         assert_eq!(today_utc().len(), 10);
+    }
+
+    #[test]
+    fn arch_is_known_on_release_targets() {
+        if matches!(std::env::consts::ARCH, "aarch64" | "x86_64") {
+            assert_ne!(detect_arch(), "unknown");
+        }
     }
 }
