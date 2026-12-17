@@ -304,6 +304,37 @@ mod tests {
     }
 
     #[test]
+    fn every_frame_gets_a_fresh_nonce() {
+        let key = ShareKey::generate();
+        let a = key.seal(KIND_OUTPUT, b"same");
+        let b = key.seal(KIND_OUTPUT, b"same");
+        assert_ne!(a[..12], b[..12]);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn short_or_empty_frames_are_refused() {
+        let key = ShareKey::generate();
+        assert_eq!(key.open(&[]), None);
+        assert_eq!(key.open(&[0u8; 28]), None);
+        // An empty payload still carries its kind byte.
+        let frame = key.seal(KIND_ENDED, b"");
+        assert_eq!(key.open(&frame), Some((KIND_ENDED, Vec::new())));
+    }
+
+    #[test]
+    fn link_part_holds_the_key() {
+        use base64::Engine;
+        let key = ShareKey::generate();
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(key.to_link_part())
+            .unwrap();
+        let again = ShareKey::from_bytes(raw.try_into().unwrap());
+        let frame = key.seal(KIND_INPUT, b"ls\r");
+        assert_eq!(again.open(&frame), Some((KIND_INPUT, b"ls\r".to_vec())));
+    }
+
+    #[test]
     fn ws_urls() {
         assert_eq!(
             ws_url("https://a.example/api", "/v1/x"),
