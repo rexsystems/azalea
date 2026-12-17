@@ -156,6 +156,7 @@ fn block(node: &Node, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> Optio
         Node::ThematicBreak(_) => div().h(px(1.)).bg(t.border_subtle).into_any_element(),
         Node::Code(code) => code_block(code, ctx, window, cx),
         Node::Table(table) => {
+            let widths = column_fractions(table);
             let mut el = div()
                 .flex()
                 .flex_col()
@@ -173,8 +174,10 @@ fn block(node: &Node, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> Optio
                         continue;
                     };
                     let align = table.align.get(ci).copied().unwrap_or(AlignKind::None);
+                    let fraction = widths.get(ci).copied().unwrap_or(0.);
                     let c = div()
-                        .flex_1()
+                        .when(fraction > 0., |d| d.flex_none().w(gpui::relative(fraction)))
+                        .when(fraction <= 0., |d| d.flex_1())
                         .min_w_0()
                         .border_b_1()
                         .border_color(t.border_subtle)
@@ -199,6 +202,33 @@ fn block(node: &Node, ctx: &mut Ctx, window: &mut Window, cx: &mut App) -> Optio
             .child(inline(std::slice::from_ref(other), ctx, cx))
             .into_any_element(),
     })
+}
+
+/// Column widths as fractions of the table, from the longest text in each
+/// column (like a browser's auto table layout, roughly): short columns such
+/// as a status or a number stay narrow and long descriptions get the room.
+/// Each column's share is clamped so none collapses or swallows the rest.
+fn column_fractions(table: &markdown::mdast::Table) -> Vec<f32> {
+    let mut longest: Vec<usize> = Vec::new();
+    for row in &table.children {
+        let Node::TableRow(row) = row else { continue };
+        for (ci, cell) in row.children.iter().enumerate() {
+            let len = cell.to_string().chars().count();
+            if longest.len() <= ci {
+                longest.resize(ci + 1, 0);
+            }
+            longest[ci] = longest[ci].max(len);
+        }
+    }
+    let weights: Vec<f32> = longest
+        .iter()
+        .map(|&len| (len as f32).clamp(4., 40.))
+        .collect();
+    let total: f32 = weights.iter().sum();
+    if total <= 0. {
+        return Vec::new();
+    }
+    weights.iter().map(|w| w / total).collect()
 }
 
 #[derive(Default)]
@@ -515,5 +545,24 @@ mod tests {
         let s = format!("{tree:?}");
         assert!(s.contains("Table"));
         assert!(s.contains("Delete"));
+    }
+
+    #[test]
+    fn table_columns_follow_their_content() {
+        let tree = markdown::to_mdast(
+            "| id | description |\n|---|---|\n| 1 | a much longer description of the thing |",
+            &markdown::ParseOptions::gfm(),
+        )
+        .unwrap();
+        let markdown::mdast::Node::Root(root) = tree else {
+            panic!()
+        };
+        let markdown::mdast::Node::Table(table) = &root.children[0] else {
+            panic!()
+        };
+        let w = super::column_fractions(table);
+        assert_eq!(w.len(), 2);
+        assert!((w[0] + w[1] - 1.).abs() < 1e-5);
+        assert!(w[1] > w[0] * 4., "{w:?}");
     }
 }

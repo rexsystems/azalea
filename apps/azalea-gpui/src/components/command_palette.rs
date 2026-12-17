@@ -85,6 +85,8 @@ fn matches(item: &Item, query: &str) -> bool {
 #[derive(Default)]
 pub struct PaletteUi {
     input: Option<Entity<InputState>>,
+    /// What had focus before the palette opened, given back when it closes.
+    pub(crate) return_focus: Option<gpui::FocusHandle>,
     active_index: usize,
     last_query: String,
     scroll_to_active: bool,
@@ -330,8 +332,15 @@ impl AppState {
             .as_ref()
             .map(|i| i.read(cx).focus_handle(cx).is_focused(window))
             .unwrap_or(false);
+        let previous = self.pages.palette.return_focus.take();
         if input_focused {
-            window.focus(&self.focus, cx);
+            // Give focus back to what had it before the palette opened (the
+            // terminal, a field), like the web returning focus to the element
+            // that opened a dialog; the app root when that is gone.
+            match previous {
+                Some(handle) => window.focus(&handle, cx),
+                None => window.focus(&self.focus, cx),
+            }
         }
         cx.notify();
     }

@@ -792,10 +792,13 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.command_palette_open = !self.command_palette_open;
         if self.command_palette_open {
-            self.pages.open_palette(window, cx);
+            self.close_palette(window, cx);
+            return;
         }
+        self.command_palette_open = true;
+        self.pages.palette.return_focus = window.focused(cx).filter(|handle| *handle != self.focus);
+        self.pages.open_palette(window, cx);
         cx.notify();
     }
 
