@@ -82,8 +82,9 @@ Generate a new Tauri keypair locally:
 npx tauri signer generate -w ~/.azalea/tauri-signing.key -p "your-password" -f
 ```
 
-The **public** key is already in `apps/desktop/src-tauri/tauri.conf.json`. If
-you rotate keys, update it there.
+The **public** key is already in `apps/azalea-gpui/tauri.conf.json` (the
+shipped app) and `apps/desktop/src-tauri/tauri.conf.json` (the earlier Tauri
+app). If you rotate keys, update it in both.
 
 macOS builds from CI are **not** Apple Developer ID signed (Gatekeeper may
 warn). Users can right-click → Open the first time, or clear quarantine.

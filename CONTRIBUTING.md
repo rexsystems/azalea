@@ -6,14 +6,15 @@ Thanks for your interest in contributing!
 
 1. Fork the repository
 2. Clone your fork
-3. Install the prerequisites listed in the [README](README.md#prerequisites) (Node.js 22+, Rust 1.89+, platform libraries)
-4. Run `npm install` from the repo root
-5. Run `npm run dev` to start the desktop app in development mode
+3. Install the prerequisites listed in the [README](README.md#prerequisites) (Rust 1.100+, platform libraries; Node.js 22+ for the web dashboard)
+4. Run `cargo run -p azalea-gpui` to start the desktop app
+5. Run `npm install` from the repo root if you work on the web dashboard or the phone app
 
 ## Development workflow
 
-- **Frontend**: `apps/desktop/src/` - React + TypeScript
-- **Backend**: `apps/desktop/src-tauri/src/` - Rust (SSH, storage, keychain)
+- **Desktop app**: `apps/azalea-gpui/` - Rust + GPUI (UI, terminal, dialogs)
+- **Backend**: `crates/azalea-core/` - Rust (SSH, SFTP, storage, keychain, sync, AI)
+- **Phone app**: `apps/desktop/` - the earlier Tauri + React app, still built for Android and iOS
 - **Shared types**: `packages/shared/`
 - **Sync server**: `services/azalea-server/` - Rust (Axum + SQLite)
 - **Web dashboard**: `apps/azalea-server-web/` - Next.js
@@ -25,7 +26,9 @@ npm run typecheck
 npm run lint
 npm test
 npm run build --workspace @azalea/desktop
-(cd apps/desktop/src-tauri && cargo fmt --check && cargo clippy && cargo test)
+cargo fmt --all --check
+cargo clippy -p azalea-core -p azalea-gpui --all-targets -- -D warnings
+cargo test -p azalea-core -p azalea-gpui
 (cd services/azalea-server && cargo fmt --check && cargo clippy && cargo test)
 ```
 

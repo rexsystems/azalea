@@ -6,20 +6,33 @@ Every entry has an acceptance rationale below or a tracked upgrade.
 Reproduce the sweep:
 
 ```bash
+cargo audit                                   # repo root: azalea-core + azalea-gpui, the desktop app that ships
 cd services/azalea-server && cargo audit
-cd apps/desktop/src-tauri && cargo audit
+cd apps/desktop/src-tauri && cargo audit      # earlier Tauri app, still built for Android and iOS
 cd apps/desktop && npm audit --omit=dev
 cd apps/azalea-server-web && npm audit --omit=dev
 ```
 
+Since the GPUI port the desktop app is built from the root Cargo workspace
+(`Cargo.lock` at the repo root), not from `apps/desktop/src-tauri`. Audit the
+root workspace first; its findings go in the section below. Dependabot alerts
+on the root `Cargo.lock` cover it between reviews.
+
 `cargo audit` reads from https://github.com/RustSec/advisory-db. Install with
 `cargo install cargo-audit` if it is not on your PATH.
+
+## Desktop app (root workspace: `crates/azalea-core`, `apps/azalea-gpui`)
+
+Not yet reviewed with `cargo audit` in this file: record the findings from the
+next run here. Expect the `rsa` advisory listed for the phone app below as
+well: `rsa` 0.10.0 is in the root `Cargo.lock`, and RUSTSEC-2023-0071 has no
+fixed release.
 
 ## Server (`services/azalea-server`)
 
 Currently clean. Re-run `cargo audit` before every release.
 
-## Desktop (`apps/desktop/src-tauri`)
+## Phone app (`apps/desktop/src-tauri`, formerly the desktop app)
 
 ### Vulnerabilities
 

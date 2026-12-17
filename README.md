@@ -31,10 +31,11 @@ Browse the [full screenshot gallery](docs/screenshots/README.md) for desktop pag
 - **Mosh** - turn on Mosh per host for sessions that survive roaming and sleep. Azalea starts `mosh-server` over SSH and runs the local `mosh-client`; if either is missing, or the host is behind a jump host, it says why and uses SSH instead
 - **Snippets** - save and run common commands
 - **Batch commands** - run a command or snippet on selected hosts or a group, with separate output, exit codes, timeout and cancellation. See [batch commands](docs/batch-commands.md)
-- **Import / export** - Azalea backups, OpenSSH `config`, and JSON host lists
-- **Encrypted sync** (optional) - vault encrypted on your device, stored in Google Drive / OneDrive / Dropbox or your self-hosted server. See [sync](docs/cloud-sync.md)
+- **Import / export** - Azalea backups (passphrase-encrypted or plain), OpenSSH `config`, and JSON host lists
+- **Encrypted sync** (optional) - vault encrypted on your device, stored in OneDrive / Dropbox or your self-hosted server (Google Drive is temporarily turned off). See [sync](docs/cloud-sync.md)
 - **Self-hosted server** - run your own sync server with Docker, an install script, or the admin CLI. See [self-host](docs/self-host.md)
-- **Web dashboard** - login, accounts, custom plans and per-user vault quotas for a self-hosted server (`apps/azalea-server-web`). See [web apps](docs/web.md)
+- **Web dashboard** - login, accounts, two-factor sign-in, custom plans and per-user vault quotas for a self-hosted server (`apps/azalea-server-web`). See [web apps](docs/web.md)
+- **Two-factor sign-in** (self-hosted server) - authenticator app codes (TOTP) with single-use recovery codes, asked for by the web dashboard and the desktop app; admins can reset it for a locked-out user
 - **Auto-update** - signed updates on Windows, Linux (AppImage) and macOS. See [updater](docs/updater.md)
 - **Themes & settings** - Midnight / Noir, font size, connect screen
 - **Terminal AI** (opt-in) - Ask / Agent, command approval, live output, provider model catalogs and custom model IDs. See [AI setup and behavior](docs/ai.md).
@@ -146,7 +147,8 @@ azalea/
 - Unknown server keys require confirmation on first connect, and key changes must be approved before the saved fingerprint is replaced
 - Cloud vault is encrypted client-side (Argon2id + AES-256-GCM) before upload
 - Optional anonymous telemetry (off by default): daily install ping and short crash reports, no host or key data
-- Backup export files are **not** encrypted: they contain private keys and host passwords in plain text
+- Backups can be exported encrypted with a passphrase (Argon2id + AES-256-GCM). The unencrypted export, still offered for other tools, holds private keys and host passwords in plain text
+- Self-hosted server accounts can require a second factor (TOTP) at sign-in
 - Session recordings hold everything shown in the terminal, including anything typed that the server echoes. They stay in the `recordings` folder of Azalea's data folder and are never synced
 
 To report a vulnerability, see [docs/security.md](docs/security.md#reporting).

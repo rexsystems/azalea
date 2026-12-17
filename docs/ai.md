@@ -76,7 +76,7 @@ recovered after restarting is marked stopped instead of resuming automatically.
 ```sh
 npm run test:ai --workspace @azalea/desktop
 npm run build --workspace @azalea/desktop
-cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked commands::ai::tests --lib
+cargo test -p azalea-core --locked commands::ai::tests --lib
 ```
 
 Tests cover fragmented completion markers, silent commands, exit status, shell

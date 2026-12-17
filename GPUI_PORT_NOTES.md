@@ -85,8 +85,9 @@ StatusNotifierItem over D-Bus, so it needs no GTK.
 ### Window and shell
 - On Linux the window draws its own 20px shadow inset around the client area
   (GPUI's client-side decorations), where WebKitGTK had none.
-- Closing the command palette focuses the app root, not the element that had
-  focus before it opened.
+- Closing the command palette gives focus back to what had it before it
+  opened (usually the terminal), and to the app root only when nothing else
+  had focus.
 - `report_client_error` (JavaScript errors and the React crash boundary) has
   nothing to report in a Rust UI. Rust panics still go to crash reporting
   when telemetry is on.
@@ -117,7 +118,9 @@ StatusNotifierItem over D-Bus, so it needs no GTK.
 - Inline code is not drawn in a monospace 12px font, and in the AMOLED theme
   its background is close to the panel colour.
 - The `memory` code-fence hint in the Memory view is not in a code font.
-- Markdown tables give every column the same width.
+- Markdown tables size columns by the longest text in each column (clamped),
+  close to a browser's automatic table layout, rather than measuring the
+  rendered text.
 - The letter wave in the "working" line is a phase shift per letter rather
   than a CSS animation delay; it looks the same.
 - The settings popover is placed from the previous frame's layout, so it can
@@ -143,9 +146,9 @@ StatusNotifierItem over D-Bus, so it needs no GTK.
   Azalea) and left click opens the window. On Linux it was checked over D-Bus;
   the macOS and Windows code uses the `tray-icon` crate Tauri used but was
   not run on those systems during the port.
-- The telemetry ping sends the same body. On macOS the `arch` field is still
-  `unknown`, because the web read it from a user agent that does not name the
-  CPU on Macs.
+- The telemetry ping sends the same body. The `arch` field now comes from
+  the build target on every system, so macOS reports `aarch64` or `x86_64`
+  instead of the `unknown` the web sent there.
 
 ## Checked during the port
 

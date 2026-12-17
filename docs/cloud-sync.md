@@ -40,7 +40,7 @@ API for self-host: [`sync-api-v1.md`](./sync-api-v1.md). Deploy: [`self-host.md`
 - Client IDs are baked into the app (`AZALEA_GOOGLE_CLIENT_ID`,
   `AZALEA_MICROSOFT_CLIENT_ID`, `AZALEA_DROPBOX_CLIENT_ID`). Users never paste
   secrets.
-- Release builds use the public IDs in `apps/desktop/src-tauri/azalea.public.env`.
+- Release builds use the public IDs in `crates/azalea-core/azalea.public.env` (the phone app built from `apps/desktop` reads its own copy in `apps/desktop/src-tauri/azalea.public.env`).
   GitHub Actions repository variables with the same names can override them.
   Azalea maintainers register the provider applications once; end users only
   sign in and approve access. Google Drive is temporarily disabled in the UI

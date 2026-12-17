@@ -6,7 +6,7 @@ Trust boundaries, what we defend against, what we do not, and how to report issu
 
 Email **security@rexsystems.me** with:
 
-- Component (`apps/desktop`, `services/azalea-server`, `apps/azalea-server-web`, telemetry, or CI).
+- Component (`apps/azalea-gpui` / `crates/azalea-core`, `services/azalea-server`, `apps/azalea-server-web`, telemetry, or CI).
 - Version or commit.
 - Reproduction steps.
 - Expected impact.
@@ -19,7 +19,7 @@ credit you in the release notes unless you ask otherwise.
 
 | Component | Runs as | Trust level | Notes |
 |---|---|---|---|
-| `apps/desktop` (Tauri client) | End user | User-trusted | Holds decrypted secrets in memory. |
+| `apps/azalea-gpui` + `crates/azalea-core` (desktop client) | End user | User-trusted | Holds decrypted secrets in memory. The earlier Tauri client in `apps/desktop` still builds the phone app. |
 | `services/azalea-server` | User (self-host) | Sees only ciphertext | Never handles vault plaintext. |
 | Personal cloud (Drive / OneDrive / Dropbox) | User’s provider | Sees opaque vault file + metadata | OAuth app-folder only; no Azalea server in the path. |
 | `apps/azalea-server-web` (in-repo) | Static export behind nginx | Public | Login and admin UI for the sync API. |
@@ -58,7 +58,9 @@ We assume the attacker can:
   identifier-hash. Login and register run in constant time (missing users still
   hit a dummy Argon2id verify) and do not reveal whether an account exists.
   Password KDF is Argon2id with server-side parameters chosen to burn more
-  than 100 ms per attempt.
+  than 100 ms per attempt. Accounts can also require a TOTP code (or a
+  single-use recovery code) at sign-in; app codes are accepted once each and
+  the same login rate limits cover code guesses.
 - **Reach the marketing site or admin panel.** Both sites ship CSP,
   `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`,
   and a locked-down `Permissions-Policy`. The self-host dashboard CSP allows
@@ -87,6 +89,14 @@ We do not defend against:
   binds every ciphertext to its account and monotonically increasing version.
   Legacy v1 blobs (no AAD) still decrypt for one-shot migration; new writes
   are always v2.
+- **Encrypted backups.** A passphrase-protected backup is the plain backup
+  JSON sealed with AES-256-GCM under an Argon2id key (64 MiB, 3 passes, random
+  16-byte salt). Format, version, KDF parameters and salt are bound in as AAD,
+  and the parameters read from a file are bounded before hashing.
+- **Two-factor sign-in.** RFC 6238 TOTP (SHA-1, 6 digits, 30 s, ±1 step),
+  replay-protected by the last accepted step. Recovery codes are random, stored
+  as SHA-256 hashes and spent on use. The TOTP secret is stored server-side in
+  the database, like the password hash.
 - **Sync rollback protection.** `keep_cloud` refuses any remote vault whose
   `version <= last_known_version`.
 - **Sync auth.** JWT access tokens (10 min). Refresh tokens live in HttpOnly
@@ -116,7 +126,8 @@ release:
 
 ```bash
 cd services/azalea-server && cargo audit
-cd apps/desktop/src-tauri && cargo audit
+cargo audit                      # repo root: azalea-core and azalea-gpui (shipped desktop app)
+cd apps/desktop/src-tauri && cargo audit   # Tauri phone app
 cd apps/desktop && npm audit --omit=dev
 cd apps/azalea-server-web && npm audit --omit=dev
 ```
