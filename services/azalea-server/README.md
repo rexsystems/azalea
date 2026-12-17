@@ -26,6 +26,7 @@ azalea-server user list
 azalea-server user create --email u@x.com --password 'secret123'
 azalea-server user set-password --email u@x.com --password 'newpass'
 azalea-server user disable --email u@x.com
+azalea-server user reset-2fa --email u@x.com   # lost authenticator: turn 2FA off
 azalea-server settings signup --enabled false
 azalea-server serve   # or just: azalea-server
 ```

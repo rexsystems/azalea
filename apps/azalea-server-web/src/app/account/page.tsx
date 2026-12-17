@@ -11,6 +11,7 @@ import {
   type SessionUser,
 } from "@/lib/azalea-api";
 import { Logo } from "@/components/Logo";
+import { TwoFactorSection } from "@/components/TwoFactorSection";
 
 export default function AccountPage() {
   const router = useRouter();
@@ -109,6 +110,8 @@ export default function AccountPage() {
           </span>
         </div>
       </div>
+
+      <TwoFactorSection />
 
       {user.role === "admin" && (
         <Link href="/admin" className="btn btn-ghost mt-4 w-full text-center">

@@ -60,9 +60,14 @@ pub async fn connect_selfhost(
     }
 
     // Authenticate first - do not switch profiles until login succeeds.
-    let session = sync::password_login_at_url(&base_url, &email, &input.password)
-        .await
-        .map_err(|e| e.to_string())?;
+    let session = sync::password_login_at_url(
+        &base_url,
+        &email,
+        &input.password,
+        input.totp_code.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
 
     let label = {
         let trimmed = input.label.trim();
@@ -124,6 +129,9 @@ pub struct ConnectSelfhostInput {
     web_url: Option<String>,
     email: String,
     password: String,
+    /// Authenticator or recovery code, for accounts with two-factor sign-in.
+    #[serde(default)]
+    totp_code: Option<String>,
 }
 
 #[derive(Deserialize)]

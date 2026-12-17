@@ -17,9 +17,16 @@ development uses the same `/api` path through Next's proxy. After building,
 `npm start --prefix apps/azalea-server-web` serves the export with an API proxy;
 set `AZALEA_SERVER_URL` to change the backend target.
 
+`/account` shows the plan and vault usage, and **Two-factor sign-in**: turn it
+on by scanning a QR code with an authenticator app (Google Authenticator,
+Aegis, 1Password, Bitwarden...) and typing the first code. Ten single-use
+recovery codes are shown once; copy or download them. From then on the login
+page and the desktop app ask for a code after the password. New recovery codes
+and turning 2FA off both need the password and a current code.
+
 Administration is split into:
 
-- `/admin`: users, roles, account status, plan assignment and individual vault quotas. Add-user fields open on demand; usage charts sit under Storage & signup trends.
+- `/admin`: users, roles, account status, plan assignment, individual vault quotas, and turning off a user's two-factor sign-in when they lost their phone and recovery codes. Add-user fields open on demand; usage charts sit under Storage & signup trends.
 - `/admin/plans`: create plans, rename them and change their shared vault quotas. Free and Pro remain the default plans; new public accounts start on Free. Custom plans can be deleted after all their users are reassigned.
 - `/admin/settings`: instance identity, public registration and captcha.
 - `/admin/ai`: shared AI connections, default models and request limits.

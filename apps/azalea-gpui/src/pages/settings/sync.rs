@@ -56,6 +56,9 @@ struct After {
     preview: Option<Value>,
     recovery: Option<String>,
     clear: bool,
+    /// The server wants a two-factor code: (email, password, retry) to sign
+    /// in again with one.
+    two_factor: Option<(String, String, bool)>,
 }
 
 fn fmt_bytes(bytes: i64) -> String {
@@ -190,7 +193,11 @@ impl AppState {
                         if after.clear {
                             ui.clear_inputs = true;
                         }
+                        let two_factor = after.two_factor;
                         this.set_sync_status(status, cx);
+                        if let Some((email, password, retry)) = two_factor {
+                            this.sync_ui_ask_two_factor(email, password, retry, cx);
+                        }
                     }
                     Err(e) => ui.error = Some(e),
                 }
@@ -246,6 +253,16 @@ impl AppState {
             .as_ref()
             .map(|e| value(e, cx))
             .unwrap_or_default();
+        self.sync_ui_password_login_with(email, password, None, cx);
+    }
+
+    fn sync_ui_password_login_with(
+        &mut self,
+        email: String,
+        password: String,
+        code: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.sync_ui_run(
             Busy::Auth,
             None,
@@ -253,13 +270,48 @@ impl AppState {
                 if email.is_empty() || password.is_empty() {
                     return Err("Error: Email and password are required.".into());
                 }
-                api::sync_password_login(&core, email, password).await?;
-                Ok(After {
-                    notice: Some("Signed in.".into()),
-                    clear: true,
-                    ..Default::default()
-                })
+                let had_code = code.is_some();
+                match api::sync_password_login(&core, email.clone(), password.clone(), code).await {
+                    Ok(()) => Ok(After {
+                        notice: Some("Signed in.".into()),
+                        clear: true,
+                        ..Default::default()
+                    }),
+                    Err(err)
+                        if crate::app::account_flows::needs_two_factor(&err)
+                            || (had_code && crate::app::account_flows::wrong_two_factor(&err)) =>
+                    {
+                        Ok(After {
+                            two_factor: Some((email, password, had_code)),
+                            ..Default::default()
+                        })
+                    }
+                    Err(err) => Err(err),
+                }
             },
+            cx,
+        );
+    }
+
+    fn sync_ui_ask_two_factor(
+        &mut self,
+        email: String,
+        password: String,
+        retry: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let message = if retry {
+            "That code did not work. Try the current code from your authenticator app, or a recovery code."
+        } else {
+            "This account has two-factor sign-in. Enter the 6-digit code from your authenticator app, or one of your recovery codes."
+        };
+        self.prompt(
+            crate::app::PendingPrompt::new("Two-factor code", move |code, this, _, cx| {
+                this.sync_ui_password_login_with(email.clone(), password.clone(), Some(code), cx);
+            })
+            .message(message)
+            .placeholder("123456")
+            .confirm_label("Sign in"),
             cx,
         );
     }

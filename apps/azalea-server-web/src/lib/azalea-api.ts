@@ -110,14 +110,87 @@ function sessionUsable(session: Session | null): boolean {
   }
 }
 
-export async function login(email: string, password: string): Promise<Session> {
+/**
+ * Sign in. For accounts with two-factor sign-in the first call (without a
+ * code) fails with an `ApiRequestError` whose `code` is
+ * `"two_factor_required"`; call again with the app code or a recovery code.
+ */
+export async function login(
+  email: string,
+  password: string,
+  totpCode?: string | null,
+): Promise<Session> {
+  const code = totpCode?.trim();
   const session = await request<Session>("/v1/auth/login", {
     method: "POST",
     auth: false,
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(
+      code ? { email, password, totp_code: code } : { email, password },
+    ),
   });
   storeSession(session);
   return session;
+}
+
+export function isTwoFactorRequired(err: unknown): boolean {
+  return err instanceof ApiRequestError && err.code === "two_factor_required";
+}
+
+// ---------- Two-factor sign-in ----------
+
+export type TwoFactorStatus = {
+  enabled: boolean;
+  recovery_codes_left: number;
+};
+
+export type TwoFactorSetup = {
+  secret: string;
+  otpauth_uri: string;
+  qr_svg: string | null;
+};
+
+export async function getTwoFactorStatus(): Promise<TwoFactorStatus> {
+  return request("/v1/account/2fa");
+}
+
+/** Makes a secret to scan; nothing changes until `enableTwoFactor`. */
+export async function startTwoFactorSetup(
+  password: string,
+): Promise<TwoFactorSetup> {
+  return request("/v1/account/2fa/setup", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}
+
+/** Confirms the first app code. Returns the recovery codes, shown once. */
+export async function enableTwoFactor(
+  code: string,
+): Promise<{ enabled: true; recovery_codes: string[] }> {
+  return request("/v1/account/2fa/enable", {
+    method: "POST",
+    body: JSON.stringify({ code: code.trim() }),
+  });
+}
+
+export async function disableTwoFactor(
+  password: string,
+  code: string,
+): Promise<{ enabled: false }> {
+  return request("/v1/account/2fa/disable", {
+    method: "POST",
+    body: JSON.stringify({ password, code: code.trim() }),
+  });
+}
+
+export async function regenerateRecoveryCodes(
+  password: string,
+  code: string,
+): Promise<{ recovery_codes: string[] }> {
+  return request("/v1/account/2fa/recovery-codes", {
+    method: "POST",
+    body: JSON.stringify({ password, code: code.trim() }),
+  });
 }
 
 export async function register(
@@ -185,6 +258,7 @@ export async function getAccount(): Promise<{
   plan_name: string;
   vault_bytes: number;
   vault_limit_bytes: number;
+  two_factor_enabled?: boolean;
 }> {
   return request("/v1/account");
 }

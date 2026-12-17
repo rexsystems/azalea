@@ -428,6 +428,9 @@ pub async fn probe_selfhost(input: sync::ProbeSelfhostInput) -> Result<SelfHostP
 pub struct PasswordLoginInput {
     pub email: String,
     pub password: String,
+    /// Authenticator or recovery code, for accounts with two-factor sign-in.
+    #[serde(default)]
+    pub totp_code: Option<String>,
 }
 
 pub async fn sync_password_login(
@@ -442,9 +445,14 @@ pub async fn sync_password_login(
 
     let account_id = {
         let mut sync = state.lock().await;
-        sync::login_with_password(&mut sync, &email, &input.password)
-            .await
-            .map_err(|e| e.to_string())?;
+        sync::login_with_password(
+            &mut sync,
+            &email,
+            &input.password,
+            input.totp_code.as_deref(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         sync.account_id_clone()
     };
 

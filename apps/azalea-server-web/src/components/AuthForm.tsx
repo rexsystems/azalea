@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { accessRedirect, resolveAccountAccess } from "@/lib/auth-access";
-import { login, register } from "@/lib/azalea-api";
+import { isTwoFactorRequired, login, register } from "@/lib/azalea-api";
 import { useAuthConfig } from "@/lib/use-auth-config";
 import { Logo } from "./Logo";
 
@@ -43,6 +43,9 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  // Set once the server says this account needs a second factor.
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +89,8 @@ export function AuthForm({ mode }: AuthFormProps) {
     email.trim().length > 3 &&
     password.length >= 8 &&
     (!isSignup || password === confirm) &&
-    (!captchaRequired || captchaToken !== null);
+    (!captchaRequired || captchaToken !== null) &&
+    (!needsCode || code.trim().length >= 6);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,12 +102,19 @@ export function AuthForm({ mode }: AuthFormProps) {
       if (isSignup) {
         await register(email.trim(), password, captchaToken);
       } else {
-        await login(email.trim(), password);
+        await login(email.trim(), password, needsCode ? code : null);
       }
       const access = await resolveAccountAccess();
       router.push(accessRedirect(access, dest));
     } catch (err) {
+      if (!isSignup && isTwoFactorRequired(err)) {
+        setNeedsCode(true);
+        setError(null);
+        setBusy(false);
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
+      if (needsCode) setCode("");
       setCaptchaToken(null);
       turnstileRef.current?.reset();
       setBusy(false);
@@ -185,7 +196,10 @@ export function AuthForm({ mode }: AuthFormProps) {
             autoComplete="email"
             placeholder="Email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setNeedsCode(false);
+            }}
             required
           />
           <input
@@ -209,6 +223,26 @@ export function AuthForm({ mode }: AuthFormProps) {
               required
               minLength={8}
             />
+          )}
+          {needsCode && (
+            <>
+              <p className="rex-hint">
+                Enter the 6-digit code from your authenticator app, or one of
+                your recovery codes.
+              </p>
+              <input
+                className="field"
+                type="text"
+                inputMode="text"
+                autoComplete="one-time-code"
+                autoFocus
+                placeholder="Code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+                maxLength={32}
+              />
+            </>
           )}
           {captchaRequired && (
             <Turnstile

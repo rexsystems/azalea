@@ -66,6 +66,7 @@ struct AdminUserRow {
     updated_at: String,
     vault_updated_at: Option<String>,
     last_sign_in_at: Option<String>,
+    two_factor_enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +97,9 @@ struct PatchUserBody {
     quota_override_bytes: Option<i64>,
     #[serde(default)]
     reset_quota: bool,
+    /// Turn off the user's two-factor sign-in (lost phone and recovery codes).
+    #[serde(default)]
+    reset_two_factor: bool,
 }
 
 async fn get_settings(
@@ -264,7 +268,8 @@ async fn list_users(
                     ), 0),
                     (SELECT v.updated_at FROM vaults v WHERE v.user_id = u.id),
                     (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id),
-                    p.name,u.quota_override_bytes,COALESCE(u.quota_override_bytes,p.limit_bytes)
+                    p.name,u.quota_override_bytes,COALESCE(u.quota_override_bytes,p.limit_bytes),
+                    u.totp_secret IS NOT NULL
              FROM users u JOIN plans p ON p.id=u.plan ORDER BY u.created_at ASC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -282,6 +287,7 @@ async fn list_users(
                 plan_name: r.get(10)?,
                 quota_override_bytes: r.get(11)?,
                 vault_limit_bytes: r.get(12)?,
+                two_factor_enabled: r.get(13)?,
             })
         })?;
         let mut out = Vec::new();
@@ -353,6 +359,7 @@ async fn create_user(
         updated_at: now,
         vault_updated_at: None,
         last_sign_in_at: None,
+        two_factor_enabled: false,
     }))
 }
 
@@ -454,7 +461,10 @@ async fn patch_user(
                 params![id, body.quota_override_bytes, now],
             )?;
         }
-        if body.disabled == Some(true) || password_hash.is_some() {
+        if body.reset_two_factor {
+            crate::routes::two_factor::clear(&tx, &id)?;
+        }
+        if body.disabled == Some(true) || password_hash.is_some() || body.reset_two_factor {
             tx.execute("DELETE FROM sessions WHERE user_id=?1", params![id])?;
         }
         tx.commit()?;

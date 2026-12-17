@@ -45,6 +45,16 @@ impl Database {
             conn.pragma_update(None, "foreign_keys", true)?;
             result?;
         }
+        let two_factor: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key='schema_006_two_factor')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !two_factor {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(include_str!("../migrations/006_two_factor.sql"))?;
+            tx.commit()?;
+        }
         Ok(())
     }
 

@@ -62,6 +62,7 @@ struct AccountResponse {
     vault_bytes: i64,
     vault_limit_bytes: i64,
     plan_name: String,
+    two_factor_enabled: bool,
 }
 
 async fn get_vault(
@@ -205,10 +206,11 @@ async fn get_account(
     let account = state.db.with_conn(|conn| {
         Ok(conn.query_row(
             "SELECT u.email,u.role,u.plan,p.name,COALESCE(u.quota_override_bytes,p.limit_bytes),
-                    COALESCE(length(v.kdf_salt)+length(v.verifier)+length(ifnull(v.recovery_envelope,''))+length(v.ciphertext),0)
+                    COALESCE(length(v.kdf_salt)+length(v.verifier)+length(ifnull(v.recovery_envelope,''))+length(v.ciphertext),0),
+                    u.totp_secret IS NOT NULL
              FROM users u JOIN plans p ON p.id=u.plan LEFT JOIN vaults v ON v.user_id=u.id WHERE u.id=?1",
             params![claims.sub],
-            |r| Ok(AccountResponse { email:r.get(0)?,role:r.get(1)?,plan:r.get(2)?,plan_name:r.get(3)?,vault_limit_bytes:r.get(4)?,vault_bytes:r.get(5)? }),
+            |r| Ok(AccountResponse { email:r.get(0)?,role:r.get(1)?,plan:r.get(2)?,plan_name:r.get(3)?,vault_limit_bytes:r.get(4)?,vault_bytes:r.get(5)?,two_factor_enabled:r.get(6)? }),
         )?)
     })?;
     Ok(Json(account))

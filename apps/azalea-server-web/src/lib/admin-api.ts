@@ -42,6 +42,7 @@ export function patchAdminUser(
     password?: string;
     quota_override_bytes?: number;
     reset_quota?: boolean;
+    reset_two_factor?: boolean;
   },
 ) {
   return adminFetch<{ ok: boolean }>(`/v1/admin/users/${id}`, {

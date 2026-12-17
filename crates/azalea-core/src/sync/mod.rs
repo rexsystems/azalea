@@ -512,23 +512,32 @@ pub async fn login_with_refresh_token(
     Ok(())
 }
 
+/// The error text a password login fails with when the account has
+/// two-factor sign-in on and no code was sent. The UI asks for the code and
+/// calls again with it.
+pub const TWO_FACTOR_REQUIRED: &str = "Two-factor code required.";
+
 /// Direct email/password login against azalea-server `/v1/auth/login`.
 pub async fn login_with_password(
     state: &mut SyncState,
     email: &str,
     password: &str,
+    totp_code: Option<&str>,
 ) -> anyhow::Result<()> {
     let base = api_base_url(state)?;
-    let session = password_login_at_url(&base, email, password).await?;
+    let session = password_login_at_url(&base, email, password, totp_code).await?;
     state.apply_session(session);
     Ok(())
 }
 
 /// Login against an arbitrary API base without binding/switching accounts.
+/// `totp_code` is the authenticator (or recovery) code for accounts with
+/// two-factor sign-in; without it they fail with [`TWO_FACTOR_REQUIRED`].
 pub async fn password_login_at_url(
     base_url: &str,
     email: &str,
     password: &str,
+    totp_code: Option<&str>,
 ) -> anyhow::Result<AuthSession> {
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() {
@@ -544,9 +553,13 @@ pub async fn password_login_at_url(
         .timeout(std::time::Duration::from_secs(20))
         .default_headers(headers)
         .build()?;
+    let mut payload = json!({ "email": email.trim(), "password": password });
+    if let Some(code) = totp_code.map(str::trim).filter(|c| !c.is_empty()) {
+        payload["totp_code"] = json!(code);
+    }
     let resp = client
         .post(format!("{base}/v1/auth/login"))
-        .json(&json!({ "email": email.trim(), "password": password }))
+        .json(&payload)
         .send()
         .await
         .map_err(|err| anyhow::anyhow!("Network error: {err}"))?;
@@ -554,6 +567,9 @@ pub async fn password_login_at_url(
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
+        if body.get("error").and_then(Value::as_str) == Some("two_factor_required") {
+            anyhow::bail!(TWO_FACTOR_REQUIRED);
+        }
         anyhow::bail!(auth_error_message(&body));
     }
 

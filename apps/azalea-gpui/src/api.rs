@@ -731,11 +731,22 @@ pub async fn mcp_connect_claude_code(app: &AppHandle) -> R<String> {
 pub async fn sync_logout(app: &AppHandle) -> R<()> {
     c::sync::sync_logout(sync(app), db(app), reg(app)).await
 }
-pub async fn sync_password_login(app: &AppHandle, email: String, password: String) -> R<()> {
+pub use azalea_core::sync::TWO_FACTOR_REQUIRED;
+
+pub async fn sync_password_login(
+    app: &AppHandle,
+    email: String,
+    password: String,
+    totp_code: Option<String>,
+) -> R<()> {
     c::sync::sync_password_login(
         sync(app),
         reg(app),
-        c::sync::PasswordLoginInput { email, password },
+        c::sync::PasswordLoginInput {
+            email,
+            password,
+            totp_code,
+        },
     )
     .await
 }
@@ -797,9 +808,11 @@ pub async fn connect_selfhost(
     web_url: Option<String>,
     email: String,
     password: String,
+    totp_code: Option<String>,
 ) -> R<ConnectSelfhostResult> {
     let i = input(serde_json::json!({
-        "label": label, "base_url": base_url, "web_url": web_url, "email": email, "password": password
+        "label": label, "base_url": base_url, "web_url": web_url, "email": email,
+        "password": password, "totp_code": totp_code
     }))?;
     c::accounts::connect_selfhost(app.clone(), reg(app), db(app), sync(app), i).await
 }

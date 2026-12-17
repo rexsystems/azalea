@@ -124,6 +124,8 @@ docker compose exec azalea-server azalea-server user disable --email someone@exa
 docker compose exec azalea-server azalea-server user enable --email someone@example.com
 docker compose exec azalea-server azalea-server user set-role --email someone@example.com --role admin
 docker compose exec azalea-server azalea-server user set-plan --email someone@example.com --plan pro
+# lost phone and recovery codes: turn off two-factor sign-in for the account
+docker compose exec azalea-server azalea-server user reset-2fa --email someone@example.com
 docker compose exec azalea-server azalea-server settings show
 docker compose exec azalea-server azalea-server settings signup --enabled false
 ```

@@ -20,6 +20,80 @@ async fn close_all(this: &WeakEntity<AppState>, cx: &mut AsyncApp) {
     }
 }
 
+/// Asks for the code from the authenticator app (or a recovery code) and
+/// waits for it. `None` when the prompt is closed without one.
+pub(crate) async fn ask_two_factor_code(
+    this: &WeakEntity<AppState>,
+    retry: bool,
+    cx: &mut AsyncApp,
+) -> Option<String> {
+    let (tx, rx) = futures::channel::oneshot::channel::<String>();
+    let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
+    let opened = this.update(cx, |this, cx| {
+        let message = if retry {
+            "That code did not work. Try the current code from your authenticator app, or a recovery code."
+        } else {
+            "This account has two-factor sign-in. Enter the 6-digit code from your authenticator app, or one of your recovery codes."
+        };
+        this.prompt(
+            crate::app::PendingPrompt::new("Two-factor code", move |code, _, _, _| {
+                if let Some(tx) = tx.borrow_mut().take() {
+                    let _ = tx.send(code);
+                }
+            })
+            .message(message)
+            .placeholder("123456")
+            .confirm_label("Sign in"),
+            cx,
+        );
+    });
+    if opened.is_err() {
+        return None;
+    }
+    rx.await.ok()
+}
+
+/// True for the error a password login gives when it needs a 2FA code.
+pub(crate) fn needs_two_factor(err: &str) -> bool {
+    clean(err) == api::TWO_FACTOR_REQUIRED
+}
+
+/// True for the error a wrong 2FA code gives.
+pub(crate) fn wrong_two_factor(err: &str) -> bool {
+    clean(err).eq_ignore_ascii_case("invalid two-factor code")
+}
+
+/// Runs a password sign-in, asking for a two-factor code when the server
+/// wants one (and again, up to three times, when a code is wrong).
+pub(crate) async fn with_two_factor<T, F, Fut>(
+    this: &WeakEntity<AppState>,
+    cx: &mut AsyncApp,
+    mut attempt: F,
+) -> Result<T, String>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut code: Option<String> = None;
+    let mut tries = 0;
+    loop {
+        match attempt(code.clone()).await {
+            Err(err) if needs_two_factor(&err) || (code.is_some() && wrong_two_factor(&err)) => {
+                if tries >= 3 {
+                    return Err(err);
+                }
+                let retry = code.is_some();
+                tries += 1;
+                match ask_two_factor_code(this, retry, cx).await {
+                    Some(c) => code = Some(c),
+                    None => return Err("Sign-in cancelled.".into()),
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
 impl AppState {
     /// refreshAccounts + hosts, groups, keys and sync status.
     pub fn refresh_profile_data(&mut self, cx: &mut Context<Self>) {
@@ -154,8 +228,19 @@ impl AppState {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             close_all(&this, cx).await;
-            let result = bridge::run(async move {
-                api::connect_selfhost(&core, label, base_url, web_url, email, password).await
+            let result = with_two_factor(&this, cx, |code| {
+                let (core, label, base_url, web_url, email, password) = (
+                    core.clone(),
+                    label.clone(),
+                    base_url.clone(),
+                    web_url.clone(),
+                    email.clone(),
+                    password.clone(),
+                );
+                bridge::run(async move {
+                    api::connect_selfhost(&core, label, base_url, web_url, email, password, code)
+                        .await
+                })
             })
             .await?;
             let _ = this.update(cx, |this, cx| {
@@ -281,11 +366,13 @@ impl AppState {
     ) -> Task<Result<(), String>> {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let core2 = core.clone();
-            let status = bridge::run(async move {
-                api::sync_password_login(&core2, email.clone(), password).await?;
-                let status = api::sync_status(&core2).await?;
-                Ok::<_, String>((status, email))
+            let status = with_two_factor(&this, cx, |code| {
+                let (core2, email, password) = (core.clone(), email.clone(), password.clone());
+                bridge::run(async move {
+                    api::sync_password_login(&core2, email.clone(), password, code).await?;
+                    let status = api::sync_status(&core2).await?;
+                    Ok::<_, String>((status, email))
+                })
             })
             .await;
             let (status, email) = status?;

@@ -23,10 +23,13 @@ mod plans;
 mod ratelimit;
 mod routes;
 mod state;
+mod totp;
 mod updates;
 
 #[cfg(test)]
 mod admin_tests;
+#[cfg(test)]
+mod two_factor_tests;
 
 use crate::mail::MailConfig;
 use cli::{Cli, Command};

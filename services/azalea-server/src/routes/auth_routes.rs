@@ -125,6 +125,10 @@ pub struct RegisterBody {
 pub struct LoginBody {
     email: String,
     password: String,
+    /// The authenticator app code (or a recovery code) for accounts with
+    /// two-factor sign-in. Without it such accounts get `two_factor_required`.
+    #[serde(default)]
+    totp_code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +233,26 @@ async fn login(
     }
     if !verify_password(&body.password, &password_hash)? {
         return Err(ApiError::Unauthorized("invalid credentials".into()));
+    }
+
+    let two_factor = state
+        .db
+        .with_conn(|conn| Ok(crate::routes::two_factor::is_enabled(conn, &user_id)?))?;
+    if two_factor {
+        let code = body
+            .totp_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty());
+        let Some(code) = code else {
+            return Err(ApiError::TwoFactorRequired);
+        };
+        let ok = state.db.with_conn(|conn| {
+            crate::routes::two_factor::check_second_factor(conn, &user_id, code)
+        })?;
+        if !ok {
+            return Err(ApiError::Unauthorized("invalid two-factor code".into()));
+        }
     }
 
     let (session, cookie) = create_session(&state, &user_id, &email, &role, client)?;

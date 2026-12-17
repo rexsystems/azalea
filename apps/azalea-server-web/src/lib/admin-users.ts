@@ -19,6 +19,8 @@ export interface AdminUser {
   updated_at: string;
   vault_updated_at: string | null;
   last_sign_in_at: string | null;
+  /** Older servers leave this out. */
+  two_factor_enabled?: boolean;
 }
 
 export interface AdminSettings {

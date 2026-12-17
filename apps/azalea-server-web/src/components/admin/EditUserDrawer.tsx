@@ -24,6 +24,7 @@ interface EditUserDrawerProps {
     reset_quota: boolean;
     disabled: boolean;
     password?: string;
+    reset_two_factor?: boolean;
   }) => Promise<void>;
 }
 
@@ -42,6 +43,7 @@ export function EditUserDrawer({
   const [quota, setQuota] = useState("");
   const [disabled, setDisabled] = useState(false);
   const [password, setPassword] = useState("");
+  const [resetTwoFactor, setResetTwoFactor] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -53,6 +55,7 @@ export function EditUserDrawer({
     );
     setDisabled(user.disabled);
     setPassword("");
+    setResetTwoFactor(false);
   }, [user, settings]);
 
   useEffect(() => {
@@ -293,6 +296,24 @@ export function EditUserDrawer({
             />
           </label>
 
+          {user.two_factor_enabled && (
+            <button
+              type="button"
+              className={`rex-check ${resetTwoFactor ? "on" : ""}`}
+              disabled={busy}
+              onClick={() => setResetTwoFactor((current) => !current)}
+            >
+              <span />
+              <div>
+                <strong>Turn off two-factor sign-in</strong>
+                <p>
+                  For a lost phone and lost recovery codes. Signs the user out
+                  everywhere; they can turn it on again from their account.
+                </p>
+              </div>
+            </button>
+          )}
+
           <button
             type="button"
             className={`rex-check ${disabled ? "on" : ""}`}
@@ -335,6 +356,7 @@ export function EditUserDrawer({
                 disabled: isSelf ? false : disabled,
                 password: password || undefined,
                 reset_quota: !customQuota,
+                ...(resetTwoFactor ? { reset_two_factor: true } : {}),
                 ...(customQuota
                   ? { quota_override_bytes: Math.round(Number(quota) * 1024) }
                   : {}),

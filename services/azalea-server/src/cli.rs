@@ -89,6 +89,12 @@ pub enum UserCommand {
         #[arg(long, value_parser = ["user", "admin"])]
         role: String,
     },
+    /// Turn off two-factor sign-in (lost phone and recovery codes)
+    #[command(name = "reset-2fa")]
+    Reset2fa {
+        #[arg(long)]
+        email: String,
+    },
     /// Assign an existing plan ID
     SetPlan {
         #[arg(long)]
@@ -297,6 +303,29 @@ fn run_user(dir: &Path, cmd: UserCommand) -> anyhow::Result<()> {
                 Ok(())
             })?;
             println!("ok: password updated for {email}");
+            Ok(())
+        }
+        UserCommand::Reset2fa { email } => {
+            let email = normalize_email(&email)?;
+            let user_id: Option<String> = db.with_conn(|conn| {
+                use rusqlite::OptionalExtension;
+                Ok(conn
+                    .query_row(
+                        "SELECT id FROM users WHERE email = ?1 COLLATE NOCASE",
+                        params![email],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })?;
+            let Some(user_id) = user_id else {
+                anyhow::bail!("user not found: {email}");
+            };
+            db.with_conn(|conn| {
+                crate::routes::two_factor::clear(conn, &user_id)?;
+                conn.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])?;
+                Ok(())
+            })?;
+            println!("ok: two-factor sign-in turned off for {email}");
             Ok(())
         }
         UserCommand::Disable { email } => set_disabled(dir, &email, true),

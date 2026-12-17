@@ -102,3 +102,30 @@ test("public auth calls do not send access tokens or recursively refresh", async
   );
   assert.equal(calls, 1);
 });
+
+test("two-factor sign-in: the first call reports the need, the second sends the code", async () => {
+  const api = await client();
+  api.clearSession();
+  const fresh = session(Math.floor(Date.now() / 1000) + 600, "fresh");
+  const bodies = [];
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    bodies.push(body);
+    if (!body.totp_code)
+      return response(
+        { error: "two_factor_required", message: "two-factor code required" },
+        401,
+      );
+    return response(fresh);
+  };
+  await assert.rejects(api.login("user@example.com", "password1"), (error) =>
+    api.isTwoFactorRequired(error),
+  );
+  assert.equal(api.getStoredSession(), null);
+  await api.login("user@example.com", "password1", " 123 456 ");
+  assert.equal(bodies.length, 2);
+  assert.equal("totp_code" in bodies[0], false);
+  assert.equal(bodies[1].totp_code, "123 456");
+  assert.equal(api.getStoredSession().access_token, fresh.access_token);
+  assert.equal(api.isTwoFactorRequired(new Error("x")), false);
+});

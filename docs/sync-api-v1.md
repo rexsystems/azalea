@@ -28,8 +28,14 @@ Returns session (same shape as login).
 ### `POST /v1/auth/login`
 
 ```json
-{ "email": "...", "password": "..." }
+{ "email": "...", "password": "...", "totp_code": "123456" }
 ```
+
+`totp_code` is only needed for accounts with two-factor sign-in on. Without it
+such an account gets `401` with `{"error": "two_factor_required"}`; send the
+same request again with the 6-digit code from the authenticator app or one of
+the account's recovery codes. A wrong code is `401 unauthorized`. Each app
+code works once (no replays), and each recovery code works once.
 
 Response:
 
@@ -129,9 +135,26 @@ Deletes vault row for the user (account may remain).
   "plan": "team",
   "plan_name": "Team",
   "vault_bytes": 12345,
-  "vault_limit_bytes": 262144
+  "vault_limit_bytes": 262144,
+  "two_factor_enabled": false
 }
 ```
+
+### Two-factor sign-in (Bearer required)
+
+TOTP (RFC 6238: SHA-1, 6 digits, 30 s, one step of drift accepted) with ten
+single-use recovery codes, stored hashed.
+
+| Request | Body | Response |
+|---|---|---|
+| `GET /v1/account/2fa` | | `{ "enabled": true, "recovery_codes_left": 9 }` |
+| `POST /v1/account/2fa/setup` | `{ "password" }` | `{ "secret", "otpauth_uri", "qr_svg" }`; sign-in is unchanged until `enable` |
+| `POST /v1/account/2fa/enable` | `{ "code" }` (from the app) | `{ "enabled": true, "recovery_codes": [10 codes] }`, shown once |
+| `POST /v1/account/2fa/disable` | `{ "password", "code" }` | `{ "enabled": false }` |
+| `POST /v1/account/2fa/recovery-codes` | `{ "password", "code" }` | `{ "recovery_codes": [...] }`, replacing the old ones |
+
+`code` may be an app code or a recovery code wherever both are accepted.
+`setup` returns `409` when 2FA is already on.
 
 ## Setup (first boot)
 
@@ -198,6 +221,9 @@ POST accepts any existing plan ID (defaults to `free`) and an optional individua
 quota. Administrators can create users when public signup is disabled.
 
 PATCH accepts `disabled`, `role`, `plan`, `password` and `quota_override_bytes`.
+`{ "reset_two_factor": true }` turns off the user's two-factor sign-in (lost
+phone and recovery codes) and signs them out everywhere. User rows include
+`two_factor_enabled`.
 Use `{ "reset_quota": true }` to remove an override and follow the current plan.
 Omitting quota fields preserves the override, including when changing plans.
 Sending a quota and `reset_quota: true` together returns `400`. The last active
