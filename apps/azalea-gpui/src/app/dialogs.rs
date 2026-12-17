@@ -101,7 +101,8 @@ fn render_prompt(
     let default = prompt.default_value.clone();
     let placeholder = prompt.placeholder.clone().unwrap_or_default();
     let password = prompt.password;
-    let input = keyed_input("prompt-input", window, cx, move |s| {
+    let input_id = ("prompt-input", state.pages.prompt_seq);
+    let input = keyed_input(input_id, window, cx, move |s| {
         let s = s.placeholder(placeholder).default_value(default);
         if password {
             s.masked(true)

@@ -27,6 +27,8 @@ pub enum NavPage {
 #[derive(Default)]
 pub struct Pages {
     pub prompt_opened: bool,
+    /// Bumped for every prompt; keys the prompt's input.
+    pub prompt_seq: usize,
     pub drawer_opened: bool,
     pub batch_opened: bool,
     pub auth_prompt_changed: bool,

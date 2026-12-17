@@ -137,31 +137,81 @@ impl AppState {
         cx.notify();
     }
 
-    /// handleExportBackup
-    pub fn handle_export_backup(&mut self, cx: &mut Context<Self>) {
-        self.confirm(
-            Confirm::new(
-                "Export an unencrypted backup?",
-                "The file contains your private keys and host passwords in plain text. Anyone who can read it can log in to your servers. Keep it on an encrypted drive or delete it after restoring.",
-            )
-            .confirm_label("Export"),
-            |this, _, cx| this.run_export_backup(cx),
+    /// Export a backup sealed with a passphrase: asks for it twice, then
+    /// saves an `azalea-backup-encrypted` file.
+    pub fn handle_export_backup_encrypted(&mut self, cx: &mut Context<Self>) {
+        let min = api::MIN_BACKUP_PASSPHRASE_CHARS;
+        self.prompt(
+            crate::app::PendingPrompt::new("Encrypt the backup", move |pass, this, _, cx| {
+                if pass.chars().count() < min {
+                    this.set_status(
+                        format!("Use a passphrase of at least {min} characters."),
+                        cx,
+                    );
+                    return;
+                }
+                this.prompt(
+                    crate::app::PendingPrompt::new(
+                        "Repeat the passphrase",
+                        move |again, this, _, cx| {
+                            if again != pass {
+                                this.set_status("The passphrases do not match.", cx);
+                                return;
+                            }
+                            this.run_export_backup(Some(again), cx);
+                        },
+                    )
+                    .message("Type it again to make sure there is no typo.")
+                    .placeholder("Passphrase")
+                    .confirm_label("Export")
+                    .password(),
+                    cx,
+                );
+            })
+            .message(format!(
+                "At least {min} characters. Azalea cannot recover the backup without it."
+            ))
+            .placeholder("Passphrase")
+            .confirm_label("Next")
+            .password(),
             cx,
         );
     }
 
-    fn run_export_backup(&mut self, cx: &mut Context<Self>) {
+    /// handleExportBackup: the plain JSON export, after a warning.
+    pub fn handle_export_backup(&mut self, cx: &mut Context<Self>) {
+        self.confirm(
+            Confirm::new(
+                "Export an unencrypted backup?",
+                "The file contains your private keys and host passwords in plain text. Anyone who can read it can log in to your servers. Prefer an encrypted backup unless another tool has to read the file.",
+            )
+            .confirm_label("Export unencrypted"),
+            |this, _, cx| this.run_export_backup(None, cx),
+            cx,
+        );
+    }
+
+    fn run_export_backup(&mut self, passphrase: Option<String>, cx: &mut Context<Self>) {
         self.backup_busy = true;
         cx.notify();
         let core = bridge::core(cx);
         let settings = crate::settings_export::collect_app_settings(cx);
+        let encrypted = passphrase.is_some();
         cx.spawn(async move |this, cx| {
             let result = bridge::run(async move {
-                let json = api::export_backup(&core, Some(settings))?;
+                let json = match passphrase {
+                    Some(pass) => api::export_backup_encrypted(&core, Some(settings), &pass)?,
+                    None => api::export_backup(&core, Some(settings))?,
+                };
                 let stamp = chrono::Utc::now().format("%Y-%m-%d");
+                let name = if encrypted {
+                    format!("azalea-backup-{stamp}.encrypted.json")
+                } else {
+                    format!("azalea-backup-{stamp}.json")
+                };
                 api::save_text_file(
                     &core,
-                    format!("azalea-backup-{stamp}.json"),
+                    name,
                     vec![api::filter("Azalea Backup", &["json"])],
                     json,
                 )
@@ -170,6 +220,7 @@ impl AppState {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
+                    Ok(Some(_)) if encrypted => this.set_status("Encrypted backup saved", cx),
                     Ok(Some(_)) => this.set_status("Backup saved", cx),
                     Ok(None) => {}
                     Err(err) => this.set_status(err, cx),
@@ -220,51 +271,95 @@ impl AppState {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match picked {
-                    Ok(Some(file)) => {
-                        let data = file.contents;
-                        let is_backup = data.contains("\"format\": \"azalea-backup\"")
-                            || data.contains("\"format\":\"azalea-backup\"");
-                        let result = if is_backup {
-                            api::import_backup(&core, data, replace).map(|r| {
-                                (
-                                    r.hosts_imported,
-                                    r.keys_imported,
-                                    r.groups_imported,
-                                    r.settings,
-                                )
-                            })
-                        } else {
-                            api::import_data_file(&core, data, replace).map(|r| {
-                                (r.hosts_imported, r.keys_imported, r.groups_imported, None)
-                            })
-                        };
-                        match result {
-                            Ok((hosts, keys, groups, settings)) => {
-                                this.refresh_hosts(cx);
-                                this.refresh_groups(cx);
-                                this.refresh_keys(cx);
-                                if is_backup {
-                                    crate::settings_export::apply_imported_settings(
-                                        settings.as_ref(),
-                                        cx,
-                                    );
-                                }
-                                this.set_status(
-                                    format!("Imported {hosts} hosts, {keys} keys, {groups} groups"),
-                                    cx,
-                                );
-                            }
-                            Err(err) => this.set_status(err, cx),
-                        }
+                    Ok(Some(file)) if api::is_encrypted_backup(&file.contents) => {
+                        this.backup_busy = false;
+                        this.ask_backup_passphrase(file.contents, replace, cx);
                     }
-                    Ok(None) => {}
-                    Err(err) => this.set_status(err, cx),
+                    Ok(Some(file)) => {
+                        this.import_picked_data(file.contents, replace, cx);
+                        this.backup_busy = false;
+                    }
+                    Ok(None) => this.backup_busy = false,
+                    Err(err) => {
+                        this.set_status(err, cx);
+                        this.backup_busy = false;
+                    }
                 }
-                this.backup_busy = false;
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Asks for the passphrase of an encrypted backup, opens it off the UI
+    /// thread (Argon2 takes a moment), then imports the plain backup.
+    fn ask_backup_passphrase(&mut self, sealed: String, replace: bool, cx: &mut Context<Self>) {
+        self.prompt(
+            crate::app::PendingPrompt::new("Encrypted backup", move |pass, this, _, cx| {
+                this.backup_busy = true;
+                cx.notify();
+                let sealed = sealed.clone();
+                cx.spawn(async move |this, cx| {
+                    let opened = bridge::run({
+                        let sealed = sealed.clone();
+                        async move { api::decrypt_backup_json(&sealed, &pass) }
+                    })
+                    .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.backup_busy = false;
+                        match opened {
+                            Ok(plain) => this.import_picked_data(plain, replace, cx),
+                            Err(err) => {
+                                this.set_status(err, cx);
+                                // Ask again, so a typo does not mean picking the file again.
+                                this.ask_backup_passphrase(sealed, replace, cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            })
+            .message("Enter the passphrase this backup was exported with.")
+            .placeholder("Passphrase")
+            .confirm_label("Import")
+            .password(),
+            cx,
+        );
+    }
+
+    fn import_picked_data(&mut self, data: String, replace: bool, cx: &mut Context<Self>) {
+        let core = bridge::core(cx);
+        let is_backup = data.contains("\"format\": \"azalea-backup\"")
+            || data.contains("\"format\":\"azalea-backup\"");
+        let result = if is_backup {
+            api::import_backup(&core, data, replace).map(|r| {
+                (
+                    r.hosts_imported,
+                    r.keys_imported,
+                    r.groups_imported,
+                    r.settings,
+                )
+            })
+        } else {
+            api::import_data_file(&core, data, replace)
+                .map(|r| (r.hosts_imported, r.keys_imported, r.groups_imported, None))
+        };
+        match result {
+            Ok((hosts, keys, groups, settings)) => {
+                self.refresh_hosts(cx);
+                self.refresh_groups(cx);
+                self.refresh_keys(cx);
+                if is_backup {
+                    crate::settings_export::apply_imported_settings(settings.as_ref(), cx);
+                }
+                self.set_status(
+                    format!("Imported {hosts} hosts, {keys} keys, {groups} groups"),
+                    cx,
+                );
+            }
+            Err(err) => self.set_status(err, cx),
+        }
     }
 
     fn settings_save_batch_minutes(&mut self, cx: &mut Context<Self>) {
@@ -1679,12 +1774,24 @@ fn backup(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> Any
         .flex()
         .flex_col()
         .gap_2()
+        .child({
+            let view = view.clone();
+            button("settings-export-backup-encrypted")
+                .w_full()
+                .disabled(busy)
+                .icon(IconName::Lock, 16.)
+                .label("Export encrypted backup")
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.handle_export_backup_encrypted(cx))
+                })
+        })
         .child(
             button("settings-export-backup")
+                .secondary()
                 .w_full()
                 .disabled(busy)
                 .icon(IconName::Download, 16.)
-                .label("Export Azalea backup")
+                .label("Export unencrypted")
                 .on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| this.handle_export_backup(cx))
                 }),
@@ -1698,7 +1805,7 @@ fn backup(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> Any
     div()
         .child(panel_header(
             "Backup & restore",
-            "Exports hosts, keys, passwords, groups, and settings as an unencrypted archive. Store it somewhere safe.",
+            "Exports hosts, keys, passwords, groups, and settings. An encrypted backup needs its passphrase to restore; an unencrypted one can be read by anyone who gets the file.",
             cx,
         ))
         .child(setting_row("Local backup", None, content, ctx.last(), cx))

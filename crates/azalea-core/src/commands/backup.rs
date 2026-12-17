@@ -171,11 +171,183 @@ fn enforce_import_size(data: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Passphrase-protected backups
+//
+// The plain backup JSON is sealed with AES-256-GCM under a key derived from
+// the passphrase with Argon2id, and wrapped in a small JSON envelope:
+//
+//   { "format": "azalea-backup-encrypted", "version": 1, "kdf": "argon2id",
+//     "kdf_params": { "m_kib": 65536, "t": 3, "p": 1 }, "kdf_salt": "<b64>",
+//     "exported_at": 1734400000, "ciphertext": "<b64 V2 blob>" }
+//
+// The format, version, KDF parameters and salt are bound into the AEAD tag,
+// so none of them can be swapped without the decrypt failing. The KDF
+// parameters are stored so that a future change of the defaults still opens
+// old files; on read they are bounded so a crafted file cannot make the app
+// allocate gigabytes.
+// ---------------------------------------------------------------------------
+
+pub const ENCRYPTED_BACKUP_FORMAT: &str = "azalea-backup-encrypted";
+const ENCRYPTED_BACKUP_VERSION: i64 = 1;
+/// Shortest passphrase the app accepts for a new encrypted backup.
+pub const MIN_BACKUP_PASSPHRASE_CHARS: usize = 8;
+const ENCRYPTED_NEEDS_PASSPHRASE: &str =
+    "This backup is encrypted. Enter its passphrase to import it.";
+
+const KDF_M_KIB: u32 = 64 * 1024;
+const KDF_T: u32 = 3;
+const KDF_P: u32 = 1;
+const KDF_MAX_M_KIB: u32 = 1024 * 1024; // 1 GiB
+const KDF_MAX_T: u32 = 16;
+const KDF_MAX_P: u32 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupKdfParams {
+    pub m_kib: u32,
+    pub t: u32,
+    pub p: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct EncryptedBackup {
+    format: String,
+    version: i64,
+    kdf: String,
+    kdf_params: BackupKdfParams,
+    kdf_salt: String,
+    exported_at: i64,
+    ciphertext: String,
+}
+
+fn encrypted_backup_aad(version: i64, params: &BackupKdfParams, salt: &str) -> Vec<u8> {
+    format!(
+        "{ENCRYPTED_BACKUP_FORMAT}|v{version}|argon2id|m={},t={},p={}|{salt}",
+        params.m_kib, params.t, params.p
+    )
+    .into_bytes()
+}
+
+fn derive_backup_key(
+    passphrase: &str,
+    salt_b64: &str,
+    params: &BackupKdfParams,
+) -> Result<crate::sync::crypto::VaultKey, String> {
+    use argon2::{Algorithm, Argon2, Params, Version};
+    use base64::Engine;
+
+    if params.m_kib > KDF_MAX_M_KIB
+        || params.t == 0
+        || params.t > KDF_MAX_T
+        || params.p == 0
+        || params.p > KDF_MAX_P
+    {
+        return Err("This backup uses key settings Azalea does not accept.".to_string());
+    }
+    let salt = base64::engine::general_purpose::STANDARD
+        .decode(salt_b64.trim())
+        .map_err(|_| "The backup file is damaged (bad salt).".to_string())?;
+    if salt.len() < 16 {
+        return Err("The backup file is damaged (bad salt).".to_string());
+    }
+    let argon_params = Params::new(
+        params.m_kib,
+        params.t,
+        params.p,
+        Some(crate::sync::crypto::KEY_LEN),
+    )
+    .map_err(|_| "This backup uses key settings Azalea does not accept.".to_string())?;
+    let mut key = [0u8; crate::sync::crypto::KEY_LEN];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
+        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+        .map_err(|err| format!("Key derivation failed: {err}"))?;
+    Ok(key)
+}
+
+/// True when `data` is a passphrase-protected Azalea backup.
+pub fn is_encrypted_backup(data: &str) -> bool {
+    // Cheap check first so large plain files are not parsed twice.
+    if !data.contains(ENCRYPTED_BACKUP_FORMAT) {
+        return false;
+    }
+    serde_json::from_str::<Value>(data)
+        .ok()
+        .and_then(|v| v.get("format").and_then(Value::as_str).map(str::to_owned))
+        .is_some_and(|f| f == ENCRYPTED_BACKUP_FORMAT)
+}
+
+/// Seals a plain backup JSON document with a passphrase.
+pub fn encrypt_backup_json(json: &str, passphrase: &str) -> Result<String, String> {
+    if passphrase.chars().count() < MIN_BACKUP_PASSPHRASE_CHARS {
+        return Err(format!(
+            "Use a passphrase of at least {MIN_BACKUP_PASSPHRASE_CHARS} characters."
+        ));
+    }
+    let params = BackupKdfParams {
+        m_kib: KDF_M_KIB,
+        t: KDF_T,
+        p: KDF_P,
+    };
+    let salt = crate::sync::crypto::generate_salt();
+    let key = derive_backup_key(passphrase, &salt, &params)?;
+    let aad = encrypted_backup_aad(ENCRYPTED_BACKUP_VERSION, &params, &salt);
+    let ciphertext = crate::sync::crypto::encrypt_with_aad(&key, json.as_bytes(), &aad)
+        .map_err(|err| err.to_string())?;
+    let envelope = EncryptedBackup {
+        format: ENCRYPTED_BACKUP_FORMAT.to_string(),
+        version: ENCRYPTED_BACKUP_VERSION,
+        kdf: "argon2id".to_string(),
+        kdf_params: params,
+        kdf_salt: salt,
+        exported_at: chrono::Utc::now().timestamp(),
+        ciphertext,
+    };
+    serde_json::to_string_pretty(&envelope).map_err(|err| err.to_string())
+}
+
+/// Opens a passphrase-protected backup and returns the plain backup JSON.
+pub fn decrypt_backup_json(data: &str, passphrase: &str) -> Result<String, String> {
+    enforce_import_size(data)?;
+    let envelope: EncryptedBackup = serde_json::from_str(data)
+        .map_err(|_| "The encrypted backup file is damaged.".to_string())?;
+    if envelope.format != ENCRYPTED_BACKUP_FORMAT {
+        return Err("Not an encrypted Azalea backup.".to_string());
+    }
+    if envelope.version != ENCRYPTED_BACKUP_VERSION {
+        return Err(format!(
+            "This encrypted backup (version {}) was made by a newer Azalea. Update the app and try again.",
+            envelope.version
+        ));
+    }
+    if envelope.kdf != "argon2id" {
+        return Err(format!("Unsupported key derivation '{}'.", envelope.kdf));
+    }
+    let key = derive_backup_key(passphrase, &envelope.kdf_salt, &envelope.kdf_params)?;
+    let aad = encrypted_backup_aad(envelope.version, &envelope.kdf_params, &envelope.kdf_salt);
+    let plain = crate::sync::crypto::decrypt_with_aad(&key, &envelope.ciphertext, &aad)
+        .map_err(|_| "Wrong passphrase, or the backup file is damaged.".to_string())?;
+    String::from_utf8(plain).map_err(|_| "The backup file is damaged.".to_string())
+}
+
+/// exportBackup with a passphrase: the same contents as `export_backup`,
+/// sealed so the file is useless without the passphrase.
+pub fn export_backup_encrypted(
+    db: crate::host::State<'_, SharedDatabase>,
+    settings: Option<Value>,
+    passphrase: &str,
+) -> Result<String, String> {
+    let json = export_backup(db, settings)?;
+    encrypt_backup_json(&json, passphrase)
+}
+
 pub fn import_backup(
     db: crate::host::State<'_, SharedDatabase>,
     input: ImportBackupInput,
 ) -> Result<ImportBackupResult, String> {
     enforce_import_size(&input.data)?;
+    if is_encrypted_backup(&input.data) {
+        return Err(ENCRYPTED_NEEDS_PASSPHRASE.to_string());
+    }
 
     let backup: AzaleaBackup = serde_json::from_str(&input.data)
         .map_err(|_| "Unrecognized backup format. Expected an Azalea backup file.".to_string())?;
@@ -193,6 +365,9 @@ pub fn import_data_file(
     replace: bool,
 ) -> Result<ImportResult, String> {
     enforce_import_size(&data)?;
+    if is_encrypted_backup(&data) {
+        return Err(ENCRYPTED_NEEDS_PASSPHRASE.to_string());
+    }
 
     if let Ok(backup) = serde_json::from_str::<AzaleaBackup>(&data) {
         if backup.format == BACKUP_FORMAT {
@@ -639,4 +814,69 @@ fn pick_i64(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<i64> 
         v.as_i64()
             .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
     })
+}
+
+#[cfg(test)]
+mod encrypted_backup_tests {
+    use super::*;
+
+    const PLAIN: &str = r#"{"format":"azalea-backup","version":1,"exported_at":1,"groups":[],"hosts":[],"keys":[]}"#;
+
+    #[test]
+    fn round_trip() {
+        let sealed = encrypt_backup_json(PLAIN, "correct horse").unwrap();
+        assert!(is_encrypted_backup(&sealed));
+        assert!(!sealed.contains("azalea-backup\""));
+        assert_eq!(
+            decrypt_backup_json(&sealed, "correct horse").unwrap(),
+            PLAIN
+        );
+    }
+
+    #[test]
+    fn wrong_passphrase_fails() {
+        let sealed = encrypt_backup_json(PLAIN, "correct horse").unwrap();
+        let err = decrypt_backup_json(&sealed, "wrong horse!").unwrap_err();
+        assert!(err.contains("Wrong passphrase"), "{err}");
+    }
+
+    #[test]
+    fn short_passphrase_is_refused() {
+        assert!(encrypt_backup_json(PLAIN, "short").is_err());
+    }
+
+    #[test]
+    fn tampered_params_fail() {
+        let sealed = encrypt_backup_json(PLAIN, "correct horse").unwrap();
+        let mut v: Value = serde_json::from_str(&sealed).unwrap();
+        v["kdf_params"]["t"] = Value::from(2);
+        let err = decrypt_backup_json(&v.to_string(), "correct horse").unwrap_err();
+        assert!(err.contains("Wrong passphrase"), "{err}");
+    }
+
+    #[test]
+    fn huge_kdf_memory_is_refused_before_hashing() {
+        let sealed = encrypt_backup_json(PLAIN, "correct horse").unwrap();
+        let mut v: Value = serde_json::from_str(&sealed).unwrap();
+        v["kdf_params"]["m_kib"] = Value::from(u32::MAX);
+        let err = decrypt_backup_json(&v.to_string(), "correct horse").unwrap_err();
+        assert!(err.contains("does not accept"), "{err}");
+    }
+
+    #[test]
+    fn newer_version_says_update() {
+        let sealed = encrypt_backup_json(PLAIN, "correct horse").unwrap();
+        let mut v: Value = serde_json::from_str(&sealed).unwrap();
+        v["version"] = Value::from(9);
+        let err = decrypt_backup_json(&v.to_string(), "correct horse").unwrap_err();
+        assert!(err.contains("newer Azalea"), "{err}");
+    }
+
+    #[test]
+    fn plain_backup_is_not_encrypted() {
+        assert!(!is_encrypted_backup(PLAIN));
+        assert!(!is_encrypted_backup(
+            "Host foo\n  HostName azalea-backup-encrypted"
+        ));
+    }
 }

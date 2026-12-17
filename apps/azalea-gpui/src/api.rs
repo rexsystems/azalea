@@ -414,10 +414,20 @@ pub async fn save_text_file(
 
 // ---------- backup ----------
 
-pub use c::backup::{ImportBackupResult, ImportResult};
+pub use c::backup::{
+    decrypt_backup_json, is_encrypted_backup, ImportBackupResult, ImportResult,
+    MIN_BACKUP_PASSPHRASE_CHARS,
+};
 
 pub fn export_backup(app: &AppHandle, settings: Option<serde_json::Value>) -> R<String> {
     c::backup::export_backup(db(app), settings)
+}
+pub fn export_backup_encrypted(
+    app: &AppHandle,
+    settings: Option<serde_json::Value>,
+    passphrase: &str,
+) -> R<String> {
+    c::backup::export_backup_encrypted(db(app), settings, passphrase)
 }
 pub fn import_backup(app: &AppHandle, data: String, replace: bool) -> R<ImportBackupResult> {
     let input = serde_json::from_value(serde_json::json!({ "data": data, "replace": replace }))

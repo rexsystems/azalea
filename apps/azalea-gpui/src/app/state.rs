@@ -72,6 +72,11 @@ impl PendingPrompt {
         self.confirm_label = Some(l.into());
         self
     }
+    /// Mask the typed text, for passphrases.
+    pub fn password(mut self) -> Self {
+        self.password = true;
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -537,6 +542,9 @@ impl AppState {
     pub fn prompt(&mut self, prompt: PendingPrompt, cx: &mut Context<Self>) {
         self.pending_prompt = Some(prompt);
         self.pages.prompt_opened = true;
+        // A new input for every prompt, so one prompt opened from another's
+        // confirm handler never shows the text typed into the first.
+        self.pages.prompt_seq = self.pages.prompt_seq.wrapping_add(1);
         cx.notify();
     }
 

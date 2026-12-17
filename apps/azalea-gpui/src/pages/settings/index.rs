@@ -187,7 +187,7 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "Export hosts, keys and settings to a file.",
         Tab::Backup,
         Some("Local backup"),
-        "backup export archive save restore",
+        "backup export archive save restore encrypted passphrase",
     ),
     e(
         "Diagnostics",
