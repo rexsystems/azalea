@@ -128,9 +128,12 @@ impl AppState {
         .detach();
     }
 
-    fn tmux_act(&mut self, name: String, kind: &'static str, cx: &mut Context<Self>) {
-        let sid = self.pages.popovers.tmux.sid.clone();
-        self.pages.popovers.tmux.busy = Some(name.clone());
+    /// `sid` is the session the row was shown for: the active tab can change
+    /// while the confirmation is open.
+    fn tmux_act(&mut self, sid: String, name: String, kind: &'static str, cx: &mut Context<Self>) {
+        if self.pages.popovers.tmux.sid == sid {
+            self.pages.popovers.tmux.busy = Some(name.clone());
+        }
         cx.notify();
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
@@ -143,6 +146,9 @@ impl AppState {
             })
             .await;
             let _ = this.update(cx, |this, cx| {
+                if this.pages.popovers.tmux.sid != sid {
+                    return;
+                }
                 if let Err(e) = result {
                     this.pages.popovers.tmux.error = Some(e);
                 }
@@ -323,6 +329,7 @@ impl AppState {
                         parts.join(" · ")
                     };
                     let (n1, n2, n3, n4) = (s.name.clone(), s.name.clone(), s.name.clone(), s.name.clone());
+                    let (sid3, sid4) = (tab.id.clone(), tab.id.clone());
                     let action = |id: String, tip: &'static str, name: IconName| {
                         div()
                             .id(ElementId::Name(id.into()))
@@ -394,7 +401,7 @@ impl AppState {
                                     action(format!("tmux-detach-{}", s.name), "Detach everyone (it keeps running)", IconName::LogOut)
                                         .text_color(t.text_muted)
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.tmux_act(n3.clone(), "detach", cx)
+                                            this.tmux_act(sid3.clone(), n3.clone(), "detach", cx)
                                         })),
                                 )
                             })
@@ -402,7 +409,7 @@ impl AppState {
                                 action(format!("tmux-kill-{}", s.name), "End session (stops what runs in it)", IconName::Trash2)
                                     .text_color(t.danger)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        let name = n4.clone();
+                                        let (sid, name) = (sid4.clone(), n4.clone());
                                         this.confirm(
                                             crate::ui::overlay::Confirm::new(
                                                 "End tmux session?",
@@ -410,7 +417,7 @@ impl AppState {
                                             )
                                             .confirm_label("End session")
                                             .danger(),
-                                            move |this, _, cx| this.tmux_act(name.clone(), "kill", cx),
+                                            move |this, _, cx| this.tmux_act(sid.clone(), name.clone(), "kill", cx),
                                             cx,
                                         );
                                     })),
