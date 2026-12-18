@@ -178,8 +178,9 @@ impl AppState {
         } else {
             String::new()
         };
+        let x11 = if host.options.forward_x11 { " -X" } else { "" };
         cx.write_to_clipboard(ClipboardItem::new_string(format!(
-            "ssh{port} {}@{}",
+            "ssh{x11}{port} {}@{}",
             host.username, host.hostname
         )));
     }

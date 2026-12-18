@@ -118,7 +118,10 @@ impl AppState {
                     self.default_group_id.clone(),
                     None,
                     String::new(),
-                    HostOptions::default(),
+                    HostOptions {
+                        forward_x11: init.forward_x11.unwrap_or(false),
+                        ..HostOptions::default()
+                    },
                 )
             }
         };
@@ -751,6 +754,22 @@ impl AppState {
                     "Marks the host and its terminal tabs, for example red for production.",
                 )),
         );
+        if current_color.is_some() {
+            let v = view.clone();
+            let on = f.options.color_session != Some(false);
+            body = body.child(
+                checkbox("drawer-color-session", "Color the terminal too", on)
+                    .description("Frame and tint the terminal in this color while connected.")
+                    .on_change(move |on, _, cx| {
+                        let _ = v.update(cx, |this, cx| {
+                            if let Some(f) = this.host_form.as_mut() {
+                                f.options.color_session = (!on).then_some(false);
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
 
         // Tags
         let tags = f.options.tags.clone();

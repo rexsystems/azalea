@@ -165,6 +165,8 @@ pub struct TerminalView {
     /// Shows a recording: the grid keeps the recording's size and nothing
     /// goes to a backend.
     pub playback: bool,
+    /// The host's label color, framing and tinting this terminal.
+    pub session_color: Option<Hsla>,
     bootstrapped: bool,
     sized: bool,
     pending_focus: bool,
@@ -272,6 +274,18 @@ fn short_error(e: &str) -> String {
     } else {
         line.to_string()
     }
+}
+
+/// The terminal background with a little of the host's color in it.
+pub(crate) fn tinted(bg: Hsla, color: Hsla) -> Hsla {
+    let (a, b) = (gpui::Rgba::from(bg), gpui::Rgba::from(color));
+    let k = 0.09;
+    Hsla::from(gpui::Rgba {
+        r: a.r + (b.r - a.r) * k,
+        g: a.g + (b.g - a.g) * k,
+        b: a.b + (b.b - a.b) * k,
+        a: 1.,
+    })
 }
 
 fn xterm_256(index: u8) -> Hsla {
@@ -487,6 +501,7 @@ impl TerminalView {
             active: false,
             bootstrap_local,
             playback: false,
+            session_color: None,
             bootstrapped: false,
             sized: false,
             pending_focus: false,
@@ -1718,7 +1733,10 @@ fn paint_grid(
     cx: &mut App,
 ) {
     let this = view.read(cx);
-    let colors = Colors::new(&this.shared.theme, cx);
+    let mut colors = Colors::new(&this.shared.theme, cx);
+    if let Some(c) = this.session_color {
+        colors.bg = tinted(colors.bg, c);
+    }
     let focused = this.focus.is_focused(window);
     let blink_on = this.blink_on;
     let hovered_link = this.hovered_link.clone();
@@ -2422,7 +2440,15 @@ impl Render for TerminalView {
                             .size_full()
                             .items_start()
                             .overflow_hidden()
-                            .bg(t.terminal_bg)
+                            .bg(match self.session_color {
+                                Some(c) => tinted(t.terminal_bg, c),
+                                None => t.terminal_bg,
+                            })
+                            // A frame in the host's color: you always see
+                            // which server this is.
+                            .when_some(self.session_color, |d, c| {
+                                d.border_2().border_color(c.opacity(0.85))
+                            })
                             .child(grid),
                     )
                     .children(search)

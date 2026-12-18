@@ -388,6 +388,7 @@ impl AppState {
             Err(err) => self.set_status(format!("Could not load hosts: {err}"), cx),
         }
         self.hosts_loading = false;
+        self.sync_session_colors(cx);
         cx.notify();
     }
 

@@ -152,6 +152,10 @@ pub struct HostOptions {
     pub tags: Vec<String>,
     /// One of the fixed label colors, used to tell environments apart.
     pub color: Option<String>,
+    /// Off keeps the terminal plain even with a label color; on (the
+    /// default) frames and tints the terminal in it while you're connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_session: Option<bool>,
 }
 
 impl HostOptions {

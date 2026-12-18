@@ -24,6 +24,8 @@ pub struct HostFormInitial {
     pub hostname: Option<String>,
     pub port: Option<i64>,
     pub username: Option<String>,
+    /// From `ssh -X` / `-Y` (on) or `-x` (off).
+    pub forward_x11: Option<bool>,
 }
 
 /// Short connection label for host cards - never show a full IP.
@@ -103,14 +105,65 @@ fn shorten_host_for_card(hostname: &str) -> String {
     format!("{}…", host.chars().take(16).collect::<String>())
 }
 
+/// `user@host:port`, or a whole ssh command line as you'd type it:
+/// `ssh -X -p 2222 user@host`, `ssh -l admin -x host`, `ssh://user@host:22`.
 pub fn parse_quick_connect(input: &str) -> HostFormInitial {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return HostFormInitial::default();
     }
-    let mut username = "root".to_string();
+    let mut words = trimmed.split_whitespace().peekable();
+    if words.peek() == Some(&"ssh") {
+        words.next();
+    }
+    let mut destination: Option<String> = None;
+    let mut flag_port: Option<i64> = None;
+    let mut flag_user: Option<String> = None;
+    let mut forward_x11: Option<bool> = None;
+    // ssh options that take a value.
+    const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
+    while let Some(word) = words.next() {
+        let Some(flags) = word.strip_prefix('-').filter(|f| !f.is_empty()) else {
+            if destination.is_none() {
+                destination = Some(word.to_string());
+            }
+            continue;
+        };
+        for (i, c) in flags.char_indices() {
+            match c {
+                'X' | 'Y' => forward_x11 = Some(true),
+                'x' => forward_x11 = Some(false),
+                c if WITH_VALUE.contains(c) => {
+                    // The value is the rest of this word, or the next word.
+                    let rest = &flags[i + c.len_utf8()..];
+                    let value = if rest.is_empty() {
+                        words.next().map(str::to_string)
+                    } else {
+                        Some(rest.to_string())
+                    };
+                    match (c, value) {
+                        ('p', Some(v)) => flag_port = v.parse().ok(),
+                        ('l', Some(v)) => flag_user = Some(v),
+                        _ => {}
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    let Some(destination) = destination else {
+        return HostFormInitial::default();
+    };
+    let destination = destination
+        .strip_prefix("ssh://")
+        .unwrap_or(&destination)
+        .trim_end_matches('/')
+        .to_string();
+    let trimmed = destination.as_str();
+    let mut username = flag_user.clone().unwrap_or_else(|| "root".to_string());
     let mut hostname = trimmed.to_string();
-    let mut port = 22;
+    let mut port = flag_port.unwrap_or(22);
     if let Some(at) = trimmed.find('@') {
         if at > 0 {
             username = trimmed[..at].to_string();
@@ -128,17 +181,23 @@ pub fn parse_quick_connect(input: &str) -> HostFormInitial {
             }
         }
     }
-    let name = hostname
-        .split('.')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&hostname)
-        .to_string();
+    // An IP address keeps all of it; a name its first part.
+    let name = if hostname.parse::<std::net::IpAddr>().is_ok() {
+        hostname.clone()
+    } else {
+        hostname
+            .split('.')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&hostname)
+            .to_string()
+    };
     HostFormInitial {
         username: Some(username),
         hostname: Some(hostname),
         port: Some(port),
         name: Some(name),
+        forward_x11,
     }
 }
 
@@ -377,4 +436,41 @@ pub fn b64_decode(data: &str) -> Vec<u8> {
     base64::engine::general_purpose::STANDARD
         .decode(data)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod quick_connect_tests {
+    use super::parse_quick_connect;
+
+    #[test]
+    fn plain_destinations() {
+        let p = parse_quick_connect("admin@web1.example.com:2222");
+        assert_eq!(p.username.as_deref(), Some("admin"));
+        assert_eq!(p.hostname.as_deref(), Some("web1.example.com"));
+        assert_eq!(p.port, Some(2222));
+        assert_eq!(p.name.as_deref(), Some("web1"));
+        assert_eq!(p.forward_x11, None);
+        let p = parse_quick_connect("10.0.0.5");
+        assert_eq!(p.username.as_deref(), Some("root"));
+        assert_eq!(p.name.as_deref(), Some("10.0.0.5"));
+        assert_eq!(p.port, Some(22));
+    }
+
+    #[test]
+    fn ssh_command_lines() {
+        let p = parse_quick_connect("ssh -X -p 2200 alex@box");
+        assert_eq!(p.forward_x11, Some(true));
+        assert_eq!(p.port, Some(2200));
+        assert_eq!(p.username.as_deref(), Some("alex"));
+        assert_eq!(p.hostname.as_deref(), Some("box"));
+        let p = parse_quick_connect("ssh -x -l admin -i ~/.ssh/id host.lan");
+        assert_eq!(p.forward_x11, Some(false));
+        assert_eq!(p.username.as_deref(), Some("admin"));
+        assert_eq!(p.hostname.as_deref(), Some("host.lan"));
+        let p = parse_quick_connect("ssh -YC -p2022 me@srv");
+        assert_eq!((p.forward_x11, p.port), (Some(true), Some(2022)));
+        let p = parse_quick_connect("ssh://me@srv:2022/");
+        assert_eq!((p.hostname.as_deref(), p.port), (Some("srv"), Some(2022)));
+        assert_eq!(parse_quick_connect("ssh -X").hostname, None);
+    }
 }

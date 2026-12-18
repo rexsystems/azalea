@@ -478,6 +478,35 @@ pub fn feed_replay(id: &str, bytes: &[u8]) {
 // ---------- AppState hooks ----------
 
 impl AppState {
+    /// The label color a tab's terminal wears, if its host has one and
+    /// didn't turn it off.
+    pub fn session_color_for(&self, tab_id: &str, cx: &App) -> Option<gpui::Hsla> {
+        let tab = self.tabs.iter().find(|t| t.id == tab_id)?;
+        let host = self.hosts.iter().find(|h| h.id == tab.host_id)?;
+        if host.options.color_session == Some(false) {
+            return None;
+        }
+        crate::components::host_status::host_color(host, cx)
+    }
+
+    /// After hosts change (a color picked, turned off): every open terminal.
+    pub fn sync_session_colors(&mut self, cx: &mut Context<Self>) {
+        let views: Vec<(String, Entity<TerminalView>)> = self
+            .terminal_views
+            .iter()
+            .map(|(id, v)| (id.clone(), v.clone()))
+            .collect();
+        for (id, view) in views {
+            let color = self.session_color_for(&id, cx);
+            view.update(cx, |v, cx| {
+                if v.session_color != color {
+                    v.session_color = color;
+                    cx.notify();
+                }
+            });
+        }
+    }
+
     /// Mounts a terminal for a tab (TerminalView's mount effect).
     pub fn ensure_terminal(&mut self, id: &str, local: bool, cx: &mut Context<Self>) {
         if self.terminal_views.contains_key(id) {
@@ -516,7 +545,12 @@ impl AppState {
             });
         }
         let id_owned = id.to_string();
-        let view = cx.new(|cx| TerminalView::new(id_owned, shared, local, cx));
+        let session_color = self.session_color_for(id, cx);
+        let view = cx.new(|cx| {
+            let mut v = TerminalView::new(id_owned, shared, local, cx);
+            v.session_color = session_color;
+            v
+        });
         VIEWS.with(|v| v.borrow_mut().insert(id.to_string(), view.downgrade()));
         let id_owned = id.to_string();
         cx.subscribe(
