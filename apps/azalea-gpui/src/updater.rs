@@ -459,7 +459,14 @@ fn package_command(ext: &str, pkg: &std::path::Path) -> (String, Vec<String>) {
     // The release RPMs carry no GPG signature, which rpm 6 and dnf refuse by
     // default. download_and_install has already checked minisign.
     if let Some(dnf) = first_existing(&["/usr/bin/dnf5", "/usr/bin/dnf"]) {
-        let mut args = own(&["install", "-y", "--nogpgcheck"]);
+        // dnf5 on Fedora aborts when any repo can't be reached, so one dead
+        // third-party repo would block an update that needs none of them.
+        let mut args = own(&[
+            "install",
+            "-y",
+            "--nogpgcheck",
+            "--setopt=skip_if_unavailable=True",
+        ]);
         args.push(pkg);
         return (dnf.into(), args);
     }
