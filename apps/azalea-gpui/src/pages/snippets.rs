@@ -26,6 +26,7 @@ enum Editing {
 
 #[derive(Default)]
 pub struct SnippetsUi {
+    search: Option<Entity<InputState>>,
     editing: Option<Editing>,
     name: Option<Entity<InputState>>,
     command: Option<Entity<InputState>>,
@@ -222,41 +223,46 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     }
 
     let run_target = state.active_tab().map(|t| t.title.clone());
-    let snippets = state.snippets.clone();
+    let search = state
+        .pages
+        .snippets
+        .search
+        .get_or_insert_with(|| {
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name or command…"));
+            cx.subscribe(
+                &input,
+                |_, _, event: &gpui_component::input::InputEvent, cx| {
+                    if matches!(event, gpui_component::input::InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            input
+        })
+        .clone();
+    let query = value(&search, cx).trim().to_lowercase();
     let ui = &state.pages.snippets;
     let editing = ui.editing.clone();
+    let snippets: Vec<_> = state
+        .snippets
+        .iter()
+        .filter(|s| {
+            query.is_empty()
+                || editing.is_some()
+                || s.name.to_lowercase().contains(&query)
+                || s.command.to_lowercase().contains(&query)
+        })
+        .collect();
 
     let subtitle = match &run_target {
-        Some(title) => format!("Saved commands. Run sends the command to {title}."),
-        None => "Saved commands. Open a terminal tab to run one.".to_string(),
+        Some(title) => format!("Run sends commands to {title}."),
+        None => "Open a terminal tab to run saved commands.".to_string(),
     };
 
     let (primary_bg, primary_hover, primary_fg) = home_action_primary(cx);
-    let mut header = div()
-        .mb_6()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap_3()
-        .child(
-            div()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_3xl_tw()
-                        .semibold()
-                        .text_color(t.text)
-                        .child("Snippets"),
-                )
-                .child(
-                    div()
-                        .mt(r(0.375))
-                        .text_sm_tw()
-                        .text_color(t.text_muted)
-                        .child(subtitle),
-                ),
-        );
+    let mut header = super::page_header("Snippets", subtitle, cx);
     if editing.is_none() {
         header = header.child(
             div()
@@ -279,7 +285,14 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         );
     }
 
-    let mut column = div().mx_auto().w_full().max_w(r(56.)).child(header);
+    let mut column = div().mx_auto().w_full().max_w(r(68.)).child(header);
+    if editing.is_none() && !state.snippets.is_empty() {
+        column = column.child(
+            div()
+                .mb_4()
+                .child(text_field(&search).icon(IconName::Search)),
+        );
+    }
     if let Some(err) = ui.error.clone() {
         column = column.child(div().mb_4().text_sm_tw().text_color(t.danger).child(err));
     }
@@ -299,7 +312,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .text_center()
                 .text_sm_tw()
                 .text_color(t.text_muted)
-                .child("No snippets yet. Add a command you type often, like df -h."),
+                .child(if state.snippets.is_empty() {
+                    "Save a command you use often, like df -h."
+                } else {
+                    "No matches. Try another name or command."
+                }),
         );
     } else if !snippets.is_empty() {
         let copied_id = ui.copied_id.clone();
@@ -329,7 +346,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 d.hover(move |s| s.bg(t.bg_card_hover).text_color(t.text))
             }
         };
-        let rows = snippets.iter().enumerate().map(|(index, snippet)| {
+        let rows = snippets.into_iter().enumerate().map(|(index, snippet)| {
             let row = div().when(index > 0, |d| d.border_t_1().border_color(t.border_subtle));
             if editing == Some(Editing::Id(snippet.id.clone())) {
                 return row.child(div().p_3().child(editor(&name, &command, cx)));

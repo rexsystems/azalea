@@ -383,18 +383,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
 
     // Key rows.
     let list: AnyElement = if keys.is_empty() {
-        div()
-            .rounded_xl_tw()
-            .border_1()
-            .border_dashed()
-            .border_color(t.border_subtle)
-            .px_4()
-            .py_8()
-            .text_center()
-            .text_sm_tw()
-            .text_color(t.text_muted)
-            .child("Generate a key below, or import OpenSSH, PEM, SEC1, or PuTTY (.ppk).")
-            .into_any_element()
+        div().into_any_element()
     } else {
         let rows = keys.iter().enumerate().map(|(index, key)| {
             let copied = ui.copied_id.as_deref() == Some(key.id.as_str());
@@ -651,7 +640,12 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     let ni2 = name_input.clone();
     let mut add =
         div()
-            .mt_10()
+            .mb_5()
+            .p_4()
+            .rounded_lg_tw()
+            .border_1()
+            .border_color(t.border_subtle)
+            .bg(t.bg_panel)
             .child(
                 div()
                     .mb_1()
@@ -838,27 +832,10 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             div()
                 .mx_auto()
                 .w_full()
-                .max_w(r(56.))
-                .child(
-                    div()
-                        .mb_6()
-                        .child(
-                            div()
-                                .text_3xl_tw()
-                                .semibold()
-                                .text_color(t.text)
-                                .child("Keychain"),
-                        )
-                        .child(
-                            div()
-                                .mt(r(0.375))
-                                .text_sm_tw()
-                                .text_color(t.text_muted)
-                                .child(summary),
-                        ),
-                )
-                .child(list)
-                .child(add),
+                .max_w(r(68.))
+                .child(super::page_header("Keychain", summary, cx))
+                .child(add)
+                .child(list),
         );
 
     let root = div()

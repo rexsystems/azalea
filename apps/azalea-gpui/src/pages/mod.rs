@@ -8,7 +8,43 @@ pub mod logs;
 pub mod settings;
 pub mod snippets;
 
-use gpui::{div, AnyElement, Context, IntoElement, Window};
+use crate::theme::ActiveAz;
+use crate::ui::style::Tw;
+use gpui::{div, prelude::*, AnyElement, App, Context, IntoElement, Window};
+
+fn page_header(title: &'static str, detail: impl IntoElement, cx: &App) -> gpui::Div {
+    let t = cx.az();
+    div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .mb_4()
+        .pb_4()
+        .border_b_1()
+        .border_color(t.border_subtle)
+        .child(
+            div()
+                .flex_1()
+                .flex_basis(gpui::rems(16.))
+                .min_w_0()
+                .child(
+                    div()
+                        .text_2xl_tw()
+                        .semibold()
+                        .text_color(t.text)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .mt_1()
+                        .text_sm_tw()
+                        .text_color(t.text_secondary)
+                        .child(detail),
+                ),
+        )
+}
 
 use crate::app::AppState;
 

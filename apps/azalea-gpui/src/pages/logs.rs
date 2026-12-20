@@ -375,32 +375,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     }
 
     let clear_disabled = ui.entries.is_empty() && ui.recent.is_empty();
-    let header = div()
-        .mb_6()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap_3()
-        .child(
-            div()
-                .min_w_0()
-                .child(
-                    div()
-                        .when(sm, |d| d.text_3xl_tw())
-                        .when(!sm, |d| d.text_2xl_tw())
-                        .semibold()
-                        .text_color(t.text)
-                        .child("Logs"),
-                )
-                .child(
-                    div()
-                        .mt(r(0.375))
-                        .text_sm_tw()
-                        .text_color(t.text_muted)
-                        .child("Connections, commands and file changes on this device. Kept for 90 days, never synced."),
-                ),
-        )
+    let header = super::page_header("Logs", "Activity stays on this device for 90 days.", cx)
         .child(
             div()
                 .id("logs-clear")
@@ -425,9 +400,11 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .child("Clear logs"),
         );
 
-    let mut column = div().mx_auto().w_full().max_w(r(56.)).child(header);
+    let mut column = div().mx_auto().w_full().max_w(r(68.)).child(header);
 
-    if !last_connections.is_empty() {
+    let filtered = !ui.query.is_empty() || !ui.host_id.is_empty() || ui.filter != Filter::All;
+    let mut recent = None;
+    if !filtered && !last_connections.is_empty() {
         let n = last_connections.len();
         let cells = last_connections.iter().enumerate().map(|(i, entry)| {
             let host = host_by_id(&entry.host_id);
@@ -524,9 +501,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         } else {
             div().flex().flex_col().children(cells).into_any_element()
         };
-        column = column.child(
+        recent = Some(
             div()
-                .mb_8()
+                .mb_5()
                 .child(
                     div()
                         .mb_2()
@@ -658,6 +635,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             .child(host_select),
     );
 
+    column = column.children(recent);
     if !log_typed {
         column = column.child(
             div()
@@ -695,7 +673,6 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     }
 
     if !ui.loading && ui.entries.is_empty() {
-        let filtered = !ui.query.is_empty() || !ui.host_id.is_empty() || ui.filter != Filter::All;
         column = column.child(
             div()
                 .rounded_xl_tw()

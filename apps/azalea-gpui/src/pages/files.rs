@@ -3122,9 +3122,10 @@ impl AppState {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
-            .px(px(8.))
-            .py(px(6.))
+            .gap_2()
+            .px_3()
+            .py_2()
+            .bg(if active { t.nav_active } else { t.bg_panel })
             .border_b_1()
             .border_color(t.border_subtle)
             .child(loc_btn)
@@ -3135,9 +3136,9 @@ impl AppState {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
-            .px(px(8.))
-            .py(px(4.))
+            .gap_1()
+            .px_3()
+            .py_2()
             .border_b_1()
             .border_color(t.border_subtle)
             .child(
@@ -3146,7 +3147,17 @@ impl AppState {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(4.))
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md_tw()
+                    .bg(t.bg_input)
+                    .border_1()
+                    .border_color(if crate::ui::field::is_focused(&filter, window, cx) {
+                        t.accent
+                    } else {
+                        t.border_subtle
+                    })
                     .child(icon(IconName::Search).size(13.).color(t.text_muted))
                     .child(
                         crate::ui::field::input_slot(bare_input(&filter, false).text_xs_tw())

@@ -1003,23 +1003,17 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
             )
         });
 
-    let header = div()
-        .mb_6()
-        .flex()
-        .gap_3()
-        .when(bp.sm, |d| d.flex_row().items_end().justify_between())
-        .when(!bp.sm, |d| d.flex_col())
-        .child(
-            div()
-                .when(bp.sm, |d| d.text_3xl_tw())
-                .when(!bp.sm, |d| d.text_2xl_tw())
-                .semibold()
-                .text_color(t.text)
-                .child("Settings"),
+    let detail = if searching {
+        let count = results.len();
+        format!(
+            "{count} matching {}",
+            if count == 1 { "setting" } else { "settings" }
         )
-        .child(search_box);
-
-    let mut column = div().mx_auto().w_full().max_w(r(64.)).child(header);
+    } else {
+        tab.label().to_string()
+    };
+    let header = super::page_header("Settings", detail, cx).child(search_box);
+    let mut column = div().mx_auto().w_full().max_w(r(68.)).child(header);
 
     if searching {
         let section = if results.is_empty() {

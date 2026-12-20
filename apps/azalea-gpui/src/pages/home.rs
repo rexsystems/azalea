@@ -1,4 +1,4 @@
-//! HomePage.tsx: greeting, quick find and recent hosts.
+//! Quick connect, open sessions and saved workspaces.
 
 use azalea_core::models::Host;
 use gpui::{
@@ -38,20 +38,6 @@ pub fn by_recency(hosts: &[Host]) -> Vec<Host> {
         bc.cmp(&ac).then(b.updated_at.cmp(&a.updated_at))
     });
     sorted
-}
-
-fn greeting() -> &'static str {
-    use chrono::Timelike;
-    let h = chrono::Local::now().hour();
-    if (5..12).contains(&h) {
-        "Good morning"
-    } else if (12..18).contains(&h) {
-        "Good afternoon"
-    } else if (18..22).contains(&h) {
-        "Good evening"
-    } else {
-        "Good night"
-    }
 }
 
 pub fn host_menu(host: &Host, connecting: bool) -> Vec<MenuSection> {
@@ -247,7 +233,7 @@ pub fn workspaces_section(state: &AppState, cx: &mut Context<AppState>) -> AnyEl
                     .ghost()
                     .sm()
                     .disabled(!state.can_save_workspace() || busy)
-                    .label("Save current tabs")
+                    .label("Save tabs")
                     .on_click(cx.listener(|this, _, _, cx| this.save_workspace(cx))),
             ),
     );
@@ -275,10 +261,12 @@ pub fn workspaces_section(state: &AppState, cx: &mut Context<AppState>) -> AnyEl
         return section
             .child(
                 div()
-                    .px_1()
+                    .p_4()
+                    .rounded_lg_tw()
+                    .bg(t.bg_panel)
                     .text_sm_tw()
-                    .text_color(t.text_muted)
-                    .child("No saved workspaces. Open some sessions, then save your tabs here."),
+                    .text_color(t.text_secondary)
+                    .child("Save your open tabs together to reopen them as a workspace."),
             )
             .into_any_element();
     }
@@ -410,98 +398,58 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     };
     let host_count = state.hosts.len();
     let open_sessions = state.tabs.len();
-    let subtitle = if host_count == 0 {
-        "Add an SSH host to get started.".to_string()
-    } else if open_sessions > 0 {
-        format!(
-            "{open_sessions} open {}",
-            if open_sessions == 1 {
-                "session"
-            } else {
-                "sessions"
-            }
-        )
-    } else {
-        format!(
-            "{host_count} saved {}",
-            if host_count == 1 { "host" } else { "hosts" }
-        )
-    };
+    let subtitle = format!(
+        "{host_count} saved {} · {open_sessions} open {}",
+        if host_count == 1 { "host" } else { "hosts" },
+        if open_sessions == 1 { "tab" } else { "tabs" }
+    );
     let (primary_bg, primary_hover, primary_fg) = home_action_primary(cx);
 
-    let header = div()
-        .mb_6()
-        .flex()
-        .flex_none()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap_3()
-        .child(
-            div()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_3xl_tw()
-                        .semibold()
-                        .text_color(t.text)
-                        .child(greeting()),
-                )
-                .child(
-                    div()
-                        .mt(crate::ui::r(0.375))
-                        .text_sm_tw()
-                        .text_color(t.text_muted)
-                        .child(subtitle),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .gap_2()
-                .child(
-                    div()
-                        .id("home-local")
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded_xl_tw()
-                        .border_1()
-                        .px_3p5()
-                        .py_2p5()
-                        .text_sm_tw()
-                        .medium()
-                        .border_color(t.border_subtle)
-                        .text_color(t.text_secondary)
-                        .hover(move |s| s.bg(t.bg_card_hover))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_local_terminal(cx);
-                        }))
-                        .child(icon(IconName::SquareTerminal).size(16.))
-                        .child("Local terminal"),
-                )
-                .child(
-                    div()
-                        .id("home-new-host")
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded_xl_tw()
-                        .px_3p5()
-                        .py_2p5()
-                        .text_sm_tw()
-                        .medium()
-                        .bg(primary_bg)
-                        .text_color(primary_fg)
-                        .hover(move |s| s.bg(primary_hover))
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)),
-                        )
-                        .child(icon(IconName::Plus).size(16.))
-                        .child("New host"),
-                ),
-        );
+    let header = super::page_header("Connections", subtitle, cx).child(
+        div()
+            .flex()
+            .flex_none()
+            .gap_2()
+            .child(
+                div()
+                    .id("home-local")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_xl_tw()
+                    .border_1()
+                    .px_3p5()
+                    .py_2p5()
+                    .text_sm_tw()
+                    .medium()
+                    .border_color(t.border_subtle)
+                    .text_color(t.text_secondary)
+                    .hover(move |s| s.bg(t.bg_card_hover))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_local_terminal(cx);
+                    }))
+                    .child(icon(IconName::SquareTerminal).size(16.))
+                    .child("Local terminal"),
+            )
+            .child(
+                div()
+                    .id("home-new-host")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_xl_tw()
+                    .px_3p5()
+                    .py_2p5()
+                    .text_sm_tw()
+                    .medium()
+                    .bg(primary_bg)
+                    .text_color(primary_fg)
+                    .hover(move |s| s.bg(primary_hover))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)))
+                    .child(icon(IconName::Plus).size(16.))
+                    .child("New host"),
+            ),
+    );
 
     let focused = crate::ui::field::is_focused(&search, window, cx);
     let search_state = search.clone();
@@ -574,7 +522,8 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     let mut list_header = div()
         .mb_2()
         .flex()
-        .items_baseline()
+        .min_h_8()
+        .items_center()
         .justify_between()
         .gap_3()
         .px_1()
@@ -585,14 +534,18 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .text_color(t.text_secondary)
                 .child(if searching {
                     "Matching hosts"
+                } else if host_count == 0 {
+                    "SSH connections"
                 } else {
-                    "Recent"
+                    "Recent hosts"
                 }),
         );
-    if !searching && host_count > RECENT_LIMIT {
+    if !searching && host_count > 0 {
         list_header = list_header.child(
             div()
                 .id("home-all-hosts")
+                .cursor_pointer()
+                .hover(|s| s.underline())
                 .text_sm_tw()
                 .medium()
                 .text_color(t.text_secondary)
@@ -606,17 +559,30 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         div()
             .rounded_xl_tw()
             .border_1()
-            .border_dashed()
+            .bg(t.bg_panel)
             .px_4()
-            .py_8()
-            .text_center()
+            .py_4()
             .text_sm_tw()
             .border_color(t.border_subtle)
-            .text_color(t.text_muted)
+            .text_color(t.text_secondary)
             .child(if searching {
                 "No saved host matches. Press Enter to add it as a new host."
             } else {
-                "No hosts yet. Use New host to add your first one."
+                "Add a host or import your existing SSH configuration."
+            })
+            .when(!searching, |d| {
+                d.child(
+                    div().mt_3().flex().child(
+                        crate::ui::controls::button("home-import")
+                            .secondary()
+                            .sm()
+                            .icon(IconName::Folder, 15.)
+                            .label("Import hosts")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_import_from_ssh(window, cx)
+                            })),
+                    ),
+                )
             })
             .into_any_element()
     } else {
@@ -632,15 +598,72 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         ul.into_any_element()
     };
 
-    let workspaces = workspaces_section(state, cx);
+    let mut side = div().min_w_0().flex_grow(1.).flex_basis(gpui::rems(24.));
+    if open_sessions > 0 {
+        let rows = state.tabs.iter().enumerate().map(|(index, tab)| {
+            let id = tab.id.clone();
+            div()
+                .id(SharedString::from(format!("home-tab-{id}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2p5()
+                .when(index > 0, |d| d.border_t_1().border_color(t.border_subtle))
+                .text_sm_tw()
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(move |s| s.bg(t.bg_card_hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.select_tab(&id, cx)))
+                .child(icon(IconName::SquareTerminal).size(16.))
+                .child(div().min_w_0().truncate().child(tab.title.clone()))
+        });
+        side = side
+            .child(
+                div()
+                    .mb_2()
+                    .min_h_8()
+                    .flex()
+                    .items_center()
+                    .px_1()
+                    .text_sm_tw()
+                    .medium()
+                    .text_color(t.text_secondary)
+                    .child("Open tabs"),
+            )
+            .child(
+                div()
+                    .mb_5()
+                    .rounded_lg_tw()
+                    .overflow_hidden()
+                    .bg(t.bg_panel)
+                    .border_1()
+                    .border_color(t.border_subtle)
+                    .children(rows),
+            );
+    }
+    side = side.child(workspaces_section(state, cx));
     let content = div()
         .mx_auto()
         .w_full()
-        .max_w(crate::ui::r(48.))
+        .max_w(crate::ui::r(68.))
         .child(header)
         .child(search_box)
-        .child(workspaces)
-        .child(div().child(list_header).child(list));
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_5()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_grow(2.)
+                        .flex_basis(gpui::rems(30.))
+                        .child(list_header)
+                        .child(list),
+                )
+                .child(side),
+        );
 
     let inner = div()
         .id("home-scroll")

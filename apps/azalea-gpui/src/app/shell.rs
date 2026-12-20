@@ -174,11 +174,11 @@ fn rail_button(item: &NavItem, active: bool, cx: &mut Context<AppState>) -> AnyE
         .into_any_element()
 }
 
-fn status_bar(message: &SharedString, cx: &App) -> AnyElement {
-    let t = cx.az();
+fn status_bar(message: &SharedString, cx: &mut Context<AppState>) -> AnyElement {
+    let t = cx.az().clone();
     div()
         .flex()
-        .h_7()
+        .h_8()
         .flex_none()
         .items_center()
         .justify_between()
@@ -189,7 +189,34 @@ fn status_bar(message: &SharedString, cx: &App) -> AnyElement {
         .border_color(t.border_subtle)
         .text_color(t.text_muted)
         .bg(t.bg_panel)
-        .child(div().truncate().child(message.clone()))
+        .child(div().min_w_0().flex_1().truncate().child(message.clone()))
+        .child(
+            div()
+                .id("shell-commands")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .h_full()
+                .cursor_pointer()
+                .text_color(t.text_secondary)
+                .hover(move |s| s.bg(t.bg_card_hover).text_color(t.text))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.on_toggle_palette(&crate::app::keys::ToggleCommandPalette, window, cx)
+                }))
+                .child(icon(IconName::Search).size(14.))
+                .child("Commands")
+                .child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(if cfg!(target_os = "macos") {
+                            "⌘ /"
+                        } else {
+                            "Ctrl /"
+                        }),
+                ),
+        )
         .child(div().flex_none().child(format!("v{}", crate::APP_VERSION)))
         .into_any_element()
 }
@@ -404,7 +431,8 @@ pub fn render_shell(
             } else {
                 None
             };
-            let compact = inline_tabs.is_some();
+            let compact =
+                inline_tabs.is_some() || window.viewport_size().width < crate::ui::style::rpx(60.);
             let nav = div().flex().flex_none().items_center().gap_0p5().children(
                 nav_items(show_home)
                     .into_iter()
@@ -543,36 +571,16 @@ pub fn render_shell(
                         .border_color(t.border_subtle)
                         .px_2p5()
                         .py_3()
-                        .child(switcher)
-                        .child(
-                            div()
-                                .px_1p5()
-                                .text_px(10.)
-                                .text_color(t.text_muted)
-                                .child(format!("v{}", crate::APP_VERSION)),
-                        ),
+                        .child(switcher),
                 );
-            let mut right = div()
+            let right = div()
                 .flex()
                 .min_w_0()
                 .flex_1()
                 .flex_col()
                 .children(tabs)
-                .child(main_area(children, side_panel));
-            if !status.is_empty() {
-                right = right.child(
-                    div()
-                        .flex_none()
-                        .border_t_1()
-                        .px_4()
-                        .py_2()
-                        .text_sm_tw()
-                        .border_color(t.border_subtle)
-                        .text_color(t.text_muted)
-                        .bg(t.bg_panel)
-                        .child(status),
-                );
-            }
+                .child(main_area(children, side_panel))
+                .child(status_bar(&status, cx));
             root.child(title_bar(None, None, window, cx))
                 .child(div().flex().min_h_0().flex_1().child(sidebar).child(right))
                 .into_any_element()

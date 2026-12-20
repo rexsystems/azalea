@@ -28,6 +28,7 @@ use azalea_core::models::{Host, HostGroup};
 
 #[derive(Default)]
 pub struct HostsUi {
+    list_view: Option<bool>,
     search: Option<Entity<InputState>>,
     focus: Option<FocusHandle>,
     group_pick_host: Option<Host>,
@@ -252,7 +253,11 @@ fn locale_date_time(unix_seconds: i64) -> String {
 pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
     let t = cx.az().clone();
     let columns = prefs::layout() == prefs::LayoutId::Columns;
-    let list = prefs::layout() == prefs::LayoutId::Command;
+    let list = state
+        .pages
+        .hosts
+        .list_view
+        .unwrap_or(prefs::layout() == prefs::LayoutId::Command);
     let search = state.hosts_search(window, cx);
     let query = value(&search, cx);
     let filtered = state.filtered_hosts(&query);
@@ -497,32 +502,7 @@ fn render_grid(
         s
     };
 
-    let header = div()
-        .mb_5()
-        .flex()
-        .flex_none()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap_3()
-        .child(
-            div()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_3xl_tw()
-                        .semibold()
-                        .text_color(t.text)
-                        .child("Hosts"),
-                )
-                .child(
-                    div()
-                        .mt(r(0.375))
-                        .text_sm_tw()
-                        .text_color(t.text_muted)
-                        .child(subtitle),
-                ),
-        )
+    let header = super::page_header("Hosts", subtitle, cx)
         .child(
             div()
                 .id("hosts-new-group")
@@ -542,25 +522,7 @@ fn render_grid(
                 .on_click(cx.listener(|this, _, _, cx| this.add_group(cx)))
                 .child(icon(IconName::Folder).size(15.))
                 .child("New group"),
-        );
-
-    let search_row = div()
-        .mb_5()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(r(0.625))
-        .child(div().relative().min_w_0().flex_1().child(search_box(
-            search,
-            true,
-            r(0.625),
-            r(2.5),
-            r(0.875),
-            17.,
-            |this, _, cx| this.hosts_quick_connect(cx),
-            window,
-            cx,
-        )))
+        )
         .child(
             div()
                 .flex()
@@ -615,12 +577,64 @@ fn render_grid(
                 ),
         );
 
+    let search_row =
+        div()
+            .mb_4()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .child(div().relative().min_w_0().flex_1().child(search_box(
+                search,
+                true,
+                r(0.625),
+                r(2.5),
+                r(0.875),
+                17.,
+                |this, _, cx| this.hosts_quick_connect(cx),
+                window,
+                cx,
+            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .p_1()
+                    .rounded_lg_tw()
+                    .bg(t.bg_panel)
+                    .border_1()
+                    .border_color(t.border_subtle)
+                    .children([("List", true), ("Grid", false)].into_iter().map(
+                        |(label, mode)| {
+                            div()
+                                .id(label)
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md_tw()
+                                .text_sm_tw()
+                                .cursor_pointer()
+                                .text_color(t.text_secondary)
+                                .when(list == mode, |d| {
+                                    d.bg(t.nav_active).text_color(t.text).semibold()
+                                })
+                                .when(list != mode, |d| d.hover(move |s| s.bg(t.bg_card_hover)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.pages.hosts.list_view = Some(mode);
+                                    cx.notify();
+                                }))
+                                .child(label)
+                        },
+                    )),
+            );
+
     let mut column = div()
         .flex()
         .min_h_0()
         .flex_1()
         .flex_col()
-        .when(list, |d| d.mx_auto().w_full().max_w(r(56.)));
+        .mx_auto()
+        .w_full()
+        .max_w(r(68.));
     column = column.child(header).child(search_row);
 
     let n_sel = state.pages.hosts.selected.len();
@@ -899,13 +913,14 @@ fn skeleton_grid(width: f32, cx: &gpui::App) -> AnyElement {
 /// EmptyHostsState
 fn empty_hosts_state(cx: &mut Context<AppState>) -> AnyElement {
     let t = cx.az().clone();
-    let (primary_bg, primary_hover, primary_fg) = home_action_primary(cx);
     div()
         .flex()
         .flex_col()
         .items_start()
         .gap_1()
-        .py_12()
+        .rounded_lg_tw()
+        .bg(t.bg_panel)
+        .p_5()
         .child(
             div()
                 .text_base_tw()
@@ -921,7 +936,7 @@ fn empty_hosts_state(cx: &mut Context<AppState>) -> AnyElement {
         )
         .child(
             div()
-                .id("hosts-empty-new")
+                .id("hosts-empty-import")
                 .mt_3()
                 .rounded_xl_tw()
                 .px_4()
@@ -929,11 +944,12 @@ fn empty_hosts_state(cx: &mut Context<AppState>) -> AnyElement {
                 .text_sm_tw()
                 .medium()
                 .cursor_pointer()
-                .bg(primary_bg)
-                .text_color(primary_fg)
-                .hover(move |s| s.bg(primary_hover))
-                .on_click(cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)))
-                .child("New host"),
+                .border_1()
+                .border_color(t.border)
+                .text_color(t.text)
+                .hover(move |s| s.bg(t.bg_card_hover))
+                .on_click(cx.listener(|this, _, window, cx| this.open_import_from_ssh(window, cx)))
+                .child("Import hosts"),
         )
         .into_any_element()
 }
