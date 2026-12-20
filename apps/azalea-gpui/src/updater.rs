@@ -330,6 +330,23 @@ pub async fn download_and_install(update: PendingUpdate) -> Result<(), String> {
     relaunch()
 }
 
+/// `azalea --install-update <package> <signature file> <version>`: the
+/// in-app install, minus the window and the restart. The release workflow
+/// runs it on the previous release in a Fedora container, so a build whose
+/// package the updater can't install is never published.
+pub fn install_from_command_line(args: &[String]) -> Result<(), String> {
+    let [package, signature, version] = args else {
+        return Err(
+            "usage: azalea --install-update <package> <signature file> <version>".into(),
+        );
+    };
+    let bytes = std::fs::read(package).map_err(|e| format!("{package}: {e}"))?;
+    let signature =
+        std::fs::read_to_string(signature).map_err(|e| format!("{signature}: {e}"))?;
+    verify(&bytes, &signature, version)?;
+    install(&bytes, version)
+}
+
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn temp_dir_in(dir: &Path, version: &str) -> Result<tempfile::TempDir, String> {
     tempfile::Builder::new()
@@ -456,15 +473,18 @@ fn package_command(ext: &str, pkg: &std::path::Path) -> (String, Vec<String>) {
         let dpkg = first_existing(&["/usr/bin/dpkg", "/bin/dpkg"]).unwrap_or("dpkg");
         return (dpkg.into(), vec!["-i".into(), pkg]);
     }
-    // The release RPMs carry no GPG signature, which rpm 6 and dnf refuse by
-    // default. download_and_install has already checked minisign.
+    // The release RPMs carry no GPG signature, which rpm 6 refuses, and dnf
+    // too where localpkg_gpgcheck is on. download_and_install has already
+    // checked minisign.
     if let Some(dnf) = first_existing(&["/usr/bin/dnf5", "/usr/bin/dnf"]) {
-        // dnf5 on Fedora aborts when any repo can't be reached, so one dead
-        // third-party repo would block an update that needs none of them.
         let mut args = own(&[
             "install",
             "-y",
-            "--nogpgcheck",
+            // Only our package skips the GPG check; --nogpgcheck would also
+            // skip it for dependencies pulled from the distribution's repos.
+            "--setopt=localpkg_gpgcheck=False",
+            // dnf5 on Fedora aborts when any repo can't be reached, so one
+            // dead third-party repo would block an update that needs none.
             "--setopt=skip_if_unavailable=True",
         ]);
         args.push(pkg);
@@ -559,6 +579,19 @@ fn install_package(bytes: &[u8], version: &str, ext: &str) -> Result<(), String>
     std::fs::write(&pkg, bytes).map_err(|e| e.to_string())?;
     let _ = std::fs::set_permissions(&pkg, std::fs::Permissions::from_mode(0o644));
     let (program, args) = package_command(ext, &pkg);
+
+    // Already root (a root session, the release check's container): there
+    // is no password to ask for.
+    if unsafe { libc::geteuid() } == 0 {
+        let out = Command::new(&program)
+            .args(&args)
+            .output()
+            .map_err(|e| format!("Couldn't start {program}: {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        return Err(install_error_with_stdout(&out.stderr, &out.stdout));
+    }
 
     match run_pkexec(&program, &args) {
         Elevated::Done => return Ok(()),

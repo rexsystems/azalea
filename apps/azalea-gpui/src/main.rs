@@ -44,6 +44,20 @@ use crate::bridge::ShellMsg;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--install-update") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        match updater::install_from_command_line(&args) {
+            Ok(()) => {
+                println!("Update installed.");
+                return;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     // Keep alive for the whole process so panics and events flush on exit.
     let _sentry = azalea_core::crash_report::init_sentry();
     // The backend runtime must exist before the backend starts.

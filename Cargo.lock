@@ -790,6 +790,7 @@ dependencies = [
  "image",
  "include_dir",
  "ksni",
+ "libc",
  "markdown",
  "minisign-verify",
  "notify-rust",

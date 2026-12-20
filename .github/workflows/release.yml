@@ -515,6 +515,81 @@ jobs:
             ${{ steps.fragment.outputs.bundle_dir }}/macos/*.sig
             ${{ steps.fragment.outputs.bundle_dir }}/latest-fragment.json
 
+  # In a clean Fedora, the release users have now updates itself to this
+  # build's RPM with the app's own updater code (`azalea --install-update`:
+  # the minisign check, then dnf the way the app runs it). If that fails, the
+  # build is not published, so nobody is left updating by hand.
+  check-rpm-update:
+    needs: [version, build-linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform_key: linux-x86_64
+            artifact_name: linux-x64
+          - runner: ubuntu-24.04-arm
+            platform_key: linux-aarch64
+            artifact_name: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    container: registry.fedoraproject.org/fedora:latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.stamped }}
+      CHANNEL: ${{ needs.version.outputs.channel }}
+      PLATFORM: ${{ matrix.platform_key }}-rpm
+
+    steps:
+      - name: Download this build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: build
+
+      - name: Tools
+        run: dnf install -y jq cpio
+
+      - name: Install the release users have now
+        run: |
+          # Stable installs read latest.json; nightly installs read nightly.json.
+          MANIFEST=nightly.json
+          if [ "$CHANNEL" = stable ]; then MANIFEST=latest.json; fi
+          URL=$(curl -fsSL "https://updates.azalea.rexsystems.me/$MANIFEST" \
+            | jq -r --arg p "$PLATFORM" '.platforms[$p].url // empty') || URL=
+          if [ -z "$URL" ]; then
+            echo "::notice::No published $PLATFORM package in $MANIFEST; checking a fresh install only"
+            exit 0
+          fi
+          echo "Installing $URL"
+          dnf install -y --setopt=localpkg_gpgcheck=False "$URL"
+          rpm -q azalea
+
+      - name: Update to this build with the updater
+        run: |
+          PKG=$(find "$PWD/build" -name '*.rpm' | head -n1)
+          if [ -z "$PKG" ] || [ ! -f "$PKG.sig" ]; then
+            echo "::error::No signed RPM in this build's artifact"
+            exit 1
+          fi
+          # Prefer the updater users are running. Releases from before
+          # --install-update existed can't run it; use this build's copy.
+          if [ -x /usr/bin/azalea ] && grep -aq -- '--install-update' /usr/bin/azalea; then
+            UPDATER=/usr/bin/azalea
+            echo "Updating with the installed release's updater"
+          else
+            mkdir -p /tmp/new && (cd /tmp/new && rpm2cpio "$PKG" | cpio -idm --quiet ./usr/bin/azalea)
+            UPDATER=/tmp/new/usr/bin/azalea
+            echo "::notice::The installed release has no --install-update; checking with this build's updater"
+          fi
+          "$UPDATER" --install-update "$PKG" "$PKG.sig" "$VERSION"
+          INSTALLED=$(rpm -q --qf '%{VERSION}' azalea)
+          if [ "$INSTALLED" != "$VERSION" ]; then
+            echo "::error::After the update rpm has azalea $INSTALLED, expected $VERSION"
+            exit 1
+          fi
+          echo "azalea $INSTALLED installed"
+
   # Phone app (unsigned APK and IPA). Built alongside the desktop apps but kept
   # out of the publish job, so a mobile failure never holds back the desktop
   # release or latest.json; mobile-assets adds the files to the release after.
@@ -525,7 +600,7 @@ jobs:
       version: ${{ needs.version.outputs.stamped }}
 
   publish:
-    needs: [version, build-windows, build-linux, build-macos]
+    needs: [version, build-windows, build-linux, build-macos, check-rpm-update]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     env:
