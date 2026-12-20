@@ -1,6 +1,6 @@
 [package]
 name = "azalea-gpui"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Azalea SSH client, GPUI front end"
 license = "AGPL-3.0-only"
