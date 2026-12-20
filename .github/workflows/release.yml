@@ -558,9 +558,12 @@ jobs:
           if [ "$CHANNEL" = stable ]; then MANIFEST=latest.json; fi
           # The app asks with its own user agent; Cloudflare turns plain curl
           # away from GitHub's runners with a 403.
-          URL=$(curl -fsSL -A "azalea/$VERSION" "https://updates.azalea.rexsystems.me/$MANIFEST" \
+          UA="azalea/$VERSION"
+          URL=$(curl -fsSL -A "$UA" "https://updates.azalea.rexsystems.me/$MANIFEST" \
             | jq -r --arg p "$PLATFORM" '.platforms[$p].url // empty') || URL=
-          if [ -z "$URL" ]; then
+          if [ -n "$URL" ] && curl -fsSL -A "$UA" -o /tmp/current.rpm "$URL"; then
+            echo "Installing $URL"
+          else
             # Same packages, from the GitHub release: stable is the latest
             # release, nightly the newest one of either channel.
             ARCH=$(uname -m)
@@ -568,14 +571,14 @@ jobs:
             if [ "$CHANNEL" = stable ]; then FILTER='[.]'; API="$API/latest"; else FILTER='[.[] | select(.draft | not)]'; API="$API?per_page=10"; fi
             URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$API" \
               | jq -r --arg a ".$ARCH.rpm" "$FILTER"' | map(.assets[] | select(.name | endswith($a)) | .browser_download_url) | first // empty') || URL=
-            [ -n "$URL" ] && echo "::notice::$MANIFEST unreachable; using the GitHub release package"
+            if [ -z "$URL" ]; then
+              echo "::notice::No published $PLATFORM package; checking a fresh install only"
+              exit 0
+            fi
+            echo "::notice::The update server didn't answer; installing the same release from GitHub"
+            echo "Installing $URL"
+            curl -fsSL -o /tmp/current.rpm "$URL"
           fi
-          if [ -z "$URL" ]; then
-            echo "::notice::No published $PLATFORM package; checking a fresh install only"
-            exit 0
-          fi
-          echo "Installing $URL"
-          curl -fsSL -o /tmp/current.rpm "$URL"
           dnf install -y --setopt=localpkg_gpgcheck=False /tmp/current.rpm
           rpm -q azalea
 
