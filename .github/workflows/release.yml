@@ -539,6 +539,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.stamped }}
       CHANNEL: ${{ needs.version.outputs.channel }}
       PLATFORM: ${{ matrix.platform_key }}-rpm
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Download this build
@@ -555,14 +556,27 @@ jobs:
           # Stable installs read latest.json; nightly installs read nightly.json.
           MANIFEST=nightly.json
           if [ "$CHANNEL" = stable ]; then MANIFEST=latest.json; fi
-          URL=$(curl -fsSL "https://updates.azalea.rexsystems.me/$MANIFEST" \
+          # The app asks with its own user agent; Cloudflare turns plain curl
+          # away from GitHub's runners with a 403.
+          URL=$(curl -fsSL -A "azalea/$VERSION" "https://updates.azalea.rexsystems.me/$MANIFEST" \
             | jq -r --arg p "$PLATFORM" '.platforms[$p].url // empty') || URL=
           if [ -z "$URL" ]; then
-            echo "::notice::No published $PLATFORM package in $MANIFEST; checking a fresh install only"
+            # Same packages, from the GitHub release: stable is the latest
+            # release, nightly the newest one of either channel.
+            ARCH=$(uname -m)
+            API="https://api.github.com/repos/${{ github.repository }}/releases"
+            if [ "$CHANNEL" = stable ]; then FILTER='[.]'; API="$API/latest"; else FILTER='[.[] | select(.draft | not)]'; API="$API?per_page=10"; fi
+            URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$API" \
+              | jq -r --arg a ".$ARCH.rpm" "$FILTER"' | map(.assets[] | select(.name | endswith($a)) | .browser_download_url) | first // empty') || URL=
+            [ -n "$URL" ] && echo "::notice::$MANIFEST unreachable; using the GitHub release package"
+          fi
+          if [ -z "$URL" ]; then
+            echo "::notice::No published $PLATFORM package; checking a fresh install only"
             exit 0
           fi
           echo "Installing $URL"
-          dnf install -y --setopt=localpkg_gpgcheck=False "$URL"
+          curl -fsSL -o /tmp/current.rpm "$URL"
+          dnf install -y --setopt=localpkg_gpgcheck=False /tmp/current.rpm
           rpm -q azalea
 
       - name: Update to this build with the updater
@@ -578,6 +592,10 @@ jobs:
             UPDATER=/usr/bin/azalea
             echo "Updating with the installed release's updater"
           else
+            # The binary needs the package's libraries to start at all.
+            if ! rpm -q azalea >/dev/null 2>&1; then
+              rpm -qpR "$PKG" | grep -v '^rpmlib(' | xargs -r dnf install -y
+            fi
             mkdir -p /tmp/new && (cd /tmp/new && rpm2cpio "$PKG" | cpio -idm --quiet ./usr/bin/azalea)
             UPDATER=/tmp/new/usr/bin/azalea
             echo "::notice::The installed release has no --install-update; checking with this build's updater"

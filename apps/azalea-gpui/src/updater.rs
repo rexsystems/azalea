@@ -336,13 +336,10 @@ pub async fn download_and_install(update: PendingUpdate) -> Result<(), String> {
 /// package the updater can't install is never published.
 pub fn install_from_command_line(args: &[String]) -> Result<(), String> {
     let [package, signature, version] = args else {
-        return Err(
-            "usage: azalea --install-update <package> <signature file> <version>".into(),
-        );
+        return Err("usage: azalea --install-update <package> <signature file> <version>".into());
     };
     let bytes = std::fs::read(package).map_err(|e| format!("{package}: {e}"))?;
-    let signature =
-        std::fs::read_to_string(signature).map_err(|e| format!("{signature}: {e}"))?;
+    let signature = std::fs::read_to_string(signature).map_err(|e| format!("{signature}: {e}"))?;
     verify(&bytes, &signature, version)?;
     install(&bytes, version)
 }
