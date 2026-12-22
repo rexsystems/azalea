@@ -35,14 +35,16 @@ export function wrongTwoFactor(err: unknown): boolean {
 export async function withTwoFactor<T>(run: (code?: string) => Promise<T>): Promise<T> {
   let code: string | undefined;
   for (;;) {
+    let failure: unknown;
     try {
       return await run(code);
     } catch (err) {
-      const retry = code !== undefined && wrongTwoFactor(err);
-      if (!(needsTwoFactor(err) || retry) || !asker) throw err;
-      const typed = await asker(retry);
-      if (!typed) throw new Error("Sign-in cancelled.", { cause: err });
-      code = typed;
+      failure = err;
     }
+    const retry = code !== undefined && wrongTwoFactor(failure);
+    if (!(needsTwoFactor(failure) || retry) || !asker) throw failure;
+    const typed = await asker(retry);
+    if (!typed) throw new Error("Sign-in cancelled.");
+    code = typed;
   }
 }
