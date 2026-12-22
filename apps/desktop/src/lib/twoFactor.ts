@@ -41,7 +41,7 @@ export async function withTwoFactor<T>(run: (code?: string) => Promise<T>): Prom
       const retry = code !== undefined && wrongTwoFactor(err);
       if (!(needsTwoFactor(err) || retry) || !asker) throw err;
       const typed = await asker(retry);
-      if (!typed) throw new Error("Sign-in cancelled.");
+      if (!typed) throw new Error("Sign-in cancelled.", { cause: err });
       code = typed;
     }
   }
