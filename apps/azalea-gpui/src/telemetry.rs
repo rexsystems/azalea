@@ -5,6 +5,9 @@ use crate::kv;
 
 const ENABLED_KEY: &str = "azalea-telemetry-enabled";
 const ASKED_KEY: &str = "azalea-telemetry-asked";
+/// Set by the question that mentions pages and location; older answers agreed
+/// to less.
+const PAGES_KEY: &str = "azalea-telemetry-pages";
 const INSTALL_ID_KEY: &str = "azalea-telemetry-install-id";
 const LAST_PING_DAY_KEY: &str = "azalea-telemetry-last-ping-day";
 
@@ -22,8 +25,20 @@ pub fn is_enabled() -> bool {
     kv::get(ENABLED_KEY).as_deref() == Some("1")
 }
 
+/// People who said no are not asked again. People who said yes to less are,
+/// once.
+pub fn should_ask() -> bool {
+    !asked() || (is_enabled() && !pages_allowed())
+}
+
+pub fn pages_allowed() -> bool {
+    kv::get(PAGES_KEY).as_deref() == Some("1")
+}
+
 pub fn set_enabled(enabled: bool) {
-    kv::set(ENABLED_KEY, if enabled { "1" } else { "0" });
+    let value = if enabled { "1" } else { "0" };
+    kv::set(ENABLED_KEY, value);
+    kv::set(PAGES_KEY, value);
     set_asked();
     crate::api::set_crash_reporting_enabled(enabled);
 }
@@ -44,7 +59,7 @@ pub fn get_or_create_install_id() -> String {
     id
 }
 
-fn today_utc() -> String {
+pub fn today_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%d").to_string()
 }
 

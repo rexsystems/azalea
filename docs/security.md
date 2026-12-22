@@ -31,6 +31,14 @@ Users pick personal cloud storage or a self-hosted sync server. The desktop app
 never sends vault plaintext; remote storage holds an opaque encrypted blob.
 Telemetry is a separate service. Sync, auth, and updates do not consult it.
 
+With "Share anonymous usage & crash reports" on, the desktop app also reports to
+a self-hosted [Umami](https://umami.is): once a day that it was opened, with its
+version, OS and CPU type, and the names of the pages that are used (Home, Hosts,
+Files and so on). Umami works out an approximate location from the IP address.
+Hostnames, addresses, searches, and commands are never part of it. People who
+agreed before pages were mentioned are asked again, and send none of this until
+they answer.
+
 ## Threat model
 
 We assume the attacker can:

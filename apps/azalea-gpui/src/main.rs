@@ -14,6 +14,7 @@
 mod ai;
 mod ai_chats;
 mod ai_command;
+mod analytics;
 mod api;
 mod app;
 mod assets;

@@ -16,6 +16,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 
 ### Changed
 
+- Anonymous usage data, still off unless you turn it on, now includes which pages of the app are used. If you had it on, Azalea asks you again.
 - Connecting to a host with no key or password asks for either one and saves it. It used to take only a key.
 - When tabs run out of room, the toolbar buttons used least move into a More menu, so tab names stay readable.
 

@@ -2013,7 +2013,7 @@ fn privacy(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> An
             None,
             div().flex().flex_col().gap_2().child(
                 setting_toggle("settings-telemetry", "Share anonymous usage & crash reports", crate::telemetry::is_enabled())
-                    .description("Daily install ping and crash reports. No hostnames, emails, keys, or commands.")
+                    .description("App version, OS, approximate location, pages you open and crash reports. No hostnames, emails, keys, or commands.")
                     .on_change(move |on, _, cx| {
                         crate::telemetry::set_enabled(on);
                         n1(cx);

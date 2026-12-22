@@ -512,6 +512,7 @@ impl AppState {
         }
         self.requested_nav = page;
         self.sync_nav();
+        crate::analytics::page_viewed(self.nav_page);
         self.viewing_terminal = false;
         self.after_view_change(cx);
         let _ = window;

@@ -328,14 +328,21 @@ impl AppState {
             return;
         }
         self.sync_dialogs.consent_checked = true;
-        if !crate::telemetry::asked() {
+        if crate::telemetry::should_ask() {
             self.sync_dialogs.show_telemetry_consent = true;
             return;
         }
-        crate::telemetry::maybe_ping();
+        self.report_opened();
         if !crate::ai::asked() {
             self.sync_dialogs.show_ai_consent = true;
         }
+    }
+
+    /// Does nothing unless the user agreed to share usage data.
+    fn report_opened(&self) {
+        crate::telemetry::maybe_ping();
+        crate::analytics::app_opened();
+        crate::analytics::page_viewed(self.nav_page);
     }
 
     fn copy_post_recovery(&mut self, cx: &mut Context<Self>) {
@@ -978,14 +985,14 @@ pub fn render(
         out.push(consent(
             "telemetry-consent",
             "Share anonymous usage data?",
-            "A daily ping with app version and OS, plus crash reports. No hostnames, emails, keys, or commands. Change this later in Settings → Privacy.",
+            "App version, OS, approximate location and which pages you open, plus crash reports. No hostnames, emails, keys, or commands. Change this later in Settings → Privacy.",
             "Do not share",
             "Share data",
             |this, enabled, cx| {
                 crate::telemetry::set_enabled(enabled);
                 this.sync_dialogs.show_telemetry_consent = false;
                 if enabled {
-                    crate::telemetry::maybe_ping();
+                    this.report_opened();
                 }
                 if !crate::ai::asked() {
                     this.sync_dialogs.show_ai_consent = true;
