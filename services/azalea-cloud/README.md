@@ -48,6 +48,15 @@ npx wrangler secret put TURNSTILE_SECRET   # optional: a check on sign-up
 npx wrangler deploy
 ```
 
+The pages in `public/`, the share viewer and the vendored scripts are served
+from this repository at the commit named in `src/assets.js`, and each one is
+checked against its SHA-256 there. After changing one of them, push it, then
+set `COMMIT` to that commit and update the hash (`sha256sum public/*.html`)
+before deploying.
+
+The live instance is https://azalea-cloud.rexsystems.me (Workers free plan,
+D1, one Durable Object class for live shares).
+
 `TURNSTILE_SITE_KEY` is a plain variable next to it. Changing `JWT_SECRET`
 signs everyone out of the web pages; the apps sign in again with their refresh
 tokens.

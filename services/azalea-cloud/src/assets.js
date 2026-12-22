@@ -4,7 +4,7 @@
 // The Worker stays small, and nothing it serves can change without a new
 // hash in this file.
 
-const COMMIT = "781887a817d4ab47fe748ca46f6b787cf31d0c1b";
+const COMMIT = "94f3e737e0f09ea00a0b17c23aaf0404d1339cb6";
 const RAW = `https://raw.githubusercontent.com/rexsystems/azalea/${COMMIT}/`;
 
 const FILES = {
