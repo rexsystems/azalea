@@ -54,7 +54,7 @@ actual quota.
 
 ## Public marketing site
 
-Standalone repo: **https://github.com/rexsystems/azalea-web** (private),
+Standalone repo: `rexsystems/azalea-web` (private repo),
 deployed at **https://azalea.rexsystems.me** (Cloudflare Pages).
 
 That site holds the landing page, download, pricing, and the short installer:

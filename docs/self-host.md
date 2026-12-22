@@ -171,7 +171,7 @@ curl -s http://127.0.0.1:9482/v1/health
 
 Images must be **Public** on GHCR for anonymous pull:
 
-1. Org packages: https://github.com/organizations/rexsystems/settings/packages  
+1. Org packages: open the organization settings on GitHub, then **Packages**  
    Under **Package creation**, enable **Public**.
 2. Open each package:  
    https://github.com/orgs/rexsystems/packages/container/package/azalea-server  
