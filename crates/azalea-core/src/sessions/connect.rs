@@ -132,6 +132,9 @@ pub fn parse_proxy_jump(spec: &str, default_user: &str) -> anyhow::Result<Vec<Ju
                 None => None,
             };
             (host.to_string(), port)
+        } else if rest.matches(':').count() >= 2 {
+            // A bare IPv6 address; it needs brackets to carry a port.
+            (rest.to_string(), Some(22))
         } else {
             match rest.split_once(':') {
                 Some((host, port)) => (host.to_string(), port.parse::<u16>().ok()),
@@ -708,6 +711,8 @@ mod tests {
             parse_proxy_jump("ssh://a@b:23", "x").unwrap()[0].display(),
             "a@b:23"
         );
+        let v6 = &parse_proxy_jump("ops@2001:db8::7", "me").unwrap()[0];
+        assert_eq!((v6.host.as_str(), v6.port), ("2001:db8::7", 22));
         for bad in [
             "",
             "a,,b",

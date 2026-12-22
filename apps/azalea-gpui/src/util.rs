@@ -105,6 +105,43 @@ fn shorten_host_for_card(hostname: &str) -> String {
     format!("{}…", host.chars().take(16).collect::<String>())
 }
 
+/// 1 to 65535.
+fn valid_port(port: i64) -> bool {
+    (1..=65535).contains(&port)
+}
+
+/// Splits `user@host:port` into its parts. IPv6 addresses work bare
+/// (`2001:db8::1`, no port) or in brackets (`[2001:db8::1]:2222`); a number
+/// outside 1-65535 is not taken as a port.
+pub fn split_destination(destination: &str) -> (Option<String>, String, Option<i64>) {
+    let (user, rest) = match destination.rfind('@') {
+        Some(at) if at > 0 => (Some(destination[..at].to_string()), &destination[at + 1..]),
+        _ => (None, destination),
+    };
+    let parse_port = |s: &str| -> Option<i64> {
+        let p = s.parse::<i64>().ok()?;
+        (s == p.to_string() && valid_port(p)).then_some(p)
+    };
+    if let Some(inner) = rest.strip_prefix('[') {
+        if let Some(close) = inner.find(']') {
+            let port = inner[close + 1..].strip_prefix(':').and_then(parse_port);
+            return (user, inner[..close].to_string(), port);
+        }
+    }
+    // Two or more colons: an IPv6 address, which has no port without brackets.
+    if rest.matches(':').count() >= 2 {
+        return (user, rest.to_string(), None);
+    }
+    if let Some(colon) = rest.rfind(':') {
+        if colon > 0 {
+            if let Some(p) = parse_port(&rest[colon + 1..]) {
+                return (user, rest[..colon].to_string(), Some(p));
+            }
+        }
+    }
+    (user, rest.to_string(), None)
+}
+
 /// `user@host:port`, or a whole ssh command line as you'd type it:
 /// `ssh -X -p 2222 user@host`, `ssh -l admin -x host`, `ssh://user@host:22`.
 pub fn parse_quick_connect(input: &str) -> HostFormInitial {
@@ -160,27 +197,9 @@ pub fn parse_quick_connect(input: &str) -> HostFormInitial {
         .unwrap_or(&destination)
         .trim_end_matches('/')
         .to_string();
-    let trimmed = destination.as_str();
-    let mut username = flag_user.clone().unwrap_or_else(|| "root".to_string());
-    let mut hostname = trimmed.to_string();
-    let mut port = flag_port.unwrap_or(22);
-    if let Some(at) = trimmed.find('@') {
-        if at > 0 {
-            username = trimmed[..at].to_string();
-            hostname = trimmed[at + 1..].to_string();
-        }
-    }
-    if let Some(colon) = hostname.rfind(':') {
-        if colon > 0 {
-            let maybe = hostname[colon + 1..].to_string();
-            if let Ok(p) = maybe.parse::<i64>() {
-                if maybe == p.to_string() {
-                    port = p;
-                    hostname = hostname[..colon].to_string();
-                }
-            }
-        }
-    }
+    let (user, hostname, port) = split_destination(&destination);
+    let username = user.or(flag_user).unwrap_or_else(|| "root".to_string());
+    let port = port.or(flag_port.filter(|p| valid_port(*p))).unwrap_or(22);
     // An IP address keeps all of it; a name its first part.
     let name = if hostname.parse::<std::net::IpAddr>().is_ok() {
         hostname.clone()
@@ -472,5 +491,29 @@ mod quick_connect_tests {
         let p = parse_quick_connect("ssh://me@srv:2022/");
         assert_eq!((p.hostname.as_deref(), p.port), (Some("srv"), Some(2022)));
         assert_eq!(parse_quick_connect("ssh -X").hostname, None);
+    }
+
+    #[test]
+    fn ipv6_and_ports() {
+        let p = parse_quick_connect("root@2001:db8::1");
+        assert_eq!(p.hostname.as_deref(), Some("2001:db8::1"));
+        assert_eq!(p.port, Some(22));
+        assert_eq!(p.name.as_deref(), Some("2001:db8::1"));
+        let p = parse_quick_connect("alex@[::1]:2222");
+        assert_eq!(p.username.as_deref(), Some("alex"));
+        assert_eq!(p.hostname.as_deref(), Some("::1"));
+        assert_eq!(p.port, Some(2222));
+        let p = parse_quick_connect("ssh -p 2200 [fe80::1]");
+        assert_eq!(
+            (p.hostname.as_deref(), p.port),
+            (Some("fe80::1"), Some(2200))
+        );
+        let p = parse_quick_connect("ssh://me@[2001:db8::5]:22/");
+        assert_eq!(
+            (p.hostname.as_deref(), p.port),
+            (Some("2001:db8::5"), Some(22))
+        );
+        assert_eq!(parse_quick_connect("ssh -p 0 box").port, Some(22));
+        assert_eq!(parse_quick_connect("box:70000").port, Some(22));
     }
 }

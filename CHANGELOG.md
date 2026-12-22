@@ -2,6 +2,23 @@
 
 What changed in each stable release. Nightly builds list their commits on the [releases page](https://github.com/rexsystems/azalea/releases).
 
+## 0.3.1
+
+### New
+
+- Quick connect takes a whole ssh command line: `ssh -X -p 2222 user@host`, `-l`, `-x`, `-Y` and `ssh://` addresses.
+- A host's label color follows you into the session: its terminal gets a frame and a light tint in that color. One checkbox in the host turns it off.
+
+### Changed
+
+- The home page, hosts, keys, snippets, logs and settings are laid out again, with each page's actions in one place.
+
+### Fixed
+
+- Quick connect and jump hosts read IPv6 addresses: `root@2001:db8::1` and `[::1]:2222` connect to the right address and port, and a port outside 1-65535 is ignored.
+- Updating through dnf on Fedora no longer stops at a repository that can't be reached.
+- A build that the Linux updater can't install is no longer published.
+
 ## 0.3.0
 
 ### New

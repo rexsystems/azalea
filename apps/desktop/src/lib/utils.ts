@@ -59,27 +59,37 @@ export function parseQuickConnect(input: string): Partial<HostFormValues> {
   let hostname = trimmed;
   let port = 22;
 
-  const atIndex = trimmed.indexOf("@");
+  const atIndex = trimmed.lastIndexOf("@");
   if (atIndex > 0) {
     username = trimmed.slice(0, atIndex);
     hostname = trimmed.slice(atIndex + 1);
   }
 
-  const colonIndex = hostname.lastIndexOf(":");
-  if (colonIndex > 0) {
-    const maybePort = hostname.slice(colonIndex + 1);
-    const parsedPort = Number(maybePort);
-    if (!Number.isNaN(parsedPort) && maybePort === String(parsedPort)) {
-      port = parsedPort;
+  const toPort = (value: string): number | null => {
+    const n = Number(value);
+    return value === String(n) && Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
+  };
+  const bracketed = hostname.match(/^\[([^\]]+)\](?::(.*))?$/);
+  if (bracketed) {
+    // [IPv6]:port
+    hostname = bracketed[1];
+    port = (bracketed[2] !== undefined && toPort(bracketed[2])) || 22;
+  } else if ((hostname.match(/:/g) ?? []).length === 1) {
+    // host:port. Two or more colons is a bare IPv6 address without a port.
+    const colonIndex = hostname.lastIndexOf(":");
+    const parsed = colonIndex > 0 ? toPort(hostname.slice(colonIndex + 1)) : null;
+    if (parsed !== null) {
+      port = parsed;
       hostname = hostname.slice(0, colonIndex);
     }
   }
 
+  const isIp = /^[0-9.]+$/.test(hostname) || hostname.includes(":");
   return {
     username,
     hostname,
     port,
-    name: hostname.split(".")[0] || hostname,
+    name: isIp ? hostname : hostname.split(".")[0] || hostname,
   };
 }
 
