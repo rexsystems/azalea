@@ -4,7 +4,7 @@
 // The Worker stays small, and nothing it serves can change without a new
 // hash in this file.
 
-const COMMIT = "94f3e737e0f09ea00a0b17c23aaf0404d1339cb6";
+const COMMIT = "aee3a47fbd1e592d23eab124b66be77eb82ed2e3";
 const RAW = `https://raw.githubusercontent.com/rexsystems/azalea/${COMMIT}/`;
 
 const FILES = {
@@ -42,11 +42,11 @@ const FILES = {
   },
   "login.html": {
     path: "services/azalea-cloud/public/login.html",
-    sha256: "f6a0268074be3b0c30751fa09e3fe3fa7b882e539b0115474e5233c033396d8f",
+    sha256: "0b9d23d4e158d9be6c3dc4c8c835c204bc0519144c7ac97d7561fed668a22457",
   },
   "signup.html": {
     path: "services/azalea-cloud/public/signup.html",
-    sha256: "ae1010316131ec13becb1efd1a4361f52844fd5caa065901e8c91320e7e4db99",
+    sha256: "c3749871dd611657d1370284b57c2ddb0676b48273a9a9c40753f5b704f73a76",
   },
 };
 
