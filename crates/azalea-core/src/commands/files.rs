@@ -50,8 +50,12 @@ pub async fn pick_text_file(
         return Err("File is too large to import (16 MB limit).".to_string());
     }
 
+    // Exports of Windows programs come in UTF-16 or Windows-1252.
     let contents =
-        std::fs::read_to_string(&path).map_err(|_| "File is not valid UTF-8 text.".to_string())?;
+        super::client_import::decode_text(&std::fs::read(&path).map_err(|err| err.to_string())?);
+    if contents.contains('\0') {
+        return Err("This is not a text file.".to_string());
+    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

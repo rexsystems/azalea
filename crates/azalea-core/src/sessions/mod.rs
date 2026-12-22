@@ -1,11 +1,13 @@
 pub mod batch;
 pub mod connect;
 pub mod containers;
+pub mod live_folder;
 pub mod local;
 pub mod manager;
 pub mod mosh;
 pub mod proxy;
 pub mod serial;
+pub mod services;
 pub mod sftp_ops;
 pub mod socks;
 pub mod telnet;

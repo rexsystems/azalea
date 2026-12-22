@@ -460,40 +460,9 @@ impl AppState {
             .map(|(_, dir)| dir);
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let mut target = host.clone();
-            if Self::host_needs_key(&host) {
-                let Some(rx) = this
-                    .update(cx, |this, cx| this.pick_key_for_host(host.clone(), cx))
-                    .ok()
-                    .flatten()
-                else {
-                    return;
-                };
-                let Some(key_id) = rx.await.ok().flatten() else {
-                    return;
-                };
-                let updated = api::update_host(
-                    &core,
-                    host.id.clone(),
-                    api::UpdateHostInput {
-                        auth_type: Some("key".into()),
-                        key_id: Some(Some(key_id)),
-                        ..Default::default()
-                    },
-                );
-                match updated {
-                    Ok(h) => {
-                        target = h;
-                        let _ = this.update(cx, |this, cx| this.refresh_hosts(cx));
-                    }
-                    Err(err) => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.set_status(format!("Split failed: {}", bridge::clean_err(err)), cx)
-                        });
-                        return;
-                    }
-                }
-            }
+            let Some(target) = Self::with_sign_in(&this, &core, host, cx).await else {
+                return;
+            };
 
             let host_id = target.id.clone();
             let core2 = core.clone();
@@ -643,7 +612,7 @@ impl AppState {
     }
 
     /// "Connect all in a grid": every host (up to nine) in one split view.
-    /// Hosts that still need a key picked are skipped (one picker per host
+    /// Hosts with no key or password yet are skipped (one question per host
     /// would be a pile of dialogs); open those on their own.
     pub fn open_hosts_in_grid(&mut self, hosts: Vec<Host>, cx: &mut Context<Self>) {
         let (ready, need_key): (Vec<Host>, Vec<Host>) =
@@ -652,7 +621,7 @@ impl AppState {
         let ready: Vec<Host> = ready.into_iter().take(MAX_SPLIT_PANES).collect();
         let mut notes = Vec::new();
         if !need_key.is_empty() {
-            notes.push(format!("{} need a key picked first", need_key.len()));
+            notes.push(format!("{} need a key or password first", need_key.len()));
         }
         if extra > 0 {
             notes.push(format!("{extra} over the {MAX_SPLIT_PANES}-pane limit"));

@@ -5,7 +5,9 @@
 //! new to paint. Each tab owns a [`TerminalView`] that draws the grid and turns
 //! keys and mouse input into bytes for the session.
 
+pub mod guard;
 pub mod images;
+pub mod keep;
 mod keys;
 mod palette;
 pub mod share_tap;
@@ -489,8 +491,59 @@ impl AppState {
         crate::components::host_status::host_color(host, cx)
     }
 
+    /// The name of a tab's host, when it asks before risky commands.
+    pub fn protected_host(&self, tab_id: &str) -> Option<String> {
+        let tab = self.tabs.iter().find(|t| t.id == tab_id)?;
+        self.hosts
+            .iter()
+            .find(|h| h.id == tab.host_id && h.options.protect)
+            .map(|h| h.name.clone())
+    }
+
+    fn sync_protected(&self) {
+        guard::set_protected(
+            self.tabs
+                .iter()
+                .filter_map(|t| Some((t.id.clone(), self.protected_host(&t.id)?)))
+                .collect(),
+        );
+    }
+
+    /// Runs `then` now, or after a yes when `command` is risky and would run
+    /// on protected hosts (their names).
+    pub fn ask_if_risky(
+        &mut self,
+        command: &str,
+        hosts: Vec<String>,
+        then: impl Fn(&mut Self, &mut gpui::Window, &mut Context<Self>) + 'static,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let why = if hosts.is_empty() {
+            None
+        } else {
+            azalea_core::risky::risky(command)
+        };
+        let Some(why) = why else {
+            then(self, window, cx);
+            return;
+        };
+        let shown: String = command.chars().take(300).collect();
+        self.confirm(
+            crate::ui::overlay::Confirm::new(
+                format!("Run this on {}?", hosts.join(", ")),
+                format!("This command {why}:\n\n{shown}"),
+            )
+            .confirm_label("Run it")
+            .danger(),
+            then,
+            cx,
+        );
+    }
+
     /// After hosts change (a color picked, turned off): every open terminal.
     pub fn sync_session_colors(&mut self, cx: &mut Context<Self>) {
+        self.sync_protected();
         let views: Vec<(String, Entity<TerminalView>)> = self
             .terminal_views
             .iter()
@@ -544,6 +597,7 @@ impl AppState {
                 suggest::set_remote("local", suggest::parse_history(&text));
             });
         }
+        self.sync_protected();
         let id_owned = id.to_string();
         let session_color = self.session_color_for(id, cx);
         let view = cx.new(|cx| {

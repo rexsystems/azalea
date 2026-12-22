@@ -507,7 +507,9 @@ async fn dispatch(
                 .and_then(Value::as_u64)
                 .unwrap_or(DEFAULT_TIMEOUT)
                 .clamp(1, MAX_TIMEOUT);
-            if prefs.confirm_actions {
+            // Protected hosts ask for risky commands even with asking off.
+            let risky = host.options.protect && crate::risky::risky(command).is_some();
+            if prefs.confirm_actions || risky {
                 ask(
                     app,
                     "Run command",

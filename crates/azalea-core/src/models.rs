@@ -164,6 +164,10 @@ pub struct HostOptions {
     /// default) frames and tints the terminal in it while you're connected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_session: Option<bool>,
+    /// Ask before risky commands and pastes of several lines, for servers
+    /// that matter (see `risky`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protect: bool,
 }
 
 impl HostOptions {

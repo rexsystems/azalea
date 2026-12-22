@@ -191,6 +191,8 @@ pub struct TerminalView {
 
     /// A short note over the terminal: what a paste of a picture or files did.
     notice: Option<(String, bool)>,
+    /// Risky input waiting for a yes (`guard`).
+    held: Option<super::guard::Held>,
     notice_epoch: u64,
     _notice: Option<Task<()>>,
     /// A picture or files are being uploaded for a paste.
@@ -606,6 +608,7 @@ impl TerminalView {
             blink_epoch: 0,
             _blink: None,
             notice: None,
+            held: None,
             notice_epoch: 0,
             _notice: None,
             paste_busy: false,
@@ -740,7 +743,170 @@ impl TerminalView {
         super::suggest::complete(&self.id, &typed)
     }
 
+    /// Typed input, unless it is Enter on a risky command on a host that
+    /// asks first.
     fn send_data(&mut self, data: &[u8], cx: &mut Context<Self>) {
+        if data == b"\r" && !super::guard::protected_hosts(&self.id).is_empty() {
+            let asks = {
+                let term = self.shared.term.lock();
+                let alt = term.mode().contains(TermMode::ALT_SCREEN);
+                let line = super::cursor_line(&term);
+                let typed = self
+                    .recorder
+                    .prompt()
+                    .filter(|_| !alt)
+                    .and_then(|p| line.strip_prefix(p));
+                let cursor = term.grid().cursor.point;
+                // Inside tmux another pane can share the row: up to the cursor.
+                let row: String = if alt {
+                    super::row_text(&term, cursor.line, false)
+                        .chars()
+                        .take(cursor.column.0)
+                        .collect()
+                } else {
+                    line.clone()
+                };
+                super::guard::check_enter(typed, &row)
+            };
+            if let Some((shown, why)) = asks {
+                self.hold("\r".into(), shown, why, cx);
+                return;
+            }
+        }
+        self.send_data_now(data, cx);
+    }
+
+    fn hold(&mut self, data: String, shown: String, why: String, cx: &mut Context<Self>) {
+        self.held = Some(super::guard::Held { data, shown, why });
+        cx.notify();
+    }
+
+    /// The answer to the question over the terminal.
+    fn answer_held(&mut self, run: bool, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take().filter(|_| run) {
+            self.send_data_now(held.data.as_bytes(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Keys from a viewer of a shared session: they pass the same check, and
+    /// the answer is the host's to give.
+    pub fn type_from_viewer(&mut self, data: &[u8], cx: &mut Context<Self>) {
+        if self.held.is_some() {
+            return;
+        }
+        if data.contains(&b'\r') && !super::guard::protected_hosts(&self.id).is_empty() {
+            let row = super::cursor_line(&self.shared.term.lock());
+            let before = String::from_utf8_lossy(data).replace('\r', "\n");
+            let asks = super::guard::check_enter(None, &row)
+                .or_else(|| super::guard::check_paste(&before, false));
+            if let Some((shown, why)) = asks {
+                let why = format!("Typed by someone watching. {why}");
+                self.hold(String::from_utf8_lossy(data).into_owned(), shown, why, cx);
+                return;
+            }
+        }
+        super::write_raw(&self.id, data, cx);
+    }
+
+    fn render_held(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let held = self.held.as_ref()?;
+        let t = cx.az().clone();
+        let hosts = super::guard::protected_hosts(&self.id).join(", ");
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .p_3()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("terminal-held")
+                        .occlude()
+                        .w_full()
+                        .max_w(crate::ui::r(40.))
+                        .rounded_xl_tw()
+                        .border_1()
+                        .border_color(t.danger)
+                        .bg(t.bg_panel)
+                        .shadow_lg()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_sm_tw().semibold().text_color(t.text).child(
+                            if hosts.is_empty() {
+                                "Run this?".to_string()
+                            } else {
+                                format!("Run this on {hosts}?")
+                            },
+                        ))
+                        .child(
+                            div()
+                                .text_sm_tw()
+                                .text_color(t.text_secondary)
+                                .child(held.why.clone()),
+                        )
+                        .child(
+                            div()
+                                .rounded_lg_tw()
+                                .bg(t.bg_base)
+                                .px_3()
+                                .py_2()
+                                .text_xs_tw()
+                                .mono()
+                                .text_color(t.text)
+                                .children(
+                                    held.shown
+                                        .lines()
+                                        .map(|l| div().child(l.to_string()))
+                                        .collect::<Vec<_>>(),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .mt_1()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_xs_tw()
+                                        .text_color(t.text_muted)
+                                        .child("Esc goes back, Ctrl+Enter runs it"),
+                                )
+                                .child(
+                                    crate::ui::controls::button("terminal-held-no")
+                                        .secondary()
+                                        .sm()
+                                        .label("Go back")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            window.focus(&this.focus, cx);
+                                            this.answer_held(false, cx)
+                                        })),
+                                )
+                                .child(
+                                    crate::ui::controls::button("terminal-held-yes")
+                                        .danger()
+                                        .sm()
+                                        .label("Run it")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            window.focus(&this.focus, cx);
+                                            this.answer_held(true, cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn send_data_now(&mut self, data: &[u8], cx: &mut Context<Self>) {
         let text = String::from_utf8_lossy(data).into_owned();
         let command = {
             let mut term = self.shared.term.lock();
@@ -847,7 +1013,26 @@ impl TerminalView {
             .lock()
             .mode()
             .contains(TermMode::BRACKETED_PASTE);
-        self.send_data(paste_bytes(text, bracketed).as_bytes(), cx);
+        if self.held.is_some() {
+            return;
+        }
+        let data = paste_bytes(text, bracketed);
+        if !super::guard::protected_hosts(&self.id).is_empty() {
+            // Full-screen programs (an editor) take pastes as text.
+            let alt = self
+                .shared
+                .term
+                .lock()
+                .mode()
+                .contains(TermMode::ALT_SCREEN);
+            if let Some((shown, why)) =
+                super::guard::check_paste(text, bracketed).filter(|_| !alt || !bracketed)
+            {
+                self.hold(data, shown, why, cx);
+                return;
+            }
+        }
+        self.send_data_now(data.as_bytes(), cx);
     }
 
     /// Shows a note over the terminal for a few seconds (errors stay longer).
@@ -1068,6 +1253,16 @@ impl TerminalView {
         let k = &ev.keystroke;
         let m = &k.modifiers;
         let key = k.key.to_ascii_lowercase();
+        // A question is open: nothing reaches the shell until it's answered.
+        if self.held.is_some() {
+            cx.stop_propagation();
+            match key.as_str() {
+                "escape" => self.answer_held(false, cx),
+                "enter" if m.control || m.platform => self.answer_held(true, cx),
+                _ => {}
+            }
+            return;
+        }
         let ctrl_v = crate::prefs::terminal_settings().ctrl_v_to_paste;
         match clipboard_shortcut(&key, m, ctrl_v) {
             Some(Shortcut::Copy) => {
@@ -2373,6 +2568,7 @@ impl Render for TerminalView {
         let layout = self.layout.clone();
         let m = metrics(window);
         let search = self.render_search(cx);
+        let held = self.render_held(cx);
         let notice = self.notice.clone().map(|(text, error)| {
             div()
                 .absolute()
@@ -2613,7 +2809,8 @@ impl Render for TerminalView {
                             .child(grid),
                     )
                     .children(search)
-                    .children(notice),
+                    .children(notice)
+                    .children(held),
             )
     }
 }

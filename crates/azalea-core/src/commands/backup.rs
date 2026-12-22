@@ -381,6 +381,26 @@ pub fn import_data_file(
         }
     }
 
+    if let Some(hosts) = super::client_import::parse_client_file(&data) {
+        if hosts.is_empty() {
+            return Err("No SSH hosts found in this file.".to_string());
+        }
+        if replace {
+            let db = db.lock();
+            for host in db.list_hosts().map_err(|err| err.to_string())? {
+                let _ = delete_host_password(&host.id);
+            }
+            db.clear_all_hosts().map_err(|err| err.to_string())?;
+        }
+        let result = super::client_import::save_hosts(&db, &hosts, false)?;
+        return Ok(ImportResult {
+            hosts_imported: result.hosts_imported,
+            keys_imported: 0,
+            groups_imported: result.groups_imported,
+            format: "ssh-client".to_string(),
+        });
+    }
+
     if data.contains("Host ") {
         let count = import_ssh_config(&db, &data, replace)?;
         return Ok(ImportResult {

@@ -262,7 +262,17 @@ impl AppState {
                         &core,
                         vec![api::filter(
                             "Backup / Import",
-                            &["json", "tbk", "conf", "cfg", "txt"],
+                            &[
+                                "json",
+                                "tbk",
+                                "conf",
+                                "cfg",
+                                "txt",
+                                "csv",
+                                "reg",
+                                "ini",
+                                "mxtsessions",
+                            ],
                         )],
                     )
                     .await
@@ -1729,6 +1739,22 @@ fn terminal(
                 let mut next = prefs::terminal_settings();
                 next.highlight_keywords = v;
                 prefs::set_terminal_settings(next, cx);
+            }),
+        )
+        .child(
+            setting_toggle(
+                "settings-keep-text",
+                "Workspaces remember terminal text",
+                settings.keep_text,
+            )
+            .description("Opening a saved workspace shows what was in its terminals before, up to 2000 lines each. Encrypted, only on this computer. Turning it off deletes what was kept.")
+            .on_change(move |v, _, cx| {
+                let mut next = prefs::terminal_settings();
+                next.keep_text = v;
+                prefs::set_terminal_settings(next, cx);
+                if !v {
+                    crate::terminal::keep::forget_all();
+                }
             }),
         )
         .child(

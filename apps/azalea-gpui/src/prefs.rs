@@ -82,6 +82,8 @@ pub struct TerminalSettings {
     /// ERROR in red and WARN in yellow where a program printed them in the
     /// default color.
     pub highlight_keywords: bool,
+    /// Saved workspaces keep the text of their terminals (sealed on disk).
+    pub keep_text: bool,
 }
 
 impl Default for TerminalSettings {
@@ -93,6 +95,7 @@ impl Default for TerminalSettings {
             font_size: 16.0,
             autosuggest: false,
             highlight_keywords: true,
+            keep_text: true,
         }
     }
 }
@@ -107,6 +110,7 @@ struct PartialTerminalSettings {
     #[serde(rename = "suggestCommands")]
     autosuggest: Option<bool>,
     highlight_keywords: Option<bool>,
+    keep_text: Option<bool>,
 }
 
 pub fn clamp_font_size(size: f32) -> f32 {
@@ -127,6 +131,7 @@ pub fn terminal_settings() -> TerminalSettings {
             font_size: clamp_font_size(p.font_size.unwrap_or(d.font_size)),
             autosuggest: p.autosuggest.unwrap_or(d.autosuggest),
             highlight_keywords: p.highlight_keywords.unwrap_or(d.highlight_keywords),
+            keep_text: p.keep_text.unwrap_or(d.keep_text),
         },
         None => d,
     }

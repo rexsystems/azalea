@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod ai;
 pub mod backup;
+pub mod client_import;
 pub mod files;
 pub mod forwards;
 pub mod groups;

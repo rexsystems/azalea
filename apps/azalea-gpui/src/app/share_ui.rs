@@ -40,6 +40,7 @@ impl AppState {
         self.forwards_open = false;
         self.tmux_open = false;
         self.containers_open = false;
+        self.services_open = false;
         self.share_ui.open = !self.share_ui.open;
         self.share_ui.error = None;
         self.share_ui.copied = false;
@@ -137,7 +138,10 @@ impl AppState {
             Event::Input(data) => {
                 // Typing is allowed only while the host says so.
                 if share_tap::allows_input(sid) {
-                    crate::terminal::write_raw(sid, &data, cx);
+                    match self.terminal_views.get(sid).cloned() {
+                        Some(view) => view.update(cx, |v, cx| v.type_from_viewer(&data, cx)),
+                        None => crate::terminal::write_raw(sid, &data, cx),
+                    }
                 }
             }
             Event::Reconnecting(_) => {

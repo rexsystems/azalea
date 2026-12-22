@@ -333,3 +333,38 @@ pub fn store_mcp_token(token: &str) -> anyhow::Result<()> {
 pub fn get_mcp_token() -> anyhow::Result<Option<String>> {
     load_secret("mcp-token", &mcp_token_path()?, &legacy_mcp_token_path()?)
 }
+
+/// Seals text the app keeps on disk (terminal text of saved workspaces) with
+/// a key made for this computer and held with the other secrets.
+fn local_text_key() -> anyhow::Result<VaultKey> {
+    static KEY: OnceLock<VaultKey> = OnceLock::new();
+    static MAKING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _one = MAKING.lock();
+    if let Some(key) = KEY.get() {
+        return Ok(*key);
+    }
+    let path = passwords_dir()?.join("local-text.enc");
+    let legacy = passwords_dir()?.join("local-text");
+    let saved = load_secret("local-text-key", &path, &legacy)?
+        .and_then(|hex_key| hex::decode(hex_key.trim()).ok())
+        .and_then(|raw| VaultKey::try_from(raw.as_slice()).ok());
+    let key = match saved {
+        Some(key) => key,
+        None => {
+            let mut key = [0u8; KEY_LEN];
+            rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut key);
+            store_secret("local-text-key", &path, &legacy, &hex::encode(key))?;
+            key
+        }
+    };
+    let _ = KEY.set(key);
+    Ok(key)
+}
+
+pub fn seal_local_text(text: &str) -> anyhow::Result<String> {
+    encrypt(&local_text_key()?, text.as_bytes())
+}
+
+pub fn open_local_text(sealed: &str) -> anyhow::Result<String> {
+    Ok(String::from_utf8(decrypt(&local_text_key()?, sealed)?)?)
+}

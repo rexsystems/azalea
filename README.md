@@ -29,7 +29,7 @@ Browse the [full screenshot gallery](docs/screenshots/README.md) for desktop pag
 - Shell integration for bash, zsh and fish: jump between prompts, copy the last command's output, open new panes in the same folder, and get a notification when a long command finishes
 - Command suggestions from your history and the server's (off by default)
 - Session recording as [asciicast v2](https://docs.asciinema.org/manual/asciicast/v2/) files, with a player inside Azalea. `asciinema play` opens them too
-- Saved workspaces: tab order, splits and the active tab, reopened as new sessions
+- Saved workspaces: tab order, splits, the active tab and the terminals' earlier text, reopened as new sessions
 
 ### Share a session
 
@@ -48,12 +48,15 @@ Share a terminal as a link that opens in any browser. Viewers watch live, and ca
 ### On the server
 
 - Docker and Podman containers: see what is running, open a shell or follow the logs in a new tab, start, stop and restart
+- systemd services: what runs and what failed, logs in a new tab, start, stop and restart
 - tmux sessions: list, attach and create them, or have a host always come back to the same one
-- File manager with two panes, between your computer and a server or between two servers. Transfers queue and resume, folders can be compared, and permissions, archives and text files are handled in place
-- Snippets, and [batch commands](docs/batch-commands.md) that run on many hosts with separate output and exit codes
+- File manager with two panes, between your computer and a server or between two servers. Transfers queue and resume, folders can be compared, and permissions, archives and text files are handled in place. A live folder uploads what you save
+- Snippets with blanks to fill in (`docker logs {{container}}`), and [batch commands](docs/batch-commands.md) that run on many hosts with separate output and exit codes
 
 ### Hosts, keys and sync
 
+- "Ask before risky commands" for servers that matter: `rm -rf`, `reboot` or `DROP TABLE` wait for a second yes
+- Import from PuTTY, WinSCP, MobaXterm, an SSH config or a CSV
 - Host groups, and import or export as Azalea backups (encrypted with a passphrase, or plain), OpenSSH `config` or JSON
 - Generate ed25519 keys or import existing ones. Secrets stay in the OS keychain
 - Optional [sync](docs/cloud-sync.md), encrypted on your device, through OneDrive, Dropbox or your own server (Google Drive is turned off for now)

@@ -139,12 +139,10 @@ impl AppState {
         .detach();
     }
 
-    fn snippet_run(&mut self, command: String, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.active_tab().map(|t| t.id.clone()) else {
-            return;
-        };
-        crate::terminal::send_command(&tab_id, &command, "snippet", cx);
-        self.select_tab(&tab_id, cx);
+    fn snippet_run(&mut self, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.active_tab().map(|t| t.id.clone()) {
+            self.run_snippet_in(tab_id, command, window, cx);
+        }
     }
 }
 
@@ -179,7 +177,9 @@ fn editor(
                         _ => {}
                     }
                 }))
-                .child(text_field(command).label("Command").mono()),
+                .child(text_field(command).label("Command").mono().hint(
+                    "{{name}} asks for a value when it runs, {{lines:100}} starts from 100.",
+                )),
         )
         .child(
             div()
@@ -360,9 +360,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         .tooltip(crate::ui::tooltip::text(format!("Run in {title}")))
                         .child(icon(IconName::Play).size(14.))
                         .child(div().truncate().child("Run"))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.snippet_run(cmd.clone(), cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.snippet_run(cmd.clone(), window, cx)
+                        })),
                 );
             }
             let (s1, s2, s3) = (snippet.clone(), snippet.clone(), snippet.clone());

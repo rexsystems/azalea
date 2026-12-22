@@ -91,6 +91,86 @@ pub fn parse_workspaces(raw: Option<String>) -> Result<Vec<SavedWorkspace>, ()> 
 }
 
 impl AppState {
+    /// Saves the text of one workspace tab, before it goes away.
+    pub(super) fn keep_tab_text(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        let Some((workspace, index)) = self.workspace_tabs.remove(tab_id) else {
+            return;
+        };
+        if !crate::prefs::terminal_settings().keep_text {
+            return;
+        }
+        if let Some(text) = crate::terminal::keep::text_of(tab_id) {
+            cx.background_executor()
+                .spawn(async move {
+                    crate::terminal::keep::write(&workspace, index, &text);
+                })
+                .detach();
+        }
+    }
+
+    fn workspace_texts(&self) -> Vec<(String, usize, String)> {
+        if !crate::prefs::terminal_settings().keep_text {
+            return Vec::new();
+        }
+        self.workspace_tabs
+            .iter()
+            .filter_map(|(tab, (workspace, index))| {
+                let text = crate::terminal::keep::text_of(tab)?;
+                Some((workspace.clone(), *index, text))
+            })
+            .collect()
+    }
+
+    /// On quit: everything at once, waited for.
+    pub fn keep_all_text(&self) {
+        for (workspace, index, text) in self.workspace_texts() {
+            crate::terminal::keep::write(&workspace, index, &text);
+        }
+    }
+
+    /// Every half minute while workspace tabs are open, so a crash loses
+    /// little. Unchanged text isn't written again.
+    fn start_keeping_text(&mut self, cx: &mut Context<Self>) {
+        if self.keeping_text {
+            return;
+        }
+        self.keeping_text = true;
+        cx.spawn(async move |this, cx| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut written: std::collections::HashMap<(String, usize), u64> = Default::default();
+            loop {
+                let texts = this.update(cx, |this, _| {
+                    if this.workspace_tabs.is_empty() {
+                        this.keeping_text = false;
+                        return None;
+                    }
+                    Some(this.workspace_texts())
+                });
+                let Ok(Some(texts)) = texts else { return };
+                let mut changed = Vec::new();
+                for (workspace, index, text) in texts {
+                    let mut h = DefaultHasher::new();
+                    text.hash(&mut h);
+                    let hash = h.finish();
+                    if written.insert((workspace.clone(), index), hash) != Some(hash) {
+                        changed.push((workspace, index, text));
+                    }
+                }
+                cx.background_executor()
+                    .spawn(async move {
+                        for (workspace, index, text) in changed {
+                            crate::terminal::keep::write(&workspace, index, &text);
+                        }
+                    })
+                    .await;
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(30))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
     /// Reloads the saved workspaces when the active account changes.
     pub fn load_workspaces(&mut self) {
         let account_id = self.active_account.as_ref().map(|a| a.id.clone());
@@ -188,13 +268,21 @@ impl AppState {
             .iter()
             .position(|t| Some(&t.id) == self.active_tab_id.as_ref())
             .unwrap_or(0) as i64;
+        let tab_ids: Vec<String> = visible.iter().map(|t| t.id.clone()).collect();
         let split_ratio = (self.split_ratio as f64).clamp(0.2, 0.8);
         let split_row_ratio = Some((self.split_row_ratio as f64).clamp(0.2, 0.8));
         self.prompt(
             PendingPrompt::new("Save workspace", move |name, this, _, cx| {
                 let mut items = this.visible_workspaces().to_vec();
+                let id = uuid::Uuid::new_v4().to_string();
+                for (index, tab) in tab_ids.iter().enumerate() {
+                    if this.tabs.iter().any(|t| &t.id == tab) {
+                        this.workspace_tabs.insert(tab.clone(), (id.clone(), index));
+                    }
+                }
+                this.start_keeping_text(cx);
                 items.push(SavedWorkspace {
-                    id: uuid::Uuid::new_v4().to_string(),
+                    id,
                     name,
                     tabs: tabs.clone(),
                     active_tab,
@@ -249,6 +337,8 @@ impl AppState {
             .confirm_label("Delete")
             .danger(),
             move |this, _, cx| {
+                this.workspace_tabs.retain(|_, (w, _)| w != &id);
+                crate::terminal::keep::forget(&id);
                 let items = this
                     .visible_workspaces()
                     .iter()
@@ -287,7 +377,14 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let mut ids: Vec<String> = Vec::new();
             let mut failed = false;
-            for tab in &workspace.tabs {
+            for (index, tab) in workspace.tabs.iter().enumerate() {
+                let text = if crate::prefs::terminal_settings().keep_text {
+                    let id = workspace.id.clone();
+                    cx.background_executor().spawn(async move { crate::terminal::keep::read(&id, index) })
+                        .await
+                } else {
+                    None
+                };
                 let still = this
                     .update(cx, |this, _| this.active_account.as_ref().map(|a| a.id.clone()) == account_id)
                     .unwrap_or(false);
@@ -299,14 +396,14 @@ impl AppState {
                     return;
                 }
                 let id = if tab.local {
-                    this.update(cx, |this, cx| Some(this.open_local_terminal(cx))).ok().flatten()
+                    this.update(cx, |this, cx| Some(this.open_local_with_text(text, cx))).ok().flatten()
                 } else {
                     let host = this
                         .update(cx, |this, _| this.hosts.iter().find(|h| h.id == tab.host_id).cloned())
                         .ok()
                         .flatten();
                     match host {
-                        Some(host) => match this.update(cx, |this, cx| this.connect_to_host(host, cx)) {
+                        Some(host) => match this.update(cx, |this, cx| this.connect_with_text(host, text, cx)) {
                             Ok(task) => task.await,
                             Err(_) => None,
                         },
@@ -314,7 +411,16 @@ impl AppState {
                     }
                 };
                 match id {
-                    Some(id) => ids.push(id),
+                    Some(id) => {
+                        let place = (workspace.id.clone(), index);
+                        let _ = this.update(cx, |this, cx| {
+                            // Opened twice: the newest one is remembered.
+                            this.workspace_tabs.retain(|_, p| *p != place);
+                            this.workspace_tabs.insert(id.clone(), place);
+                            this.start_keeping_text(cx);
+                        });
+                        ids.push(id)
+                    }
                     None => {
                         failed = true;
                         break;

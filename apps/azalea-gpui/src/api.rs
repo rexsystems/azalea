@@ -1179,3 +1179,53 @@ pub use azalea_core::share as share_core;
 pub async fn share_create(app: &AppHandle) -> R<share_core::Created> {
     share_core::create(sync(app).inner(), reg(app).inner()).await
 }
+
+// ---------- hosts from other SSH clients (settings/import.rs, home.rs) ----------
+
+pub use c::client_import::{ClientHost, ClientImportResult, ClientKind};
+
+pub async fn scan_ssh_clients(app: &AppHandle) -> R<Vec<ClientHost>> {
+    c::client_import::scan_ssh_clients(db(app)).await
+}
+pub async fn import_ssh_clients(app: &AppHandle, ids: Vec<String>) -> R<ClientImportResult> {
+    c::client_import::import_ssh_clients(db(app), ids).await
+}
+
+// ---------- systemd services on the server (app/services_ui.rs) ----------
+
+use azalea_core::sessions::services as servicesc;
+pub use azalea_core::sessions::services::{
+    Acted as ServiceActed, Action as ServiceAction, Listing as ServiceListing, Service,
+};
+
+pub async fn services_list(app: &AppHandle, sid: String) -> R<ServiceListing> {
+    servicesc::list(&mgr(app), &sid)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn service_act(
+    app: &AppHandle,
+    sid: String,
+    name: String,
+    action: ServiceAction,
+) -> R<ServiceActed> {
+    servicesc::act(&mgr(app), &sid, &name, action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// ---------- live folders (pages/files/live.rs) ----------
+
+pub use azalea_core::sessions::live_folder::Event as LiveEvent;
+
+/// Uploads what changes in `local` to `remote` until `cancel`.
+pub async fn live_folder_run(
+    app: AppHandle,
+    sid: String,
+    local: std::path::PathBuf,
+    remote: String,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_event: impl FnMut(LiveEvent) + Send + 'static,
+) {
+    azalea_core::sessions::live_folder::run(mgr(&app), sid, local, remote, cancel, on_event).await
+}

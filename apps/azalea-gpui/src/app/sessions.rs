@@ -22,6 +22,10 @@ impl AppState {
         if host.options.telnet || host.options.serial.is_some() {
             return false;
         }
+        // The system agent brings its own keys.
+        if host.options.use_agent && host.key_id.is_none() {
+            return false;
+        }
         if api::host_has_password(host.id.clone()).unwrap_or(false) {
             return false;
         }
@@ -39,40 +43,19 @@ impl AppState {
         host: Host,
         cx: &mut Context<Self>,
     ) -> gpui::Task<Option<String>> {
+        self.connect_with_text(host, None, cx)
+    }
+
+    /// Connects with earlier terminal text already above the new session's.
+    pub(super) fn connect_with_text(
+        &mut self,
+        host: Host,
+        text: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<Option<String>> {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let mut target = host.clone();
-            if Self::host_needs_key(&host) {
-                let rx = this
-                    .update(cx, |this, cx| this.pick_key_for_host(host.clone(), cx))
-                    .ok()
-                    .flatten()?;
-                let key_id = rx.await.ok().flatten()?;
-                let updated = api::update_host(
-                    &core,
-                    host.id.clone(),
-                    api::UpdateHostInput {
-                        auth_type: Some("key".into()),
-                        key_id: Some(Some(key_id)),
-                        ..Default::default()
-                    },
-                );
-                match updated {
-                    Ok(h) => {
-                        target = h;
-                        let name = host.name.clone();
-                        let _ = this.update(cx, |this, cx| {
-                            this.refresh_hosts(cx);
-                            this.set_status(format!("Saved key on {name}"), cx);
-                        });
-                    }
-                    Err(err) => {
-                        let _ =
-                            this.update(cx, |this, cx| this.set_status(bridge::clean_err(err), cx));
-                        return None;
-                    }
-                }
-            }
+            let target = Self::with_sign_in(&this, &core, host, cx).await?;
 
             let _ = this.update(cx, |this, cx| {
                 this.connecting_host_id = Some(target.id.clone());
@@ -109,6 +92,9 @@ impl AppState {
                     popped_out: false,
                 });
                 this.ensure_terminal(&session_id, false, cx);
+                if let Some(text) = &text {
+                    crate::terminal::keep::restore(&session_id, text);
+                }
                 this.active_tab_id = Some(session_id.clone());
                 this.viewing_terminal = true;
                 this.after_view_change(cx);
@@ -160,20 +146,60 @@ impl AppState {
         cx.notify();
     }
 
-    /// pickKeyForHost: shows the key picker and resolves with the chosen key.
-    pub(crate) fn pick_key_for_host(
-        &mut self,
+    /// Asks how to sign in when the host has neither a key nor a password,
+    /// and saves the answer on it. None when the dialog was closed.
+    pub(super) async fn with_sign_in(
+        this: &gpui::WeakEntity<Self>,
+        core: &azalea_core::host::AppHandle,
         host: Host,
-        cx: &mut Context<Self>,
-    ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        if self.keys.is_empty() {
-            self.set_status("Add an SSH key in Keychain first.", cx);
-            return None;
+        cx: &mut gpui::AsyncApp,
+    ) -> Option<Host> {
+        if !Self::host_needs_key(&host) {
+            return Some(host);
         }
         let (tx, rx) = futures::channel::oneshot::channel();
-        self.key_picker = Some(KeyPicker { host, resolve: tx });
-        cx.notify();
-        Some(rx)
+        let asked = host.clone();
+        this.update(cx, |this, cx| {
+            this.key_picker = Some(KeyPicker {
+                host: asked,
+                focus_password: true,
+                resolve: tx,
+            });
+            cx.notify();
+        })
+        .ok()?;
+        let (what, input) = match rx.await.ok().flatten()? {
+            SignIn::Key(key_id) => (
+                "key",
+                api::UpdateHostInput {
+                    auth_type: Some("key".into()),
+                    key_id: Some(Some(key_id)),
+                    ..Default::default()
+                },
+            ),
+            SignIn::Password(password) => (
+                "password",
+                api::UpdateHostInput {
+                    auth_type: Some("password".into()),
+                    password: Some(password),
+                    ..Default::default()
+                },
+            ),
+        };
+        let updated = api::update_host(core, host.id.clone(), input);
+        this.update(cx, |this, cx| match updated {
+            Ok(saved) => {
+                this.refresh_hosts(cx);
+                this.set_status(format!("Saved {what} on {}", saved.name), cx);
+                Some(saved)
+            }
+            Err(err) => {
+                this.set_status(bridge::clean_err(err), cx);
+                None
+            }
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn connect_host(&mut self, host: Host, cx: &mut Context<Self>) {
@@ -182,6 +208,14 @@ impl AppState {
 
     /// openLocalTerminal
     pub fn open_local_terminal(&mut self, cx: &mut Context<Self>) -> String {
+        self.open_local_with_text(None, cx)
+    }
+
+    pub(super) fn open_local_with_text(
+        &mut self,
+        text: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> String {
         let session_id = api::create_local_session_id();
         self.tabs.push(TabSession {
             id: session_id.clone(),
@@ -198,6 +232,9 @@ impl AppState {
             popped_out: false,
         });
         self.ensure_terminal(&session_id, true, cx);
+        if let Some(text) = &text {
+            crate::terminal::keep::restore(&session_id, text);
+        }
         self.active_tab_id = Some(session_id.clone());
         self.viewing_terminal = true;
         self.status_message = "Local terminal".into();
@@ -244,6 +281,7 @@ impl AppState {
     }
 
     pub fn remove_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        self.keep_tab_text(tab_id, cx);
         if self.files_panel_session_id.as_deref() == Some(tab_id) {
             self.files_panel_session_id = None;
         }
@@ -256,6 +294,7 @@ impl AppState {
         self.shell_cwd.remove(tab_id);
         self.pending_cd.remove(tab_id);
         self.pending_line.remove(tab_id);
+        self.live_stop_session(tab_id);
         if self.live_shares.contains_key(tab_id) {
             self.stop_share(tab_id, cx);
         }

@@ -67,6 +67,7 @@ pub fn set_icon_pack(pack: IconPack, cx: &mut App) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
+    Activity,
     AlertTriangle,
     ArrowLeft,
     ArrowLeftRight,
@@ -102,6 +103,7 @@ pub enum IconName {
     LogOut,
     Message,
     Minus,
+    More,
     Network,
     Pause,
     Pencil,
@@ -131,6 +133,7 @@ impl IconName {
     pub fn file_stem(self) -> &'static str {
         // The Debug name is the file name the generator wrote.
         match self {
+            IconName::Activity => "Activity",
             IconName::AlertTriangle => "AlertTriangle",
             IconName::ArrowLeft => "ArrowLeft",
             IconName::ArrowLeftRight => "ArrowLeftRight",
@@ -166,6 +169,7 @@ impl IconName {
             IconName::LogOut => "LogOut",
             IconName::Message => "Message",
             IconName::Minus => "Minus",
+            IconName::More => "More",
             IconName::Network => "Network",
             IconName::Pencil => "Pencil",
             IconName::Pause => "Pause",

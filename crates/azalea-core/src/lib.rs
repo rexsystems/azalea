@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod models;
 pub mod openssh;
 pub mod recording;
+pub mod risky;
 pub mod sessions;
 pub mod share;
 pub mod store;

@@ -902,7 +902,21 @@ impl AppState {
                     h.up(cx, |this, _| this.ai_panel.pending.clear());
                     return Ok(());
                 }
-                if p.access == "confirm" {
+                // Protected hosts ask for risky commands even with full access.
+                let risky = actions.iter().any(|a| match a {
+                    PendingAction::Shell { command } => {
+                        azalea_core::risky::risky(command).is_some()
+                    }
+                    PendingAction::Write { .. } => false,
+                }) && h
+                    .up(cx, |this, _| {
+                        this.ai_panel
+                            .session_id
+                            .as_deref()
+                            .is_some_and(|s| this.protected_host(s).is_some())
+                    })
+                    .unwrap_or(true);
+                if p.access == "confirm" || risky {
                     h.up(cx, |this, cx| {
                         this.ai_panel.pending = actions.clone();
                         this.ap_wait_for_approval(actions.len(), cx);

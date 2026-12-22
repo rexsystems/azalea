@@ -814,6 +814,26 @@ impl AppState {
             );
         }
 
+        {
+            let v = view.clone();
+            body = body.child(
+                checkbox(
+                    "drawer-protect",
+                    "Ask before risky commands",
+                    f.options.protect,
+                )
+                .description("For production: rm -rf, reboot, DROP TABLE and long pastes.")
+                .on_change(move |on, _, cx| {
+                    let _ = v.update(cx, |this, cx| {
+                        if let Some(f) = this.host_form.as_mut() {
+                            f.options.protect = on;
+                        }
+                        cx.notify();
+                    });
+                }),
+            );
+        }
+
         // Tags
         let tags = f.options.tags.clone();
         let mut tag_box = div()

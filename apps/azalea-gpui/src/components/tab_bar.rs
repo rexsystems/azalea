@@ -1,15 +1,18 @@
 //! TabBar.tsx and the tab actions App.tsx gives it.
 
+use std::rc::Rc;
+
 use gpui::{
     div, prelude::*, px, AnyElement, Context, ElementId, IntoElement, SharedString, Window,
 };
 
 use crate::api;
 use crate::app::{AppState, TabStatus};
+use crate::components::context_menu::{MenuItem, MenuSection};
 use crate::components::host_status::host_color;
 use crate::theme::{css, ActiveAz};
 use crate::ui::icon::{icon, IconName};
-use crate::ui::style::Tw;
+use crate::ui::style::{rpx, Tw};
 
 pub struct DisplayTab {
     pub id: String,
@@ -17,6 +20,45 @@ pub struct DisplayTab {
     pub status: TabStatus,
     pub color: Option<gpui::Hsla>,
     pub broadcast: bool,
+}
+
+type Act = Rc<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>;
+
+/// First to leave the bar when it gets tight.
+const INTO_MORE: [&str; 9] = [
+    "Recordings",
+    "Pop out terminal",
+    "Record session",
+    "Broadcast input to all terminals",
+    "tmux sessions",
+    "Containers",
+    "Services",
+    "Share session",
+    "Port forwarding",
+];
+
+/// Splits the actions into what stays and what goes in the menu. One that is
+/// on (an open panel, a recording) stays, so its state shows.
+fn split_actions<T>(
+    mut acts: Vec<T>,
+    room: usize,
+    title: impl Fn(&T) -> &str,
+    on: impl Fn(&T) -> bool,
+) -> (Vec<T>, Vec<T>) {
+    let mut more = Vec::new();
+    if acts.len() > room {
+        for name in INTO_MORE {
+            // One slot goes to the More button itself.
+            if acts.len() < room {
+                break;
+            }
+            if let Some(i) = acts.iter().position(|a| title(a) == name && !on(a)) {
+                more.push(acts.remove(i));
+            }
+        }
+    }
+    more.reverse();
+    (acts, more)
 }
 
 pub fn ai_enabled() -> bool {
@@ -69,14 +111,15 @@ impl AppState {
             .unwrap_or(0)
     }
 
-    fn tab_actions(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        type Act = Box<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>;
+    /// The buttons right of the tabs. Past `room` of them, the ones used
+    /// least move into a "More" menu so the tabs keep readable names.
+    fn tab_actions(&mut self, room: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut acts: Vec<(IconName, String, bool, Act)> = Vec::new();
         acts.push((
             IconName::SquareTerminal,
             "New local terminal".into(),
             false,
-            Box::new(|this, _, cx| {
+            Rc::new(|this, _, cx| {
                 this.open_local_terminal(cx);
             }),
         ));
@@ -89,7 +132,7 @@ impl AppState {
                         IconName::FolderTree,
                         "File browser".into(),
                         files_open,
-                        Box::new(|this, _, cx| {
+                        Rc::new(|this, _, cx| {
                             if let Some(id) = this.active_tab_id.clone() {
                                 this.files_panel_session_id =
                                     if this.files_panel_session_id.as_ref() == Some(&id) {
@@ -111,11 +154,12 @@ impl AppState {
                             "Port forwarding".into()
                         },
                         self.forwards_open || n > 0,
-                        Box::new(|this, _, cx| {
+                        Rc::new(|this, _, cx| {
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
                             this.tmux_open = false;
                             this.containers_open = false;
+                            this.services_open = false;
                             this.share_ui.open = false;
                             this.forwards_open = !this.forwards_open;
                             cx.notify();
@@ -131,13 +175,13 @@ impl AppState {
                         "Record session".into()
                     },
                     recording,
-                    Box::new(|this, _, cx| this.toggle_recording(cx)),
+                    Rc::new(|this, _, cx| this.toggle_recording(cx)),
                 ));
                 acts.push((
                     IconName::Play,
                     "Recordings".into(),
                     self.pages.recordings.list_open,
-                    Box::new(|this, _, cx| this.open_recordings(cx)),
+                    Rc::new(|this, _, cx| this.open_recordings(cx)),
                 ));
                 let shared = self.is_shared(&active.id);
                 acts.push((
@@ -148,19 +192,20 @@ impl AppState {
                         "Share session".into()
                     },
                     shared || self.share_ui.open,
-                    Box::new(|this, _, cx| this.toggle_share_popover(cx)),
+                    Rc::new(|this, _, cx| this.toggle_share_popover(cx)),
                 ));
                 if !api::is_local_session(&active.id) && self.tab_is_ssh(&active) {
                     acts.push((
                         IconName::Layers,
                         "tmux sessions".into(),
                         self.tmux_open,
-                        Box::new(|this, _, cx| {
+                        Rc::new(|this, _, cx| {
                             this.forwards_open = false;
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
                             this.share_ui.open = false;
                             this.containers_open = false;
+                            this.services_open = false;
                             this.tmux_open = !this.tmux_open;
                             cx.notify();
                         }),
@@ -169,13 +214,29 @@ impl AppState {
                         IconName::Container,
                         "Containers".into(),
                         self.containers_open,
-                        Box::new(|this, _, cx| {
+                        Rc::new(|this, _, cx| {
                             this.forwards_open = false;
                             this.snippets_open = false;
                             this.ai_panel_session_id = None;
                             this.share_ui.open = false;
                             this.tmux_open = false;
+                            this.services_open = false;
                             this.containers_open = !this.containers_open;
+                            cx.notify();
+                        }),
+                    ));
+                    acts.push((
+                        IconName::Activity,
+                        "Services".into(),
+                        self.services_open,
+                        Rc::new(|this, _, cx| {
+                            this.forwards_open = false;
+                            this.snippets_open = false;
+                            this.ai_panel_session_id = None;
+                            this.share_ui.open = false;
+                            this.tmux_open = false;
+                            this.containers_open = false;
+                            this.services_open = !this.services_open;
                             cx.notify();
                         }),
                     ));
@@ -184,11 +245,12 @@ impl AppState {
                     IconName::FileCode,
                     "Snippets".into(),
                     self.snippets_open,
-                    Box::new(|this, _, cx| {
+                    Rc::new(|this, _, cx| {
                         this.forwards_open = false;
                         this.ai_panel_session_id = None;
                         this.tmux_open = false;
                         this.containers_open = false;
+                        this.services_open = false;
                         this.share_ui.open = false;
                         this.snippets_open = !this.snippets_open;
                         cx.notify();
@@ -200,7 +262,7 @@ impl AppState {
                         IconName::Message,
                         "AI".into(),
                         ai_open,
-                        Box::new(|this, _, cx| {
+                        Rc::new(|this, _, cx| {
                             this.forwards_open = false;
                             this.snippets_open = false;
                             if let Some(id) = this.active_tab_id.clone() {
@@ -224,7 +286,7 @@ impl AppState {
                             "Broadcast input to all terminals".into()
                         },
                         self.broadcasting,
-                        Box::new(|this, _, cx| {
+                        Rc::new(|this, _, cx| {
                             this.broadcasting = !this.broadcasting;
                             this.after_tabs_changed(cx);
                             cx.notify();
@@ -246,7 +308,7 @@ impl AppState {
                             "Split view · Alt+Shift+D".into()
                         },
                         split,
-                        Box::new(|this, _, cx| this.split_active_tab(cx)),
+                        Rc::new(|this, _, cx| this.split_active_tab(cx)),
                     ));
                 }
                 if split {
@@ -259,7 +321,7 @@ impl AppState {
                             layout.next().label()
                         ),
                         false,
-                        Box::new(move |this, _, cx| {
+                        Rc::new(move |this, _, cx| {
                             this.set_split_layout(this.split_layout.next(), cx)
                         }),
                     ));
@@ -267,21 +329,46 @@ impl AppState {
                         IconName::Square,
                         "Unsplit (keeps every tab open)".into(),
                         false,
-                        Box::new(|this, _, cx| this.unsplit_active(cx)),
+                        Rc::new(|this, _, cx| this.unsplit_active(cx)),
                     ));
                 }
                 acts.push((
                     IconName::ExternalLink,
                     "Pop out terminal".into(),
                     false,
-                    Box::new(|this, _, cx| this.pop_out_active_tab(cx)),
+                    Rc::new(|this, _, cx| this.pop_out_active_tab(cx)),
                 ));
             }
         }
         let t = cx.az().clone();
+        let (mut acts, more) = split_actions(acts, room, |a| &a.1, |a| a.2);
+        if !more.is_empty() {
+            let more = Rc::new(more);
+            acts.push((
+                IconName::More,
+                "More".into(),
+                false,
+                Rc::new(move |this, window, cx| {
+                    let items = more
+                        .iter()
+                        .map(|(icon, title, _, f)| MenuItem {
+                            id: title.clone().into(),
+                            label: title.clone().into(),
+                            icon: Some(*icon),
+                            danger: false,
+                            disabled: false,
+                            action: f.clone(),
+                        })
+                        .collect();
+                    // Below the bar, not over it.
+                    let mut at = window.mouse_position();
+                    at.y += rpx(1.25);
+                    this.open_menu(at, vec![MenuSection(items)], cx);
+                }),
+            ));
+        }
         acts.into_iter()
             .map(|(name, title, active, f)| {
-                let f = std::rc::Rc::new(f);
                 div()
                     .id(ElementId::Name(format!("tab-action-{title}").into()))
                     .rounded_lg_tw()
@@ -294,7 +381,10 @@ impl AppState {
                         t.text_muted
                     })
                     .hover(move |s| s.bg(t.bg_card_hover))
-                    .tooltip(crate::ui::tooltip::text(title.clone()))
+                    // The menu says what "More" holds.
+                    .when(title != "More", |d| {
+                        d.tooltip(crate::ui::tooltip::text(title.clone()))
+                    })
                     .on_mouse_down(gpui::MouseButton::Left, crate::app::shell::keep_click)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -307,6 +397,7 @@ impl AppState {
                             || title == "AI"
                             || title == "tmux sessions"
                             || title == "Containers"
+                            || title == "Services"
                             || title == "Share session"
                             || title.starts_with("Sharing live"),
                         |d| {
@@ -324,7 +415,7 @@ impl AppState {
     pub fn render_tab_bar(
         &mut self,
         inline: bool,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.az().clone();
@@ -511,7 +602,12 @@ impl AppState {
                 );
             items.push(el.into_any_element());
         }
-        let actions = self.tab_actions(cx);
+        // In rems: what the nav and window buttons (or the sidebar) take, then
+        // a readable width for up to four tabs.
+        let width = window.viewport_size().width / rpx(1.);
+        let taken = if inline { 39. } else { 14. };
+        let free = width - taken - tabs.len().min(4) as f32 * 9.;
+        let actions = self.tab_actions(((free / 2.4).max(0.) as usize).max(6), cx);
         if inline {
             div()
                 .flex()
@@ -577,5 +673,44 @@ impl AppState {
                 })
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(on: &str, room: usize) -> (Vec<&'static str>, Vec<&'static str>) {
+        let all = vec![
+            "New local terminal",
+            "File browser",
+            "Port forwarding",
+            "Record session",
+            "Recordings",
+            "Share session",
+            "Services",
+            "Snippets",
+            "Pop out terminal",
+        ];
+        split_actions(all, room, |a| a, |a| *a == on)
+    }
+
+    #[test]
+    fn everything_stays_while_it_fits() {
+        assert_eq!(split("", 9).1.len(), 0);
+    }
+
+    #[test]
+    fn the_least_used_go_first_and_leave_a_slot_for_more() {
+        let (bar, more) = split("", 7);
+        assert_eq!(more, ["Record session", "Pop out terminal", "Recordings"]);
+        assert_eq!(bar.len() + 1, 7);
+    }
+
+    #[test]
+    fn what_is_on_stays_in_the_bar() {
+        let (bar, more) = split("Services", 3);
+        assert!(bar.contains(&"Services") && !more.contains(&"Services"));
+        assert!(bar.contains(&"Snippets") && bar.contains(&"File browser"));
     }
 }

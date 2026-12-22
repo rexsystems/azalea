@@ -1,8 +1,8 @@
 //! The dialogs App.tsx renders over everything.
 
-use gpui::{div, prelude::*, AnyElement, Context, IntoElement, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Window};
 
-use crate::app::AppState;
+use crate::app::{AppState, SignIn};
 use crate::theme::ActiveAz;
 use crate::ui::controls::button;
 use crate::ui::field::{bare_input, field_frame, keyed_input, value};
@@ -61,6 +61,9 @@ pub fn render_dialogs(
         out.push(el);
     }
     if let Some(el) = render_unknown_host_key(state, cx) {
+        out.push(el);
+    }
+    if let Some(el) = crate::app::snippet_vars::render(state, window, cx) {
         out.push(el);
     }
     if let Some(pending) = &state.pending_confirm {
@@ -205,33 +208,36 @@ fn render_prompt(
 }
 
 impl AppState {
-    fn resolve_key_picker(&mut self, key_id: Option<String>, cx: &mut Context<Self>) {
+    fn resolve_key_picker(&mut self, answer: Option<SignIn>, cx: &mut Context<Self>) {
         if let Some(p) = self.key_picker.take() {
-            let _ = p.resolve.send(key_id);
+            let _ = p.resolve.send(answer);
         }
         cx.notify();
     }
 }
 
-/// `<SelectKeyDialog>`.
+/// Asks for a password or a key when a host has neither.
 fn render_select_key(
     state: &mut AppState,
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> Option<AnyElement> {
     use crate::ui::icon::{icon, IconName};
-    let picker = state.key_picker.as_ref()?;
+    let picker = state.key_picker.as_mut()?;
     let t = cx.az().clone();
-    let host_name = picker.host.name.clone();
+    let host = picker.host.clone();
+    let focus_password = std::mem::take(&mut picker.focus_password);
+    let password = keyed_input(
+        gpui::ElementId::Name(format!("sign-in-password-{}", host.id).into()),
+        window,
+        cx,
+        |s| s.masked(true).placeholder("Password"),
+    );
+    if focus_password {
+        crate::ui::field::focus(&password, window, cx);
+    }
     let keys = state.keys.clone();
-    let body: AnyElement = if keys.is_empty() {
-        div()
-            .mt_4()
-            .text_sm_tw()
-            .text_color(t.text_secondary)
-            .child("No SSH keys in Keychain. Add a key, then connect again.")
-            .into_any_element()
-    } else {
+    let list = (!keys.is_empty()).then(|| {
         let list = div()
             .id("select-key-list")
             .flex()
@@ -256,7 +262,7 @@ fn render_select_key(
                     .cursor_pointer()
                     .hover(move |s| s.bg(t.bg_card_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.resolve_key_picker(Some(id.clone()), cx)
+                        this.resolve_key_picker(Some(SignIn::Key(id.clone())), cx)
                     }))
                     .child(icon(IconName::KeyRound).size(18.).color(t.accent))
                     .child(
@@ -281,27 +287,58 @@ fn render_select_key(
             }));
         div()
             .mt_4()
-            .max_h(crate::ui::r(16.))
-            .flex()
-            .flex_col()
-            .child(crate::ui::scroll::vscroll(
-                "select-key-scroll",
-                list,
-                window,
-                cx,
+            .child(
+                div()
+                    .mb_2()
+                    .text_sm_tw()
+                    .medium()
+                    .text_color(t.text_secondary)
+                    .child("Or use a key"),
+            )
+            .child(div().max_h(crate::ui::r(16.)).flex().flex_col().child(
+                crate::ui::scroll::vscroll("select-key-scroll", list, window, cx),
             ))
-            .into_any_element()
+    });
+    let use_password = {
+        let password = password.clone();
+        move |this: &mut AppState, cx: &mut Context<AppState>| {
+            let typed = value(&password, cx);
+            if !typed.is_empty() {
+                this.resolve_key_picker(Some(SignIn::Password(typed)), cx);
+            }
+        }
     };
+    let on_enter = use_password.clone();
+    let password_row = field_frame(&password, window, cx)
+        .mt_4()
+        .px_3p5()
+        .py_2p5()
+        .child(crate::ui::field::input_slot(
+            bare_input(&password, false).text_sm_tw(),
+        ));
     let panel = dialog_panel(28., cx)
         .rounded_2xl_tw()
         .border_color(t.border_subtle)
         .shadow(crate::ui::overlay::shadow_2xl(gpui::black().opacity(0.25)))
+        .capture_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+            match ev.keystroke.key.as_str() {
+                "enter" => {
+                    cx.stop_propagation();
+                    on_enter(this, cx);
+                }
+                "escape" => {
+                    cx.stop_propagation();
+                    this.resolve_key_picker(None, cx);
+                }
+                _ => {}
+            }
+        }))
         .child(
             div()
                 .text_base_tw()
                 .semibold()
                 .text_color(t.text)
-                .child("Choose SSH key"),
+                .child(format!("Sign in to {}", host.name)),
         )
         .child(
             div()
@@ -309,17 +346,30 @@ fn render_select_key(
                 .text_sm_tw()
                 .text_color(t.text_muted)
                 .child(format!(
-            "{host_name} has no key saved. Pick one to connect - it will be saved on this host."
-        )),
+                    "How does {} sign in? It is saved on this host, so you're asked once.",
+                    host.username
+                )),
         )
-        .child(body)
+        .child(password_row)
+        .children(list)
         .child(
-            div().mt_5().flex().justify_end().child(
-                button("select-key-cancel")
-                    .secondary()
-                    .label("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| this.resolve_key_picker(None, cx))),
-            ),
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    button("select-key-cancel")
+                        .secondary()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.resolve_key_picker(None, cx))),
+                )
+                .child(
+                    button("sign-in-connect")
+                        .primary()
+                        .label("Connect")
+                        .on_click(cx.listener(move |this, _, _, cx| use_password(this, cx))),
+                ),
         );
     let weak = cx.entity().downgrade();
     Some(backdrop(

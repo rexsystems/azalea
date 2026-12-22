@@ -11,11 +11,13 @@ pub mod main_view;
 pub mod popout;
 pub mod popovers;
 pub mod recordings;
+pub mod services_ui;
 pub mod sessions;
 pub mod share_ui;
 pub mod shell;
 pub mod shell_events;
 pub mod single_instance;
+pub mod snippet_vars;
 pub mod split;
 pub mod state;
 pub mod sync_dialogs;
@@ -140,6 +142,9 @@ pub fn quit(cx: &mut App) {
 
 /// Work done before the process exits: close every session cleanly.
 pub fn before_quit(cx: &mut App) {
+    if let Some(view) = main_view(cx) {
+        view.read(cx).keep_all_text();
+    }
     let core = crate::bridge::core(cx);
     azalea_core::host::async_runtime::block_on(async move {
         let sessions = core.state::<azalea_core::sessions::manager::SharedSshSessionManager>();

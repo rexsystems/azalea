@@ -15,6 +15,14 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Settings → Connect lists the server keys you trusted, and Forget asks again on the next connection, for a server that was reinstalled.
 - ERROR, FATAL and FAILED show in red and WARN in yellow in the terminal, where the program printed them without a color. Settings → Terminal turns it off.
 - A host can connect through an HTTP or SOCKS5 proxy, and send environment variables with the shell (SetEnv). Both are under Advanced in the host.
+- Import from PuTTY, KiTTY, WinSCP and MobaXterm: Azalea finds their sessions on your computer, with folders and key files. Registry exports (`.reg`), `WinSCP.ini`, `.mxtsessions` and CSV files like Termius' work too. With no hosts yet, the home page offers them right away.
+- "Ask before risky commands", per host: `rm -rf`, `reboot`, `DROP TABLE` and the like, and pastes of several lines, wait for a second yes. Snippets, batch commands, Terminal AI, the MCP server and people typing in a shared session go through it too.
+- Snippets and batch commands can have blanks: `docker logs {{container}}` asks for the container when it runs, `{{lines:100}}` starts from 100.
+- Services: the terminal toolbar lists the server's systemd services, failed ones first. Follow their logs in a new tab, and start, stop or restart them.
+- Live folders in Files: what you save on your computer is uploaded a moment later. Nothing is deleted on the server.
+- Saved workspaces remember the text of their terminals, encrypted on your computer. Settings → Terminal turns it off.
+- Connecting to a host with no key or password asks for either one and saves it. It used to take only a key.
+- When tabs run out of room, the toolbar buttons used least move into a More menu, so tab names stay readable.
 
 ### Changed
 
@@ -25,6 +33,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Quick connect and jump hosts read IPv6 addresses: `root@2001:db8::1` and `[::1]:2222` connect to the right address and port, and a port outside 1-65535 is ignored.
 - Updating through dnf on Fedora no longer stops at a repository that can't be reached.
 - A build that the Linux updater can't install is no longer published.
+- The play button on a snippet in the terminal's list runs it. Only a click on the text did.
 
 ## 0.3.0
 

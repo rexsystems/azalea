@@ -161,9 +161,16 @@ pub struct ReconnectInfo {
     pub last_error: Option<String>,
 }
 
+/// What the sign-in dialog hands back; it is saved on the host.
+pub enum SignIn {
+    Key(String),
+    Password(String),
+}
+
 pub struct KeyPicker {
     pub host: Host,
-    pub resolve: futures::channel::oneshot::Sender<Option<String>>,
+    pub focus_password: bool,
+    pub resolve: futures::channel::oneshot::Sender<Option<SignIn>>,
 }
 
 pub struct AppState {
@@ -220,6 +227,12 @@ pub struct AppState {
     pub tmux_open: bool,
     /// The Docker and Podman containers popover.
     pub containers_open: bool,
+    pub services_open: bool,
+    /// Folders whose changes are uploaded as they are saved.
+    pub live_folders: Vec<crate::pages::files::LiveFolder>,
+    /// Open tabs that belong to a saved workspace: its id and their place.
+    pub workspace_tabs: HashMap<String, (String, usize)>,
+    pub(super) keeping_text: bool,
     /// Lines typed into new tabs once their shell is up (tmux attach, a
     /// container's shell or logs).
     pub pending_line: HashMap<String, String>,
@@ -245,6 +258,9 @@ pub struct AppState {
     // Dialogs
     pub pending_confirm: Option<PendingConfirm>,
     pub pending_prompt: Option<PendingPrompt>,
+    /// The blanks of a snippet being filled in, and what was typed before.
+    pub vars_dialog: Option<crate::app::snippet_vars::VarsDialog>,
+    pub snippet_values: HashMap<String, String>,
     pub connection_error: Option<ConnectionErrorState>,
     pub wake_busy: bool,
     pub key_picker: Option<KeyPicker>,
@@ -310,6 +326,10 @@ impl AppState {
             snippets_open: false,
             tmux_open: false,
             containers_open: false,
+            services_open: false,
+            live_folders: Vec::new(),
+            workspace_tabs: HashMap::new(),
+            keeping_text: false,
             pending_line: HashMap::new(),
             live_shares: HashMap::new(),
             share_ui: Default::default(),
@@ -330,6 +350,8 @@ impl AppState {
             default_group_id: None,
             pending_confirm: None,
             pending_prompt: None,
+            vars_dialog: None,
+            snippet_values: HashMap::new(),
             connection_error: None,
             wake_busy: false,
             key_picker: None,

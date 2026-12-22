@@ -7,9 +7,9 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Row};
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use azalea_core::share::{Outgoing, ShareKey, KIND_META, KIND_OUTPUT, KIND_RESIZE, KIND_SNAPSHOT};
@@ -154,6 +154,63 @@ fn sgr_color(c: Color, fg: bool, out: &mut String) {
     }
 }
 
+/// One row with its colors and attributes. `last` is the style in effect.
+pub(super) fn write_row(row: &Row<Cell>, cols: usize, out: &mut String, last: &mut String) {
+    // Trailing blank cells with the default background are left out.
+    let mut end = cols;
+    while end > 0 {
+        let cell = &row[Column(end - 1)];
+        let blank = (cell.c == ' ' || cell.c == '\0')
+            && cell.bg == Color::Named(NamedColor::Background)
+            && !cell.flags.contains(Flags::INVERSE);
+        if !blank {
+            break;
+        }
+        end -= 1;
+    }
+    for c in 0..end {
+        let cell = &row[Column(c)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        let mut sgr = String::from("\x1b[0");
+        let f = cell.flags;
+        if f.contains(Flags::BOLD) {
+            sgr.push_str(";1");
+        }
+        if f.contains(Flags::DIM) {
+            sgr.push_str(";2");
+        }
+        if f.contains(Flags::ITALIC) {
+            sgr.push_str(";3");
+        }
+        if f.intersects(Flags::ALL_UNDERLINES) {
+            sgr.push_str(";4");
+        }
+        if f.contains(Flags::INVERSE) {
+            sgr.push_str(";7");
+        }
+        if f.contains(Flags::STRIKEOUT) {
+            sgr.push_str(";9");
+        }
+        sgr_color(cell.fg, true, &mut sgr);
+        sgr_color(cell.bg, false, &mut sgr);
+        sgr.push('m');
+        if sgr != *last {
+            out.push_str(&sgr);
+            *last = sgr;
+        }
+        out.push(if cell.c == '\0' || f.contains(Flags::HIDDEN) {
+            ' '
+        } else {
+            cell.c
+        });
+        if let Some(extra) = cell.zerowidth() {
+            out.extend(extra);
+        }
+    }
+}
+
 /// The visible screen as escape sequences a fresh terminal can replay:
 /// colors, attributes, the cursor and the input modes that change keys.
 pub fn snapshot(id: &str) -> Option<(Vec<u8>, usize, usize)> {
@@ -165,56 +222,7 @@ pub fn snapshot(id: &str) -> Option<(Vec<u8>, usize, usize)> {
     let mut last = String::new();
     for r in 0..rows {
         let _ = write!(out, "\x1b[{};1H", r + 1);
-        let row = &grid[Line(r as i32)];
-        // Trailing blank cells with the default background are left out.
-        let mut end = cols;
-        while end > 0 {
-            let cell = &row[Column(end - 1)];
-            let blank = (cell.c == ' ' || cell.c == '\0')
-                && cell.bg == Color::Named(NamedColor::Background)
-                && !cell.flags.contains(Flags::INVERSE);
-            if !blank {
-                break;
-            }
-            end -= 1;
-        }
-        for c in 0..end {
-            let cell = &row[Column(c)];
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let mut sgr = String::from("\x1b[0");
-            let f = cell.flags;
-            if f.contains(Flags::BOLD) {
-                sgr.push_str(";1");
-            }
-            if f.contains(Flags::DIM) {
-                sgr.push_str(";2");
-            }
-            if f.contains(Flags::ITALIC) {
-                sgr.push_str(";3");
-            }
-            if f.intersects(Flags::ALL_UNDERLINES) {
-                sgr.push_str(";4");
-            }
-            if f.contains(Flags::INVERSE) {
-                sgr.push_str(";7");
-            }
-            if f.contains(Flags::STRIKEOUT) {
-                sgr.push_str(";9");
-            }
-            sgr_color(cell.fg, true, &mut sgr);
-            sgr_color(cell.bg, false, &mut sgr);
-            sgr.push('m');
-            if sgr != last {
-                out.push_str(&sgr);
-                last = sgr;
-            }
-            out.push(if cell.c == '\0' { ' ' } else { cell.c });
-            if let Some(extra) = cell.zerowidth() {
-                out.extend(extra);
-            }
-        }
+        write_row(&grid[Line(r as i32)], cols, &mut out, &mut last);
     }
     out.push_str("\x1b[0m");
     let cursor = grid.cursor.point;

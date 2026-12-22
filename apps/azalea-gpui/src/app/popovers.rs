@@ -46,6 +46,7 @@ pub struct PopoverUi {
     poll_generation: u64,
     pub(super) tmux: super::tmux_ui::TmuxUi,
     pub(super) containers: super::containers_ui::ContainersUi,
+    pub(super) services: super::services_ui::ServicesUi,
 }
 
 pub(super) fn small_input(
@@ -172,6 +173,7 @@ pub(super) fn panel(
             this.forwards_open = false;
             this.tmux_open = false;
             this.containers_open = false;
+            this.services_open = false;
             this.share_ui.open = false;
             cx.notify();
         }))
@@ -464,6 +466,9 @@ impl AppState {
         if let Some(el) = self.render_containers_popover(cx) {
             out.push(el);
         }
+        if let Some(el) = self.render_services_popover(window, cx) {
+            out.push(el);
+        }
         if let Some(el) = self.render_share_popover(window, cx) {
             out.push(el);
         }
@@ -503,7 +508,7 @@ impl AppState {
             .popovers
             .snippet_command
             .get_or_insert_with(|| {
-                cx.new(|cx| InputState::new(window, cx).placeholder("Command (e.g. df -h)"))
+                cx.new(|cx| InputState::new(window, cx).placeholder("e.g. docker logs {{name}}"))
             })
             .clone();
         if std::mem::take(&mut self.pages.popovers.snippet_reset) {
@@ -573,6 +578,7 @@ impl AppState {
         for snippet in snippets {
             let group: gpui::SharedString = format!("snip-pop-{}", snippet.id).into();
             let cmd = snippet.command.clone();
+            let cmd2 = cmd.clone();
             let id = snippet.id.clone();
             list = list.child(
                 div()
@@ -598,12 +604,8 @@ impl AppState {
                                 "Run: {}",
                                 snippet.command
                             )))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(tab) = this.active_tab().map(|t| t.id.clone()) {
-                                    crate::terminal::send_command(&tab, &cmd, "snippet", cx);
-                                }
-                                this.snippets_open = false;
-                                cx.notify();
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run_from_popover(cmd.clone(), window, cx)
                             }))
                             .child(
                                 div()
@@ -624,10 +626,17 @@ impl AppState {
                     )
                     .child(
                         div()
+                            .id(ElementId::Name(
+                                format!("snip-pop-play-{}", snippet.id).into(),
+                            ))
                             .flex_none()
+                            .cursor_pointer()
                             .opacity(0.)
                             .group_hover(group.clone(), |s| s.opacity(1.))
                             .text_color(t.accent)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run_from_popover(cmd2.clone(), window, cx)
+                            }))
                             .child(icon(IconName::Play).size(14.)),
                     )
                     .child(
@@ -653,6 +662,14 @@ impl AppState {
             );
         }
         p.child(list).into_any_element()
+    }
+
+    fn run_from_popover(&mut self, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.snippets_open = false;
+        if let Some(tab) = self.active_tab().map(|t| t.id.clone()) {
+            self.run_snippet_in(tab, command, window, cx);
+        }
+        cx.notify();
     }
 
     fn render_forwards_popover(

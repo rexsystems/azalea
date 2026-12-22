@@ -91,6 +91,69 @@ pub fn host_menu(host: &Host, connecting: bool) -> Vec<MenuSection> {
     ]
 }
 
+/// The home page before the first host: what other SSH clients on this
+/// computer already know, one click away.
+fn first_hosts(state: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let t = cx.az().clone();
+    let found = state.import_found();
+    let total: usize = found.iter().map(|(_, n)| n).sum();
+    let busy = state.import_scan_running();
+    let choose = crate::ui::controls::button("home-import")
+        .secondary()
+        .sm()
+        .icon(IconName::Folder, 15.)
+        .label(if total > 0 {
+            "Choose…"
+        } else {
+            "Import hosts"
+        })
+        .on_click(cx.listener(|this, _, window, cx| this.open_import_from_ssh(window, cx)));
+    if total == 0 {
+        return div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(if busy {
+                "Looking for hosts saved by other SSH clients…"
+            } else {
+                "Add a host, or import from an SSH config, PuTTY, WinSCP, MobaXterm or Termius."
+            })
+            .child(div().flex().child(choose))
+            .into_any_element();
+    }
+    let from = found
+        .iter()
+        .map(|(name, n)| format!("{name} ({n})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(div().medium().text_color(t.text).child(if total == 1 {
+            "1 host found on this computer".to_string()
+        } else {
+            format!("{total} hosts found on this computer")
+        }))
+        .child(from)
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .gap_2()
+                .child(
+                    crate::ui::controls::button("home-import-all")
+                        .sm()
+                        .disabled(busy)
+                        .icon(IconName::Upload, 15.)
+                        .label("Import all")
+                        .on_click(cx.listener(|this, _, _, cx| this.import_everything_found(cx))),
+                )
+                .child(choose),
+        )
+        .into_any_element()
+}
+
 fn page_menu() -> Vec<MenuSection> {
     vec![
         MenuSection(vec![
@@ -397,6 +460,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
         sorted.into_iter().take(RECENT_LIMIT).collect()
     };
     let host_count = state.hosts.len();
+    if host_count == 0 && !state.hosts_loading {
+        state.import_scan_once(cx);
+    }
     let open_sessions = state.tabs.len();
     let subtitle = format!(
         "{host_count} saved {} · {open_sessions} open {}",
@@ -565,24 +631,12 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             .text_sm_tw()
             .border_color(t.border_subtle)
             .text_color(t.text_secondary)
-            .child(if searching {
-                "No saved host matches. Press Enter to add it as a new host."
-            } else {
-                "Add a host or import your existing SSH configuration."
-            })
-            .when(!searching, |d| {
-                d.child(
-                    div().mt_3().flex().child(
-                        crate::ui::controls::button("home-import")
-                            .secondary()
-                            .sm()
-                            .icon(IconName::Folder, 15.)
-                            .label("Import hosts")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_import_from_ssh(window, cx)
-                            })),
-                    ),
-                )
+            .map(|d| {
+                if searching {
+                    d.child("No saved host matches. Press Enter to add it as a new host.")
+                } else {
+                    d.child(first_hosts(state, cx))
+                }
             })
             .into_any_element()
     } else {

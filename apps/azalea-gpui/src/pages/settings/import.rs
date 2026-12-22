@@ -6,7 +6,9 @@ use std::time::Duration;
 use gpui::{div, prelude::*, AnyElement, Context, Entity, IntoElement, SharedString, Task, Window};
 use gpui_component::input::InputState;
 
-use crate::api::{self, SshConfigExportStatus, SshDirHostCandidate, SshDirScanResult};
+use crate::api::{
+    self, ClientHost, ClientKind, SshConfigExportStatus, SshDirHostCandidate, SshDirScanResult,
+};
 use crate::app::AppState;
 use crate::bridge;
 use crate::theme::ActiveAz;
@@ -35,6 +37,13 @@ pub struct ImportUi {
     scan_seq: u64,
     /// An import's result notice outlives the rescan that follows it.
     pending_notice_keep: bool,
+    /// Sessions of PuTTY, WinSCP and the like. None until the first scan.
+    clients: Option<Vec<ClientHost>>,
+    clients_selected: HashSet<String>,
+    clients_scanning: bool,
+    clients_importing: bool,
+    clients_visible: usize,
+    clients_message: Option<(bool, String)>,
     // Use these hosts in VS Code.
     export: Option<SshConfigExportStatus>,
     export_saving: bool,
@@ -60,14 +69,180 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 impl AppState {
     /// Called when the Import tab is shown; the first time it mounts the section.
     pub(super) fn import_section_shown(&mut self, cx: &mut Context<Self>) {
-        let ui = &mut self.pages.settings.import;
-        if !ui.visited {
-            ui.visited = true;
-            ui.keys_visible = LIST_PAGE;
-            ui.hosts_visible = LIST_PAGE;
-            self.import_run_scan(cx);
-        }
+        self.import_scan_once(cx);
         self.import_start_export_poll(cx);
+    }
+
+    /// Looks for hosts to import, the first time anything asks: the Import
+    /// tab, or the home page while there are no hosts yet.
+    pub(crate) fn import_scan_once(&mut self, cx: &mut Context<Self>) {
+        let ui = &mut self.pages.settings.import;
+        if ui.visited {
+            return;
+        }
+        ui.visited = true;
+        ui.keys_visible = LIST_PAGE;
+        ui.hosts_visible = LIST_PAGE;
+        self.import_run_scan(cx);
+        self.import_scan_clients(cx);
+    }
+
+    fn import_scan_clients(&mut self, cx: &mut Context<Self>) {
+        let ui = &mut self.pages.settings.import;
+        if ui.clients_scanning {
+            return;
+        }
+        ui.clients_scanning = true;
+        cx.notify();
+        let core = bridge::core(cx);
+        cx.spawn(async move |this, cx| {
+            let result = bridge::run(async move { api::scan_ssh_clients(&core).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                let ui = &mut this.pages.settings.import;
+                ui.clients_scanning = false;
+                match result {
+                    Ok(hosts) => {
+                        ui.clients_visible = LIST_PAGE;
+                        ui.clients_selected = hosts
+                            .iter()
+                            .filter(|h| !h.already_imported)
+                            .map(|h| h.id())
+                            .collect();
+                        ui.clients = Some(hosts);
+                    }
+                    Err(err) => ui.clients_message = Some((true, clean_error(err))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_selected_clients(&mut self, cx: &mut Context<Self>) {
+        let ui = &mut self.pages.settings.import;
+        if ui.clients_importing || ui.clients_selected.is_empty() {
+            return;
+        }
+        ui.clients_importing = true;
+        ui.clients_message = None;
+        cx.notify();
+        let ids: Vec<String> = ui.clients_selected.iter().cloned().collect();
+        let core = bridge::core(cx);
+        cx.spawn(async move |this, cx| {
+            let result =
+                bridge::run(async move { api::import_ssh_clients(&core, ids).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                let message = match result {
+                    Ok(r) => {
+                        this.refresh_hosts(cx);
+                        this.refresh_groups(cx);
+                        this.refresh_keys(cx);
+                        this.import_scan_clients(cx);
+                        (false, clients_summary(&r))
+                    }
+                    Err(err) => (true, clean_error(err)),
+                };
+                this.set_status(message.1.clone(), cx);
+                let ui = &mut this.pages.settings.import;
+                ui.clients_importing = false;
+                ui.clients_message = Some(message);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// What the scans found and isn't saved yet: ("PuTTY", 12), …
+    pub(crate) fn import_found(&self) -> Vec<(String, usize)> {
+        let ui = &self.pages.settings.import;
+        let mut out: Vec<(String, usize)> = Vec::new();
+        let config = ui
+            .scan
+            .iter()
+            .flat_map(|s| &s.hosts)
+            .filter(|h| !h.already_imported)
+            .count();
+        if config > 0 {
+            out.push(("SSH config".into(), config));
+        }
+        for h in ui.clients.iter().flatten().filter(|h| !h.already_imported) {
+            match out.iter_mut().find(|(name, _)| *name == h.source) {
+                Some((_, n)) => *n += 1,
+                None => out.push((h.source.clone(), 1)),
+            }
+        }
+        out
+    }
+
+    pub(crate) fn import_scan_running(&self) -> bool {
+        let ui = &self.pages.settings.import;
+        ui.scanning || ui.clients_scanning || ui.importing || ui.clients_importing
+    }
+
+    /// The home page's one button: every host the scans found.
+    pub(crate) fn import_everything_found(&mut self, cx: &mut Context<Self>) {
+        let ui = &mut self.pages.settings.import;
+        if ui.importing || ui.clients_importing {
+            return;
+        }
+        let hosts: Vec<SshDirHostCandidate> = ui
+            .scan
+            .iter()
+            .flat_map(|s| &s.hosts)
+            .filter(|h| !h.already_imported)
+            .cloned()
+            .collect();
+        let ids: Vec<String> = ui
+            .clients
+            .iter()
+            .flatten()
+            .filter(|h| !h.already_imported)
+            .map(|h| h.id())
+            .collect();
+        ui.importing = true;
+        cx.notify();
+        let core = bridge::core(cx);
+        cx.spawn(async move |this, cx| {
+            let result = bridge::run(async move {
+                let mut total = 0;
+                let mut failed = Vec::new();
+                if !hosts.is_empty() {
+                    let r = api::import_ssh_dir(&core, Vec::new(), hosts, None)?;
+                    total += r.hosts_imported;
+                    failed.extend(r.keys_failed);
+                }
+                if !ids.is_empty() {
+                    let r = api::import_ssh_clients(&core, ids).await?;
+                    total += r.hosts_imported;
+                    failed.extend(r.keys_failed);
+                }
+                Ok::<_, String>((total, failed))
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.pages.settings.import.importing = false;
+                match result {
+                    Ok((total, failed)) => {
+                        this.refresh_hosts(cx);
+                        this.refresh_groups(cx);
+                        this.refresh_keys(cx);
+                        this.import_run_scan(cx);
+                        this.import_scan_clients(cx);
+                        let mut text = format!("Imported {}", plural(total, "host", "hosts"));
+                        if !failed.is_empty() {
+                            text.push_str(&format!(
+                                ". {} still to add in Keychain",
+                                plural(failed.len(), "key", "keys")
+                            ));
+                        }
+                        this.set_status(text, cx);
+                    }
+                    Err(err) => this.set_status(clean_error(err), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn import_start_export_poll(&mut self, cx: &mut Context<Self>) {
@@ -238,6 +413,198 @@ impl AppState {
         })
         .detach();
     }
+}
+
+fn clients_summary(r: &api::ClientImportResult) -> String {
+    let mut parts = vec![plural(r.hosts_imported, "host", "hosts")];
+    if r.groups_imported > 0 {
+        parts.push(plural(r.groups_imported, "group", "groups"));
+    }
+    if r.keys_imported > 0 {
+        parts.push(plural(r.keys_imported, "key", "keys"));
+    }
+    let mut text = format!("Imported {}.", parts.join(", "));
+    if r.hosts_skipped > 0 {
+        text.push_str(&format!(" {} already saved.", r.hosts_skipped));
+    }
+    if !r.keys_failed.is_empty() {
+        text.push_str(&format!(
+            " Keys not imported: {}{}",
+            r.keys_failed
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
+            if r.keys_failed.len() > 3 { "…" } else { "" }
+        ));
+    }
+    text
+}
+
+/// Sessions of other SSH clients on this computer.
+fn clients_section(state: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let t = cx.az().clone();
+    let ui = &state.pages.settings.import;
+    let busy = ui.clients_scanning || ui.clients_importing || state.backup_busy;
+    let mut out = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .border_t_1()
+        .border_color(t.border_subtle)
+        .pt(r(1.25))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_sm_tw()
+                                .medium()
+                                .text_color(t.text)
+                                .child("PuTTY, WinSCP and MobaXterm"),
+                        )
+                        .child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(
+                            "Their sessions on this computer, with folders and key files. Saved passwords stay behind: those programs keep them scrambled.",
+                        )),
+                )
+                .child(
+                    button("settings-import-clients-rescan")
+                        .secondary()
+                        .disabled(busy)
+                        .child(if ui.clients_scanning {
+                            icon(IconName::Loader2).size(14.).spin().into_any_element()
+                        } else {
+                            icon(IconName::Folder).size(14.).into_any_element()
+                        })
+                        .label("Rescan")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pages.settings.import.clients_message = None;
+                            this.import_scan_clients(cx)
+                        })),
+                ),
+        );
+    let hosts = ui.clients.as_deref().unwrap_or_default();
+    if hosts.is_empty() {
+        if ui.clients.is_some() {
+            out = out.child(
+                div()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
+                    .child("None found here. For Termius, or sessions from another computer, use Import file below."),
+            );
+        }
+    } else {
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(r(0.125))
+            .rounded_xl_tw()
+            .border_1()
+            .border_color(t.border_subtle)
+            .bg(t.bg_card)
+            .py_2()
+            .pl_2()
+            .pr(r(0.375));
+        for (i, h) in hosts.iter().take(ui.clients_visible).enumerate() {
+            let id = h.id();
+            let label = format!(
+                "{}{}",
+                h.name,
+                if h.already_imported {
+                    " (already imported)"
+                } else {
+                    ""
+                }
+            );
+            let address = match h.kind {
+                ClientKind::Serial => format!("{} at {} baud", h.hostname, h.port),
+                _ if h.username.is_empty() => format!("{}:{}", h.hostname, h.port),
+                _ => format!("{}@{}:{}", h.username, h.hostname, h.port),
+            };
+            let desc = [
+                Some(h.source.clone()),
+                h.group.clone(),
+                Some(address),
+                (h.kind == ClientKind::Telnet).then(|| "Telnet".to_string()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let view = cx.entity();
+            let hover = t.bg_card_hover;
+            list = list.child(
+                checkbox(
+                    ("settings-import-client", i),
+                    label,
+                    ui.clients_selected.contains(&id),
+                )
+                .description(desc)
+                .disabled(h.already_imported || busy)
+                .styled(move |d| {
+                    d.rounded_lg_tw()
+                        .px_2()
+                        .py(r(0.375))
+                        .hover(move |s| s.bg(hover))
+                })
+                .on_change(move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        let set = &mut this.pages.settings.import.clients_selected;
+                        if !set.remove(&id) {
+                            set.insert(id.clone());
+                        }
+                        cx.notify();
+                    })
+                }),
+            );
+        }
+        let more = hosts.len().saturating_sub(ui.clients_visible);
+        if more > 0 {
+            list = list.child(
+                button("settings-import-clients-more")
+                    .ghost()
+                    .label(format!("Show all ({more} more)"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.pages.settings.import.clients_visible = usize::MAX;
+                        cx.notify();
+                    })),
+            );
+        }
+        let count = ui.clients_selected.len();
+        out = out.child(list).child(
+            button("settings-import-clients")
+                .w_full()
+                .disabled(busy || count == 0)
+                .child(if ui.clients_importing {
+                    icon(IconName::Loader2).size(14.).spin().into_any_element()
+                } else {
+                    icon(IconName::Upload).size(14.).into_any_element()
+                })
+                .label(match count {
+                    0 => "Import selected".to_string(),
+                    n => format!("Import {}", plural(n, "host", "hosts")),
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.import_selected_clients(cx))),
+        );
+    }
+    if let Some((failed, text)) = ui.clients_message.clone() {
+        out = out.child(
+            div()
+                .text_xs_tw()
+                .text_color(if failed { t.danger } else { t.text_secondary })
+                .child(text),
+        );
+    }
+    out.into_any_element()
 }
 
 pub(super) fn render(
@@ -571,7 +938,7 @@ pub(super) fn render(
                 .child("Azalea backup / other files"),
         )
         .child(div().text_xs_tw().text_color(t.text_muted).child(
-            "Import an Azalea backup JSON, an OpenSSH config, or another supported host export.",
+            "An Azalea backup, an OpenSSH config, a PuTTY or WinSCP registry export (.reg), WinSCP.ini, MobaXterm sessions, or a CSV with names and addresses, like the one Termius uses.",
         ))
         .child(
             div()
@@ -600,7 +967,7 @@ pub(super) fn render(
                 ),
         );
 
-    let mut section = div().flex().flex_col().gap_6().child(ssh).child(files);
+    let mut section = div().flex().flex_col().gap_6().child(ssh);
     if let Some(err) = ui.error.clone() {
         section = section.child(div().text_xs_tw().text_color(t.danger).child(err));
     }
@@ -615,6 +982,8 @@ pub(super) fn render(
 
     div()
         .child(section)
+        .child(div().mt_6().child(clients_section(state, cx)))
+        .child(div().mt_6().child(files))
         .children(export_section(state, cx).map(|e| div().mt_6().child(e)))
         .into_any_element()
 }

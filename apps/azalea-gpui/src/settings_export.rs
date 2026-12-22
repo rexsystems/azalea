@@ -58,6 +58,9 @@ pub fn apply_imported_settings(settings: Option<&Value>, cx: &mut App) {
         if let Some(v) = patch.get("highlightKeywords").and_then(Value::as_bool) {
             next.highlight_keywords = v;
         }
+        if let Some(v) = patch.get("keepText").and_then(Value::as_bool) {
+            next.keep_text = v;
+        }
         if let Some(v) = patch.get("fontSize").and_then(Value::as_f64) {
             next.font_size = prefs::clamp_font_size(v as f32);
         }

@@ -159,8 +159,38 @@ impl AppState {
             Some(c) => c.read(cx).value().to_string(),
             None => return,
         };
-        let b = &mut self.pages.batch;
+        let b = &self.pages.batch;
         if b.active_batch.is_some() || command.trim().is_empty() || b.selected.is_empty() {
+            return;
+        }
+        self.with_variables(
+            command,
+            |command, this, window, cx| {
+                let selected = &this.pages.batch.selected;
+                let protected: Vec<String> = this
+                    .batch_hosts
+                    .iter()
+                    .flatten()
+                    .filter(|h| h.options.protect && selected.contains(&h.id))
+                    .map(|h| h.name.clone())
+                    .collect();
+                let cmd = command.clone();
+                this.ask_if_risky(
+                    &command,
+                    protected,
+                    move |this, window, cx| this.batch_start(cmd.clone(), window, cx),
+                    window,
+                    cx,
+                );
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn batch_start(&mut self, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let b = &mut self.pages.batch;
+        if b.active_batch.is_some() || b.selected.is_empty() {
             return;
         }
         let timeout = prefs::batch_timeout_seconds(prefs::batch_settings());
