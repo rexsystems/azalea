@@ -2135,11 +2135,20 @@ fn paint_grid(
 
     // Text, one shaped line per row with a run per style.
     let family = m.font.family.clone();
+    let highlight = crate::prefs::terminal_settings().highlight_keywords;
     for (r, row) in grid.iter().enumerate() {
         let y = origin.y + ch * r as f32;
         let mut text = String::new();
         let mut runs: Vec<TextRun> = Vec::new();
         let mut wide: Vec<(usize, String, TextRun)> = Vec::new();
+        let marks = if highlight {
+            let chars: Vec<char> = (0..cols)
+                .map(|c| row[c].as_ref().map_or(' ', |cell| cell.c))
+                .collect();
+            keyword_marks(&chars)
+        } else {
+            Vec::new()
+        };
         for c in 0..cols {
             let (s, mut run_fg, flags, ul_color) = match &row[c] {
                 Some(cell) => {
@@ -2163,6 +2172,14 @@ fn paint_grid(
                 }
                 None => (" ".to_string(), colors.fg, Flags::empty(), None),
             };
+            // Only text the program left in the default color is tinted.
+            if run_fg == colors.fg {
+                match marks.get(c).copied().flatten() {
+                    Some(Keyword::Error) => run_fg = colors.ansi[9],
+                    Some(Keyword::Warning) => run_fg = colors.ansi[11],
+                    None => {}
+                }
+            }
             if block_filled && cursor_cell == Some((r, c)) {
                 run_fg = colors.bg;
             }
@@ -2238,6 +2255,60 @@ fn paint_grid(
             );
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keyword {
+    Error,
+    Warning,
+}
+
+/// Log words in plain text, marked per cell: ERROR, FATAL, FAILED, PANIC and
+/// `error:` in red, WARN, WARNING and `warning:` in yellow. Whole words only,
+/// so `ERRORS_TOTAL` or `terror` stay as they are.
+fn keyword_marks(chars: &[char]) -> Vec<Option<Keyword>> {
+    const WORDS: &[(&str, Keyword, bool)] = &[
+        ("ERROR", Keyword::Error, false),
+        ("ERR", Keyword::Error, false),
+        ("FATAL", Keyword::Error, false),
+        ("FAILED", Keyword::Error, false),
+        ("FAIL", Keyword::Error, false),
+        ("CRITICAL", Keyword::Error, false),
+        ("CRIT", Keyword::Error, false),
+        ("PANIC", Keyword::Error, false),
+        ("EMERG", Keyword::Error, false),
+        ("error", Keyword::Error, true),
+        ("Error", Keyword::Error, true),
+        ("WARNING", Keyword::Warning, false),
+        ("WARN", Keyword::Warning, false),
+        ("warning", Keyword::Warning, true),
+        ("Warning", Keyword::Warning, true),
+    ];
+    let mut marks = vec![None; chars.len()];
+    let word_char = |c: char| c.is_alphanumeric() || c == '_';
+    let mut i = 0;
+    while i < chars.len() {
+        if !word_char(chars[i]) || (i > 0 && word_char(chars[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < chars.len() && word_char(chars[end]) {
+            end += 1;
+        }
+        let word: String = chars[i..end].iter().collect();
+        let colon = chars.get(end) == Some(&':');
+        if let Some((_, kind, _)) = WORDS
+            .iter()
+            .find(|(w, _, needs_colon)| *w == word && (!needs_colon || colon))
+        {
+            for mark in &mut marks[i..end] {
+                *mark = Some(*kind);
+            }
+        }
+        i = end;
+    }
+    marks
 }
 
 /// The overlay scrollbar (bindOverlayScrollbar): track and thumb geometry.
@@ -2644,5 +2715,32 @@ mod tests {
             paste_bytes("ls\n\x1b[201~rm -rf /\n", true),
             "\x1b[200~ls\r[201~rm -rf /\r\x1b[201~"
         );
+    }
+}
+
+#[cfg(test)]
+mod keyword_tests {
+    use super::{keyword_marks, Keyword};
+
+    fn marked(line: &str) -> String {
+        let chars: Vec<char> = line.chars().collect();
+        keyword_marks(&chars)
+            .iter()
+            .map(|m| match m {
+                Some(Keyword::Error) => 'E',
+                Some(Keyword::Warning) => 'W',
+                None => '.',
+            })
+            .collect()
+    }
+
+    #[test]
+    fn marks_log_words() {
+        assert_eq!(marked("[ERROR] x"), ".EEEEE...");
+        assert_eq!(marked("WARN: y"), "WWWW...");
+        assert_eq!(marked("error: z"), "EEEEE...");
+        assert_eq!(marked("no error here"), ".............");
+        assert_eq!(marked("ERRORS_TOTAL terror"), "...................");
+        assert_eq!(marked("Warning: disk"), "WWWWWWW......");
     }
 }

@@ -79,6 +79,9 @@ pub struct TerminalSettings {
     /// by default doesn't carry over.
     #[serde(rename = "suggestCommands")]
     pub autosuggest: bool,
+    /// ERROR in red and WARN in yellow where a program printed them in the
+    /// default color.
+    pub highlight_keywords: bool,
 }
 
 impl Default for TerminalSettings {
@@ -89,6 +92,7 @@ impl Default for TerminalSettings {
             ctrl_v_to_paste: true,
             font_size: 16.0,
             autosuggest: false,
+            highlight_keywords: true,
         }
     }
 }
@@ -102,6 +106,7 @@ struct PartialTerminalSettings {
     font_size: Option<f32>,
     #[serde(rename = "suggestCommands")]
     autosuggest: Option<bool>,
+    highlight_keywords: Option<bool>,
 }
 
 pub fn clamp_font_size(size: f32) -> f32 {
@@ -121,6 +126,7 @@ pub fn terminal_settings() -> TerminalSettings {
             ctrl_v_to_paste: p.ctrl_v_to_paste.unwrap_or(d.ctrl_v_to_paste),
             font_size: clamp_font_size(p.font_size.unwrap_or(d.font_size)),
             autosuggest: p.autosuggest.unwrap_or(d.autosuggest),
+            highlight_keywords: p.highlight_keywords.unwrap_or(d.highlight_keywords),
         },
         None => d,
     }

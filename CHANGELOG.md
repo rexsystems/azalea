@@ -13,6 +13,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - RexSystems Cloud: a free hosted sync server at azalea-cloud.rexsystems.me, one choice when you add a sync account.
 - The phone app signs in to accounts with two-factor sign-in.
 - Settings → Connect lists the server keys you trusted, and Forget asks again on the next connection, for a server that was reinstalled.
+- ERROR, FATAL and FAILED show in red and WARN in yellow in the terminal, where the program printed them without a color. Settings → Terminal turns it off.
 
 ### Changed
 

@@ -138,7 +138,7 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "Select to copy, right-click or Ctrl+V to paste.",
         Tab::Terminal,
         Some("Clipboard"),
-        "copy paste select right click clipboard mouse ctrl v nano vim",
+        "copy paste select right click clipboard mouse ctrl v nano vim highlight error warn color log words",
     ),
     e(
         "Font",

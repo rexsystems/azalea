@@ -1719,6 +1719,19 @@ fn terminal(
             }),
         )
         .child(
+            setting_toggle(
+                "settings-highlight-keywords",
+                "Color log words",
+                settings.highlight_keywords,
+            )
+            .description("ERROR, FATAL and FAILED in red, WARN and WARNING in yellow, when the program printed them without a color of its own.")
+            .on_change(move |v, _, cx| {
+                let mut next = prefs::terminal_settings();
+                next.highlight_keywords = v;
+                prefs::set_terminal_settings(next, cx);
+            }),
+        )
+        .child(
             div().child(
                 button("settings-forget-suggestions")
                     .secondary()
