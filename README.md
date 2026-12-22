@@ -70,6 +70,27 @@ Share a terminal as a link that opens in any browser. Viewers watch live, and ca
 
 12 themes, two icon sets and custom CSS. Signed updates on Windows, Linux and macOS, from a stable or a nightly channel ([updater](docs/updater.md)).
 
+## Install on Linux
+
+### Debian and Ubuntu
+
+```bash
+sudo curl -fsSLo /usr/share/keyrings/azalea.asc https://updates.azalea.rexsystems.me/apt/azalea.asc
+sudo curl -fsSLo /etc/apt/sources.list.d/azalea.sources https://updates.azalea.rexsystems.me/apt/azalea.sources
+sudo apt update && sudo apt install azalea
+```
+
+### Fedora
+
+```bash
+sudo curl -fsSLo /etc/yum.repos.d/azalea.repo https://updates.azalea.rexsystems.me/rpm/azalea.repo
+sudo dnf install azalea
+```
+
+New versions then come with `apt upgrade` and `dnf upgrade`.
+
+Everything else is on the [releases page](https://github.com/rexsystems/azalea/releases/latest).
+
 ## Development
 
 The desktop app is a native Rust app built with [GPUI](https://www.gpui.rs/) (`apps/azalea-gpui`) on top of the shared backend in `crates/azalea-core`. See [GPUI_PORT_NOTES.md](GPUI_PORT_NOTES.md) for how it maps to the earlier Tauri app.

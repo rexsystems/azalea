@@ -11,6 +11,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Snippets and batch commands can have blanks: `docker logs {{container}}` asks for the container when it runs, `{{lines:100}}` starts from 100.
 - Services: the terminal toolbar lists the server's systemd services, failed ones first. Follow their logs in a new tab, and start, stop or restart them.
 - Live folders in Files: what you save on your computer is uploaded a moment later. Nothing is deleted on the server.
+- apt and dnf repositories: add Azalea once on Debian, Ubuntu or Fedora, and new versions come with your system updates.
 - Saved workspaces remember the text of their terminals, encrypted on your computer. Settings → Terminal turns it off.
 
 ### Changed

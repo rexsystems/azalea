@@ -40,6 +40,8 @@ Installer binaries and `latest.json` are published to **Cloudflare R2**
 ```
 latest.json                              # stable channel
 nightly.json                             # nightly channel
+apt/                                     # apt repository (stable only)
+rpm/                                     # dnf repository (stable only)
 builds/v0.1.2-build.72/
   Azalea_0.1.2+72_amd64.AppImage
   Azalea_0.1.2+72_amd64.AppImage.sig
@@ -102,6 +104,7 @@ Add these repository secrets on `rexsystems/azalea`:
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Your key password |
 | `R2_ACCESS_KEY_ID` | Cloudflare R2 API token access key id |
 | `R2_SECRET_ACCESS_KEY` | Cloudflare R2 API token secret access key |
+| `PACKAGES_GPG_KEY` | Armored private key, without a passphrase, that signs the apt and dnf repositories |
 
 R2 API tokens: Cloudflare dashboard → R2 → Manage R2 API Tokens → create token
 with **Object Read & Write** on bucket `azalea-updates`.
@@ -179,6 +182,21 @@ node .github/cleanup-r2.mjs
 ```
 
 Confirm: `https://updates.azalea.rexsystems.me/latest.json`
+
+## apt and dnf repositories
+
+`release.yml` calls `linux-repo.yml` right after a stable release is published.
+It takes the release's `.deb` and `.rpm` files, signs the rpms, writes both
+repositories and uploads them to `apt/` and `rpm/` on R2. Nightly builds are not
+in them. How to add them is in the [README](../README.md#install-on-linux).
+
+- Actions → **Linux repositories** publishes the latest stable release again.
+  With `dry_run` it only builds and signs, which also checks the GPG secret.
+- Packages of the previous releases stay for 14 days after they leave the index,
+  for people who have not run `apt update` yet. **Cleanup R2** leaves both
+  folders alone.
+- Keep a backup of the GPG key. With a new key, everyone who added the
+  repository has to download `azalea.asc` again.
 
 ## Package managers
 

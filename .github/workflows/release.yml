@@ -777,6 +777,15 @@ jobs:
           gh release upload "$TAG" mobile/*.apk mobile/*.ipa \
             --repo "$GITHUB_REPOSITORY" --clobber
 
+  # The apt and dnf repositories offer this build as soon as it is out.
+  linux-repo:
+    needs: [version, publish]
+    if: ${{ !inputs.dry_run && needs.version.outputs.channel == 'stable' }}
+    uses: ./.github/workflows/linux-repo.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+    secrets: inherit
+
   # winget, Homebrew and AUR files for this release, to submit by hand (see
   # docs/updater.md).
   package-manifests:

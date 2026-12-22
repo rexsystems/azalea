@@ -32,6 +32,16 @@ test("build 1 does not keep build 12 alive", () => {
   assert.deepEqual(remove.map((o) => o.key), ["builds/v0.3.0-build.12/a"]);
 });
 
+test("the apt and rpm repositories are not pruned", () => {
+  const objects = [
+    { key: "apt/dists/stable/InRelease", size: 1 },
+    { key: "rpm/x86_64/repodata/repomd.xml", size: 1 },
+    { key: "aptly.deb", size: 1 },
+  ];
+  const { remove } = planPrune(objects, [manifest(4), null]);
+  assert.deepEqual(remove.map((o) => o.key), ["aptly.deb"]);
+});
+
 test("release notes are the text under the version's heading", () => {
   const changelog = "# Changelog\n\n## 0.3.1\n\n## 0.3.0\n\n### New\n\n- One\n\n## 0.2.2\n\n- Old\n";
   assert.equal(releaseNotes(changelog, "0.3.0"), "### New\n\n- One");

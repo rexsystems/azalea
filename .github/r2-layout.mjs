@@ -4,9 +4,13 @@
  *   latest.json                         ← stable channel, at the bucket root
  *   nightly.json                        ← nightly channel, at the bucket root
  *   builds/v0.1.2-build.72/<artifact>   ← one folder per stamped release
+ *   apt/, rpm/                          ← Linux repositories (linux-repo.yml)
  *
  * Folder names match git tags (no `+`) so paths stay URL-safe.
  */
+
+/** The Linux repositories: upload-linux-repo.sh prunes these itself. */
+const REPO_FOLDERS = ["apt/", "rpm/"];
 
 /** `0.1.2+72` or `v0.1.2-build.72` → `builds/v0.1.2-build.72` */
 export function buildPrefixFromVersion(version) {
@@ -56,7 +60,7 @@ export function keyFromUrl(url) {
  */
 export function planPrune(objects, manifests) {
   const keep = new Set(["latest.json", "nightly.json"]);
-  const folders = [];
+  const folders = [...REPO_FOLDERS];
   for (const manifest of manifests) {
     if (!manifest?.version) continue;
     folders.push(`${buildPrefixFromVersion(manifest.version)}/`);
