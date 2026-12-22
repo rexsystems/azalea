@@ -61,7 +61,7 @@ async function ensureSession() {
 const $ = (id) => document.getElementById(id);
 const show = (id, on = true) => $(id).classList.toggle("hidden", !on);
 const err = (e) => { $("error").textContent = e ? (e.message || String(e)) : ""; };
-const nextUrl = () => { const n = new URLSearchParams(location.search).get("next") || "/account"; return n.startsWith("/") && !n.startsWith("//") ? n : "/account"; };
+const nextUrl = () => { try { const u = new URL(new URLSearchParams(location.search).get("next") || "/account", location.origin); if (u.origin === location.origin) return u.href; } catch {} return location.origin + "/account"; };
 $("signupLink").href = "/signup" + location.search;
 ensureSession().then((ok) => { if (ok) location.replace(nextUrl()); });
 $("form").addEventListener("submit", async (e) => {

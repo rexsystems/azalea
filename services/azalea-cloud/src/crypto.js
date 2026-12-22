@@ -221,14 +221,18 @@ export function otpauthUri(issuer, account, secret) {
 
 export function newRecoveryCodes() {
   const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const fair = 256 - (256 % alphabet.length);
   const codes = [];
   for (let n = 0; n < 10; n++) {
     let s = "";
-    const bytes = randomBytes(10);
-    for (let i = 0; i < 10; i++) {
-      if (i === 5) s += "-";
-      s += alphabet[bytes[i] % alphabet.length];
+    while (s.length < 10) {
+      // Bytes past the last full round of the alphabet would make its first
+      // letters more likely.
+      for (const b of randomBytes(16)) {
+        if (b < fair && s.length < 10) s += alphabet[b % alphabet.length];
+      }
     }
+    s = `${s.slice(0, 5)}-${s.slice(5)}`;
     codes.push(s);
   }
   return codes;
