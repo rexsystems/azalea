@@ -36,23 +36,161 @@ pub fn init_local_terminal_manager() -> SharedLocalTerminalManager {
     Arc::new(Mutex::new(LocalTerminalManager::default()))
 }
 
+/// A shell the local terminal can start, for a settings list.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LocalShell {
+    pub id: String,
+    pub label: String,
+}
+
 #[cfg(desktop)]
-fn default_shell() -> CommandBuilder {
-    #[cfg(windows)]
-    {
-        let pwsh = std::path::Path::new(r"C:\Program Files\PowerShell\7\pwsh.exe");
-        let shell = if pwsh.exists() {
-            pwsh.to_string_lossy().into_owned()
-        } else {
-            "powershell.exe".to_string()
-        };
-        let mut cmd = CommandBuilder::new(shell);
-        cmd.arg("-NoLogo");
+struct ShellSpec {
+    id: String,
+    label: String,
+    program: String,
+    args: Vec<String>,
+    env: Vec<(&'static str, &'static str)>,
+}
+
+#[cfg(desktop)]
+impl ShellSpec {
+    fn new(id: impl Into<String>, label: impl Into<String>, program: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            program: program.into(),
+            args: Vec::new(),
+            env: Vec::new(),
+        }
+    }
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn args(mut self, args: &[&str]) -> Self {
+        self.args = args.iter().map(|a| a.to_string()).collect();
+        self
+    }
+    fn command(&self) -> CommandBuilder {
+        let mut cmd = CommandBuilder::new(&self.program);
+        cmd.args(&self.args);
+        for (key, value) in &self.env {
+            cmd.env(key, value);
+        }
         cmd
     }
-    #[cfg(not(windows))]
+}
+
+/// The shells found on this computer; the first is the default.
+#[cfg(all(desktop, windows))]
+fn shell_specs() -> Vec<ShellSpec> {
+    use std::path::{Path, PathBuf};
+    let mut out = Vec::new();
+    let pwsh = Path::new(r"C:\Program Files\PowerShell\7\pwsh.exe");
+    if pwsh.exists() {
+        out.push(ShellSpec::new("pwsh", "PowerShell 7", pwsh.to_string_lossy()).args(&["-NoLogo"]));
+    }
+    out.push(
+        ShellSpec::new("powershell", "Windows PowerShell", "powershell.exe").args(&["-NoLogo"]),
+    );
+    out.push(ShellSpec::new("cmd", "Command Prompt", "cmd.exe"));
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let wsl = PathBuf::from(&system_root).join(r"System32\wsl.exe");
+    if wsl.exists() {
+        // `~` starts in the Linux home folder rather than the Windows one.
+        out.push(ShellSpec::new("wsl", "WSL", wsl.to_string_lossy()).args(&["~"]));
+    }
+    let git_roots = [
+        std::env::var("ProgramW6432").ok(),
+        std::env::var("ProgramFiles").ok(),
+        std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|d| format!(r"{d}\Programs")),
+    ];
+    if let Some(bash) = git_roots
+        .into_iter()
+        .flatten()
+        .map(|root| PathBuf::from(root).join(r"Git\bin\bash.exe"))
+        .find(|p| p.exists())
     {
-        CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string()))
+        let mut spec =
+            ShellSpec::new("gitbash", "Git Bash", bash.to_string_lossy()).args(&["--login", "-i"]);
+        // Keep the folder the terminal starts in instead of jumping to $HOME twice.
+        spec.env.push(("CHERE_INVOKING", "1"));
+        out.push(spec);
+    }
+    out
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn shell_specs() -> Vec<ShellSpec> {
+    let login = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "/bin/bash".to_string());
+    let name = |path: &str| {
+        std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string())
+    };
+    let mut out = vec![ShellSpec::new(
+        "login",
+        format!("Login shell ({})", name(&login)),
+        login.clone(),
+    )];
+    let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    // The login shell is already first.
+    if let Ok(real) = std::fs::canonicalize(&login) {
+        seen.insert(real);
+    }
+    for line in listed.lines() {
+        let path = line.trim();
+        if !path.starts_with('/') || path.ends_with("nologin") || path.ends_with("/false") {
+            continue;
+        }
+        let Ok(real) = std::fs::canonicalize(path) else {
+            continue;
+        };
+        // /bin/bash and /usr/bin/bash are often the same file.
+        if !seen.insert(real) {
+            continue;
+        }
+        out.push(ShellSpec::new(
+            path,
+            format!("{} ({path})", name(path)),
+            path,
+        ));
+    }
+    out
+}
+
+/// The shells the local terminal can start here, the default first.
+pub fn available_local_shells() -> Vec<LocalShell> {
+    #[cfg(desktop)]
+    {
+        shell_specs()
+            .into_iter()
+            .map(|s| LocalShell {
+                id: s.id,
+                label: s.label,
+            })
+            .collect()
+    }
+    #[cfg(mobile)]
+    {
+        Vec::new()
+    }
+}
+
+/// The shell with this id, or the default when it is gone or not given.
+#[cfg(desktop)]
+fn pick_shell(id: Option<&str>) -> CommandBuilder {
+    let specs = shell_specs();
+    let spec = id
+        .and_then(|id| specs.iter().find(|s| s.id == id))
+        .or_else(|| specs.first());
+    match spec {
+        Some(spec) => spec.command(),
+        None => CommandBuilder::new_default_prog(),
     }
 }
 
@@ -62,10 +200,11 @@ pub fn start_local_terminal(
     session_id: String,
     cols: u16,
     rows: u16,
+    shell: Option<String>,
 ) -> anyhow::Result<()> {
     #[cfg(mobile)]
     {
-        let _ = (app, manager, session_id, cols, rows);
+        let _ = (app, manager, session_id, cols, rows, shell);
         anyhow::bail!("Local terminal is not available on mobile.");
     }
     #[cfg(desktop)]
@@ -88,7 +227,7 @@ pub fn start_local_terminal(
             pixel_height: 0,
         })?;
 
-        let mut cmd = default_shell();
+        let mut cmd = pick_shell(shell.as_deref());
         let home = std::env::var("USERPROFILE")
             .or_else(|_| std::env::var("HOME"))
             .unwrap_or_else(|_| ".".to_string());

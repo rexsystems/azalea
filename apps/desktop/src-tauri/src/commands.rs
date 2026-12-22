@@ -620,6 +620,7 @@ pub fn start_local_terminal(
     session_id: String,
     cols: u16,
     rows: u16,
+    shell: Option<String>,
 ) -> Result<(), String> {
     azalea_core::commands::local_terminal::start_local_terminal(
         core.inner().clone(),
@@ -627,6 +628,7 @@ pub fn start_local_terminal(
         session_id,
         cols,
         rows,
+        shell,
     )
 }
 

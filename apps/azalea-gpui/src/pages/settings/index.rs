@@ -134,11 +134,25 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "copy paste select right click clipboard mouse ctrl v nano vim",
     ),
     e(
+        "Font",
+        "Terminal font, or a Nerd Font picked for you.",
+        Tab::Terminal,
+        Some("Font"),
+        "font family typeface nerd monospace jetbrains fira cascadia terminal",
+    ),
+    e(
         "Font size",
         "Terminal text size.",
         Tab::Terminal,
         Some("Font size"),
         "font size text zoom bigger smaller terminal",
+    ),
+    e(
+        "Local shell",
+        "The shell a local terminal starts.",
+        Tab::Terminal,
+        Some("Local shell"),
+        "local shell wsl cmd command prompt powershell pwsh git bash zsh fish terminal",
     ),
     e(
         "Batch commands",

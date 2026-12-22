@@ -394,22 +394,107 @@ impl Colors {
 // ---------- fonts ----------
 
 thread_local! {
-    static FAMILY: RefCell<Option<SharedString>> = const { RefCell::new(None) };
+    /// The family last picked for a given preference: (preference, family).
+    static FAMILY: RefCell<Option<(Option<String>, SharedString)>> = const { RefCell::new(None) };
+    /// Installed fixed-width families, found once.
+    static MONOSPACE: RefCell<Option<Vec<SharedString>>> = const { RefCell::new(None) };
 }
 
 fn font_family(window: &Window) -> SharedString {
+    let wanted = crate::prefs::terminal_font_family();
     FAMILY.with(|f| {
-        if let Some(name) = f.borrow().clone() {
-            return name;
+        if let Some((pref, name)) = f.borrow().as_ref() {
+            if *pref == wanted {
+                return name.clone();
+            }
         }
         let installed = window.text_system().all_font_names();
-        let name: SharedString = FONT_FAMILIES
-            .iter()
-            .find(|want| installed.iter().any(|have| have == *want))
-            .map(|s| SharedString::from(*s))
-            .unwrap_or_else(|| "JetBrains Mono".into());
-        *f.borrow_mut() = Some(name.clone());
+        let picked = wanted
+            .as_deref()
+            .filter(|want| installed.iter().any(|have| have == want))
+            .map(|s| SharedString::from(s.to_string()));
+        let name: SharedString = picked.unwrap_or_else(|| {
+            FONT_FAMILIES
+                .iter()
+                .find(|want| installed.iter().any(|have| have == *want))
+                .map(|s| SharedString::from(*s))
+                .unwrap_or_else(|| "JetBrains Mono".into())
+        });
+        *f.borrow_mut() = Some((wanted, name.clone()));
         name
+    })
+}
+
+/// Names that are usually fixed-width. Loading every installed font to
+/// measure it is slow, so only these are measured.
+fn looks_monospace(name: &str) -> bool {
+    const HINTS: &[&str] = &[
+        "mono",
+        "code",
+        "consol",
+        "courier",
+        "menlo",
+        "monaco",
+        "hack",
+        "iosevka",
+        "terminal",
+        "nerd",
+        " nf",
+        "fixed",
+        "typewriter",
+        "inconsolata",
+        "input",
+        "cousine",
+        "anonymous",
+        "victor",
+        "fantasque",
+        "hasklig",
+        "monoid",
+        "mononoki",
+        "lilex",
+        "commit",
+        "recursive",
+        "geist",
+        "martian",
+        "intel one",
+        "comic shanns",
+        "sf mono",
+        "pt mono",
+        "go mono",
+    ];
+    let lower = name.to_lowercase();
+    HINTS.iter().any(|h| lower.contains(h)) || FONT_FAMILIES.contains(&name)
+}
+
+/// Installed families whose letters are all one width, for the font picker.
+pub fn monospace_families(window: &Window) -> Vec<SharedString> {
+    MONOSPACE.with(|m| {
+        if let Some(list) = m.borrow().as_ref() {
+            return list.clone();
+        }
+        let ts = window.text_system();
+        let size = px(16.);
+        let mut names = ts.all_font_names();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup();
+        let list: Vec<SharedString> = names
+            .into_iter()
+            .filter(|name| !name.starts_with('.') && looks_monospace(name))
+            .filter(|name| {
+                let font = terminal_font(SharedString::from(name.clone()), false, false);
+                let id = ts.resolve_font(&font);
+                let width = |c| ts.advance(id, size, c).map(|s| s.width).ok();
+                match (width('i'), width('W'), width('m')) {
+                    (Some(i), Some(w), Some(m)) => {
+                        i > px(0.) && (i - w).abs() < px(0.5) && (i - m).abs() < px(0.5)
+                    }
+                    _ => false,
+                }
+            })
+            .map(SharedString::from)
+            .collect();
+        *m.borrow_mut() = Some(list.clone());
+        list
     })
 }
 

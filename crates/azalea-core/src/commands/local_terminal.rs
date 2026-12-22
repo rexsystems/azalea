@@ -8,9 +8,15 @@ pub fn start_local_terminal(
     session_id: String,
     cols: u16,
     rows: u16,
+    shell: Option<String>,
 ) -> Result<(), String> {
-    local::start_local_terminal(app, manager.inner().clone(), session_id, cols, rows)
+    local::start_local_terminal(app, manager.inner().clone(), session_id, cols, rows, shell)
         .map_err(|err| err.to_string())
+}
+
+/// The shells the local terminal can start, the default first.
+pub fn list_local_shells() -> Vec<local::LocalShell> {
+    local::available_local_shells()
 }
 
 pub fn write_local_terminal(

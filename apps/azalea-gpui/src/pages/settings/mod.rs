@@ -1583,6 +1583,12 @@ fn connect(ctx: &RowCtx, cx: &mut Context<AppState>) -> AnyElement {
         .into_any_element()
 }
 
+thread_local! {
+    /// The shells found on this computer, looked up once.
+    static LOCAL_SHELLS: RefCell<Option<Vec<azalea_core::sessions::local::LocalShell>>> =
+        const { RefCell::new(None) };
+}
+
 fn terminal(
     state: &mut AppState,
     ctx: &RowCtx,
@@ -1671,6 +1677,62 @@ fn terminal(
             }
         });
 
+    let family = prefs::terminal_font_family();
+    let mut families = vec![crate::ui::select::opt(
+        "",
+        "Automatic (Nerd Font if installed)",
+    )];
+    for name in crate::terminal::monospace_families(window) {
+        families.push(crate::ui::select::opt(name.clone(), name));
+    }
+    // A saved font that is no longer installed stays listed, so the choice shows.
+    if let Some(saved) = family.as_deref() {
+        if !families.iter().any(|o| o.value.as_ref() == saved) {
+            families.push(crate::ui::select::opt(
+                saved.to_string(),
+                format!("{saved} (not installed)"),
+            ));
+        }
+    }
+    let font_family = crate::ui::select::select(
+        "settings-font-family",
+        family.clone().unwrap_or_default(),
+        families,
+    )
+    .on_change(|v, _, cx| {
+        let v = v.to_string();
+        prefs::set_terminal_font_family((!v.is_empty()).then_some(v), cx);
+    });
+
+    let shells = LOCAL_SHELLS.with(|cache| {
+        cache
+            .borrow_mut()
+            .get_or_insert_with(crate::api::list_local_shells)
+            .clone()
+    });
+    let default_label = shells
+        .first()
+        .map(|s| s.label.clone())
+        .unwrap_or_else(|| "Default".to_string());
+    let mut shell_options = vec![crate::ui::select::opt("", default_label)];
+    for shell in shells.iter().skip(1) {
+        shell_options.push(crate::ui::select::opt(
+            shell.id.clone(),
+            shell.label.clone(),
+        ));
+    }
+    let local_shell = crate::ui::select::select(
+        "settings-local-shell",
+        prefs::local_shell()
+            .filter(|id| shells.iter().skip(1).any(|s| &s.id == id))
+            .unwrap_or_default(),
+        shell_options,
+    )
+    .on_change(|v, _, cx| {
+        let v = v.to_string();
+        prefs::set_local_shell((!v.is_empty()).then_some(v), cx);
+    });
+
     // BatchSettingsSection
     let batch = prefs::batch_settings();
     let minutes = state
@@ -1739,14 +1801,28 @@ fn terminal(
     div()
         .child(panel_header(
             "Terminal",
-            "Clipboard, font size, and batch command limits.",
+            "Clipboard, font, local shell, and batch command limits.",
             cx,
         ))
         .child(setting_row("Clipboard", None, clipboard, ctx, cx))
         .child(setting_row(
+            "Font",
+            Some("Fixed-width fonts installed on this computer. Automatic picks a Nerd Font when there is one, so prompt icons show."),
+            font_family,
+            ctx,
+            cx,
+        ))
+        .child(setting_row(
             "Font size",
             Some("Terminal text size in pixels."),
             font,
+            ctx,
+            cx,
+        ))
+        .child(setting_row(
+            "Local shell",
+            Some("What a new local terminal runs. Open terminals keep their shell."),
+            local_shell,
             ctx,
             cx,
         ))

@@ -326,7 +326,17 @@ pub fn create_local_session_id() -> String {
     format!("local-{}", uuid::Uuid::new_v4())
 }
 pub fn start_local_terminal(app: &AppHandle, session_id: String, cols: u16, rows: u16) -> R<()> {
-    c::local_terminal::start_local_terminal(app.clone(), locals(app), session_id, cols, rows)
+    c::local_terminal::start_local_terminal(
+        app.clone(),
+        locals(app),
+        session_id,
+        cols,
+        rows,
+        crate::prefs::local_shell(),
+    )
+}
+pub fn list_local_shells() -> Vec<azalea_core::sessions::local::LocalShell> {
+    c::local_terminal::list_local_shells()
 }
 pub fn close_local_terminal(app: &AppHandle, session_id: String) -> R<()> {
     c::local_terminal::close_local_terminal(locals(app), session_id)

@@ -131,6 +131,36 @@ pub fn set_terminal_settings(settings: TerminalSettings, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The terminal font the user picked, or `None` for the automatic choice
+/// (the first installed Nerd Font, then JetBrains Mono).
+pub fn terminal_font_family() -> Option<String> {
+    kv::get(TERMINAL_FONT_KEY)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn set_terminal_font_family(family: Option<String>, cx: &mut App) {
+    kv::set(TERMINAL_FONT_KEY, family.as_deref().unwrap_or(""));
+    cx.refresh_windows();
+}
+
+const TERMINAL_FONT_KEY: &str = "azalea-terminal-font";
+
+/// The shell new local terminals start (an id from `list_local_shells`), or
+/// `None` for the default.
+pub fn local_shell() -> Option<String> {
+    kv::get(LOCAL_SHELL_KEY)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn set_local_shell(id: Option<String>, cx: &mut App) {
+    kv::set(LOCAL_SHELL_KEY, id.as_deref().unwrap_or(""));
+    cx.refresh_windows();
+}
+
+const LOCAL_SHELL_KEY: &str = "azalea-local-shell";
+
 // ---------- Connect screen ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

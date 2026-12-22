@@ -8,6 +8,10 @@ What changed in each stable release. Nightly builds list their commits on the [r
 
 - Quick connect takes a whole ssh command line: `ssh -X -p 2222 user@host`, `-l`, `-x`, `-Y` and `ssh://` addresses.
 - A host's label color follows you into the session: its terminal gets a frame and a light tint in that color. One checkbox in the host turns it off.
+- Pick the terminal font in Settings → Terminal, from the fixed-width fonts on your computer.
+- Pick what a local terminal runs: on Windows PowerShell, Command Prompt, WSL or Git Bash; elsewhere any shell in /etc/shells.
+- RexSystems Cloud: a free hosted sync server at azalea-cloud.rexsystems.me, one choice when you add a sync account.
+- The phone app signs in to accounts with two-factor sign-in.
 
 ### Changed
 

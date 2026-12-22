@@ -15,6 +15,9 @@ pub fn collect_app_settings(cx: &App) -> Value {
         "iconPack": crate::ui::icon::icon_pack(cx).as_str(),
         "connectScreen": prefs::connect_screen().as_str(),
         "terminalSettings": terminal,
+        // A font name only means something on a computer that has it; the
+        // terminal falls back to the automatic pick when it is missing.
+        "terminalFont": prefs::terminal_font_family().unwrap_or_default(),
         "autoSync": prefs::auto_sync(),
         "customCss": { "enabled": css.enabled, "css": css.css },
         "ai": crate::ai::collect_settings(),
@@ -56,6 +59,10 @@ pub fn apply_imported_settings(settings: Option<&Value>, cx: &mut App) {
             next.font_size = prefs::clamp_font_size(v as f32);
         }
         prefs::set_terminal_settings(next, cx);
+    }
+    if let Some(font) = settings.get("terminalFont").and_then(Value::as_str) {
+        let font = font.trim();
+        prefs::set_terminal_font_family((!font.is_empty()).then(|| font.to_string()), cx);
     }
     if let Some(v) = settings.get("autoSync").and_then(Value::as_bool) {
         prefs::set_auto_sync(v);
