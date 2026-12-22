@@ -32,10 +32,12 @@ pub fn resize_local_terminal(
     session_id: String,
     cols: u16,
     rows: u16,
+    px_w: u16,
+    px_h: u16,
 ) -> Result<(), String> {
     manager
         .lock()
-        .resize(&session_id, cols, rows)
+        .resize(&session_id, cols, rows, px_w, px_h)
         .map_err(|err| err.to_string())
 }
 

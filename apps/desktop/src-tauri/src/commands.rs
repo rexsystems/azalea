@@ -646,11 +646,14 @@ pub fn resize_local_terminal(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    // The phone app doesn't measure pixels; 0 means unknown.
     azalea_core::commands::local_terminal::resize_local_terminal(
         core.state(),
         session_id,
         cols,
         rows,
+        0,
+        0,
     )
 }
 

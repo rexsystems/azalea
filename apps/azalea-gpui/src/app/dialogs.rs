@@ -629,7 +629,7 @@ fn render_key_mismatch(state: &mut AppState, cx: &mut Context<AppState>) -> Opti
     let confirm = crate::ui::overlay::Confirm::new(
         "Server key changed",
         format!(
-            "The host key for {}:{} has changed.\n\nOld: {}\nNew: {}\n\nThis can mean the server was reinstalled - or that someone is intercepting the connection. Replace the saved key and connect?",
+            "The host key for {}:{} has changed.\n\nOld: {}\nNew: {}\n\nThis can mean the server was reinstalled, or that someone is intercepting the connection. Replace the saved key and connect?",
             m.hostname, m.port, m.old_fingerprint, m.new_fingerprint
         ),
     )

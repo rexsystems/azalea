@@ -289,6 +289,11 @@ pub struct TerminalResizeInput {
     pub session_id: String,
     pub cols: u32,
     pub rows: u32,
+    /// Size of the terminal area in pixels, 0 when unknown.
+    #[serde(default)]
+    pub width_px: u32,
+    #[serde(default)]
+    pub height_px: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

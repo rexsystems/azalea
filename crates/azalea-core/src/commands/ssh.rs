@@ -82,7 +82,13 @@ pub async fn resize_terminal(
     sessions
         .lock()
         .await
-        .resize(&input.session_id, input.cols, input.rows)
+        .resize(
+            &input.session_id,
+            input.cols,
+            input.rows,
+            input.width_px,
+            input.height_px,
+        )
         .await
         .map_err(|err| err.to_string())
 }

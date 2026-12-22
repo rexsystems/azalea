@@ -116,7 +116,9 @@ The public key is `PUBKEY` in `apps/azalea-gpui/src/updater.rs`, and the same
 key is in both `tauri.conf.json` files. If you rotate keys, update all three.
 
 macOS builds from CI are **not** Apple Developer ID signed (Gatekeeper may
-warn). Users can right-click → Open the first time, or clear quarantine.
+warn). The first time, open Azalea once and close the warning, then go to
+**System Settings → Privacy & Security** and click **Open Anyway** next to
+Azalea, or clear quarantine.
 Auto-update still works via Tauri's own signatures.
 
 CI builds macOS with `--bundles app` (signed `.app.tar.gz` for the updater),

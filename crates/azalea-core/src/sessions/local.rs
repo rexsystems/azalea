@@ -188,10 +188,17 @@ impl LocalTerminalManager {
         }
     }
 
-    pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> anyhow::Result<()> {
+    pub fn resize(
+        &self,
+        session_id: &str,
+        cols: u16,
+        rows: u16,
+        px_w: u16,
+        px_h: u16,
+    ) -> anyhow::Result<()> {
         #[cfg(mobile)]
         {
-            let _ = (session_id, cols, rows);
+            let _ = (session_id, cols, rows, px_w, px_h);
             anyhow::bail!("Local terminal is not available on mobile.");
         }
         #[cfg(desktop)]
@@ -204,8 +211,8 @@ impl LocalTerminalManager {
             session.master.resize(PtySize {
                 rows,
                 cols,
-                pixel_width: 0,
-                pixel_height: 0,
+                pixel_width: px_w,
+                pixel_height: px_h,
             })?;
             crate::recording::on_resize(session_id, cols as u32, rows as u32);
 

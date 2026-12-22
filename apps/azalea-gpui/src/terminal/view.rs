@@ -158,8 +158,8 @@ pub struct TerminalView {
     focus: FocusHandle,
     layout: Rc<RefCell<Layout>>,
     size: Option<GridSize>,
-    /// Size last sent to the backend.
-    backend_size: Option<GridSize>,
+    /// Grid and pixel size last sent to the backend.
+    backend_size: Option<(GridSize, (u32, u32))>,
     pub active: bool,
     pub bootstrap_local: bool,
     /// Shows a recording: the grid keeps the recording's size and nothing
@@ -1688,32 +1688,37 @@ impl TerminalView {
             self.size = Some(size);
             self.shared.term.lock().resize(size);
         }
+        // The grid in pixels, for programs that size pictures from the PTY.
+        let px = (
+            (cols as f32 * f32::from(m.cell_w)).round() as u32,
+            (rows as f32 * f32::from(m.cell_h)).round() as u32,
+        );
         if !self.active {
             return;
         }
         if self.bootstrap_local && !self.bootstrapped {
             self.bootstrapped = true;
             self.sized = true;
-            self.backend_size = Some(size);
+            self.backend_size = Some((size, px));
             let core = bridge::core(cx);
             let id = self.id.clone();
             match api::start_local_terminal(&core, id.clone(), cols as u16, rows as u16) {
                 Ok(()) => {
                     bridge::detach(async move {
-                        let _ = api::resize_terminal(&core, id, cols as u32, rows as u32).await;
+                        let _ = api::resize_terminal(&core, id, cols as u32, rows as u32, px).await;
                     });
                 }
                 Err(err) => cx.emit(TerminalEvent::Status("error".into(), Some(err))),
             }
             return;
         }
-        if self.backend_size != Some(size) {
-            self.backend_size = Some(size);
+        if self.backend_size != Some((size, px)) {
+            self.backend_size = Some((size, px));
             self.sized = true;
             let core = bridge::core(cx);
             let id = self.id.clone();
             bridge::detach(async move {
-                api::resize_terminal(&core, id, cols as u32, rows as u32).await
+                api::resize_terminal(&core, id, cols as u32, rows as u32, px).await
             });
         }
     }

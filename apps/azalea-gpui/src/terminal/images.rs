@@ -246,16 +246,31 @@ fn kitty_complete(
     }
 }
 
+/// Inflates zlib data, stopping past `MAX_PAYLOAD` so a small payload can't
+/// expand into gigabytes.
+fn inflate(data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(data)
+        .take(MAX_PAYLOAD as u64 + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() <= MAX_PAYLOAD).then_some(out)
+}
+
 fn decode_kitty(keys: &HashMap<char, String>, data: &str) -> Result<Picture, String> {
     let get = |k: char| keys.get(&k).map(String::as_str);
     let num = |k: char| get(k).and_then(|v| v.parse::<u32>().ok());
     if get('t').is_some_and(|t| t != "d") {
         return Err("ENOTSUPPORTED:only direct transmission".into());
     }
-    if get('o').is_some() {
-        return Err("ENOTSUPPORTED:no compression".into());
-    }
-    let bytes = b64(data).ok_or("EINVAL:bad base64")?;
+    let raw = b64(data).ok_or("EINVAL:bad base64")?;
+    // `o=z`: zlib, which `kitty icat` uses for pixel data it sends over SSH.
+    let bytes = match get('o') {
+        None => raw,
+        Some("z") => inflate(&raw).ok_or("EINVAL:bad zlib data")?,
+        Some(_) => return Err("ENOTSUPPORTED:unknown compression".into()),
+    };
     let format = num('f').unwrap_or(32);
     let (rgba, width, height) = match format {
         100 => decode_any(&bytes).ok_or("EBADPNG:can't decode")?,
@@ -589,6 +604,23 @@ mod tests {
         };
         assert_eq!(pic.rgba, vec![255, 0, 0, 255, 0, 0, 255, 255]);
         assert_eq!(r.as_deref(), Some("\x1b_Gi=7;OK\x1b\\"));
+    }
+
+    #[test]
+    fn kitty_zlib() {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&[0, 255, 0]).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(z.finish().unwrap());
+        let mut store = ImageStore::default();
+        let (o, _) = kitty(
+            &mut store,
+            format!("a=T,f=24,o=z,s=1,v=1;{data}").as_bytes(),
+        );
+        let Outcome::Place(pic) = o else {
+            panic!("expected a picture")
+        };
+        assert_eq!(pic.rgba, vec![0, 255, 0, 255]);
     }
 
     #[test]

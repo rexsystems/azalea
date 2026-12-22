@@ -442,10 +442,13 @@ impl client::Handler for SshClientHandler {
     }
 }
 
+/// Columns, rows, then width and height in pixels (0 when unknown).
+type TermSize = (u32, u32, u32, u32);
+
 struct ActiveSession {
     generation: u64,
     input_tx: mpsc::Sender<Vec<u8>>,
-    resize_tx: mpsc::Sender<(u32, u32)>,
+    resize_tx: mpsc::Sender<TermSize>,
     cancel_tx: Option<oneshot::Sender<()>>,
     handle: Option<Arc<client::Handle<SshClientHandler>>>,
     sftp: Option<Arc<SftpSession>>,
@@ -661,7 +664,7 @@ impl SshSessionManager {
         emit_status(&app, &session_id, "connecting", None);
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>(256);
-        let (resize_tx, resize_rx) = mpsc::channel::<(u32, u32)>(16);
+        let (resize_tx, resize_rx) = mpsc::channel::<TermSize>(16);
         let (cancel_tx, cancel_rx) = oneshot::channel();
 
         self.next_generation += 1;
@@ -804,14 +807,23 @@ impl SshSessionManager {
         Ok(())
     }
 
-    pub async fn resize(&self, session_id: &str, cols: u32, rows: u32) -> anyhow::Result<()> {
+    /// `px_w` / `px_h`: the terminal's size in pixels, 0 when unknown. Programs
+    /// that size pictures from the window (`kitty icat`) read it from the PTY.
+    pub async fn resize(
+        &self,
+        session_id: &str,
+        cols: u32,
+        rows: u32,
+        px_w: u32,
+        px_h: u32,
+    ) -> anyhow::Result<()> {
         let session = self
             .sessions
             .get(session_id)
             .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
         session
             .resize_tx
-            .send((cols, rows))
+            .send((cols, rows, px_w, px_h))
             .await
             .map_err(|_| anyhow::anyhow!("Failed to resize session"))?;
         Ok(())
@@ -1569,7 +1581,7 @@ async fn run_session(
     mut cols: u32,
     mut rows: u32,
     mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut resize_rx: mpsc::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
     key_mismatch: Arc<parking_lot::Mutex<bool>>,
 ) -> anyhow::Result<()> {
@@ -1807,11 +1819,11 @@ async fn run_session(
                 }
             }
             maybe_resize = resize_rx.recv() => {
-                if let Some((new_cols, new_rows)) = maybe_resize {
+                if let Some((new_cols, new_rows, px_w, px_h)) = maybe_resize {
                     cols = new_cols;
                     rows = new_rows;
                     crate::recording::on_resize(&session_id, cols, rows);
-                    channel.window_change(cols, rows, 0, 0).await?;
+                    channel.window_change(cols, rows, px_w, px_h).await?;
                 }
             }
         }
@@ -1846,7 +1858,7 @@ async fn run_serial(
     host: &Host,
     (cols, rows): (u32, u32),
     mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut resize_rx: mpsc::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -1945,7 +1957,7 @@ async fn run_serial(
                     None => break,
                 },
                 resized = resize_rx.recv() => {
-                    if let Some((c, r)) = resized {
+                    if let Some((c, r, _, _)) = resized {
                         crate::recording::on_resize(session_id, c, r);
                     }
                 }
@@ -1971,7 +1983,7 @@ async fn run_telnet(
     host: &Host,
     (cols, rows): (u32, u32),
     mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut resize_rx: mpsc::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -2057,7 +2069,7 @@ async fn run_telnet(
                 None => break,
             },
             resized = resize_rx.recv() => {
-                if let Some((c, r)) = resized {
+                if let Some((c, r, _, _)) = resized {
                     crate::recording::on_resize(session_id, c, r);
                     let msg = telnet.resize(size(c), size(r));
                     if !msg.is_empty() {
@@ -2159,7 +2171,7 @@ async fn run_mosh(
     host: &Host,
     client: super::mosh::MoshClient,
     mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<(u32, u32)>,
+    mut resize_rx: mpsc::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     use std::io::{Read, Write};
@@ -2217,13 +2229,13 @@ async fn run_mosh(
                 None => break,
             },
             size = resize_rx.recv() => {
-                if let Some((cols, rows)) = size {
+                if let Some((cols, rows, px_w, px_h)) = size {
                     crate::recording::on_resize(session_id, cols, rows);
                     let _ = master.resize(portable_pty::PtySize {
                         rows: rows.clamp(1, u16::MAX as u32) as u16,
                         cols: cols.clamp(1, u16::MAX as u32) as u16,
-                        pixel_width: 0,
-                        pixel_height: 0,
+                        pixel_width: px_w.min(u16::MAX as u32) as u16,
+                        pixel_height: px_h.min(u16::MAX as u32) as u16,
                     });
                 }
             }

@@ -227,9 +227,25 @@ pub async fn write_terminal(app: &AppHandle, session_id: String, data: String) -
     }
 }
 
-pub async fn resize_terminal(app: &AppHandle, session_id: String, cols: u32, rows: u32) -> R<()> {
+/// `px`: the terminal area in pixels, so programs that size pictures from the
+/// window (`kitty icat`) see a real size instead of 0.
+pub async fn resize_terminal(
+    app: &AppHandle,
+    session_id: String,
+    cols: u32,
+    rows: u32,
+    px: (u32, u32),
+) -> R<()> {
     if is_local_session(&session_id) {
-        c::local_terminal::resize_local_terminal(locals(app), session_id, cols as u16, rows as u16)
+        let clamp = |v: u32| v.min(u16::MAX as u32) as u16;
+        c::local_terminal::resize_local_terminal(
+            locals(app),
+            session_id,
+            cols as u16,
+            rows as u16,
+            clamp(px.0),
+            clamp(px.1),
+        )
     } else {
         c::ssh::resize_terminal(
             sessions(app),
@@ -237,6 +253,8 @@ pub async fn resize_terminal(app: &AppHandle, session_id: String, cols: u32, row
                 session_id,
                 cols,
                 rows,
+                width_px: px.0,
+                height_px: px.1,
             },
         )
         .await
