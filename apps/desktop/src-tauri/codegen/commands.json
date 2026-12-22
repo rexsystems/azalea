@@ -367,7 +367,11 @@ null
 [
 "commands/local_terminal.rs",
 "resize_local_terminal",
-null
+null,
+{
+"px_w": "0",
+"px_h": "0"
+}
 ],
 [
 "commands/local_terminal.rs",
