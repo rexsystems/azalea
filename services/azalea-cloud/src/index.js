@@ -743,7 +743,7 @@ async function handle(request, env) {
   }
   if (pathMatched) return json({ error: "method_not_allowed", message: "method not allowed" }, 405);
   if (request.method === "GET" || request.method === "HEAD") {
-    const page = renderPage(path, env);
+    const page = await renderPage(path);
     if (page) return page;
   }
   if (path.startsWith("/v1/")) throw notFound("not found");

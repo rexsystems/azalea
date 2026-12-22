@@ -7,13 +7,14 @@ routes = [{ pattern = "azalea-cloud.rexsystems.me", custom_domain = true }]
 
 [vars]
 INSTANCE_NAME = "RexSystems Cloud"
-# TURNSTILE_SITE_KEY and the secrets JWT_SECRET / TURNSTILE_SECRET are set
+TURNSTILE_SITE_KEY = "0x4AAAAAAG8AwQB-srpbCKVo"
+# The secrets JWT_SECRET / TURNSTILE_SECRET are set
 # with `wrangler secret put` (or in the dashboard), never in this file.
 
 [[d1_databases]]
 binding = "DB"
 database_name = "azalea-cloud"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "f8576a63-be71-4eed-8a65-f2259e03bade"
 
 [[durable_objects.bindings]]
 name = "SHARES"

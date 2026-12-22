@@ -4,7 +4,7 @@
 // The Worker stays small, and nothing it serves can change without a new
 // hash in this file.
 
-const COMMIT = "REPLACE_WITH_COMMIT";
+const COMMIT = "781887a817d4ab47fe748ca46f6b787cf31d0c1b";
 const RAW = `https://raw.githubusercontent.com/rexsystems/azalea/${COMMIT}/`;
 
 const FILES = {
@@ -23,6 +23,30 @@ const FILES = {
   "qrcode.js": {
     path: "services/azalea-cloud/src/vendor/qrcode.js",
     sha256: "1f1be0b3256c1adbb481c147bd18fba43fd8e9b8566403631099bd92706b2e3f",
+  },
+  "account.html": {
+    path: "services/azalea-cloud/public/account.html",
+    sha256: "e20dc44c629782205e380aa3a7efd3fbbbe539f393298fca06f9c15afa04df2a",
+  },
+  "authorize.html": {
+    path: "services/azalea-cloud/public/authorize.html",
+    sha256: "fbc6d398cb90ed97d286038724309dbea6fd2ac376c6dc118487e47d74d8da9a",
+  },
+  "forgot-password.html": {
+    path: "services/azalea-cloud/public/forgot-password.html",
+    sha256: "15fcdc778a38bef63a2647d9e3e7de5f3e71c29cbbb52406afd55d0ce38e8ef6",
+  },
+  "index.html": {
+    path: "services/azalea-cloud/public/index.html",
+    sha256: "42d1031c92a7fb160b20167a67ee0c78affc279124e0d889f4e47936847c47b1",
+  },
+  "login.html": {
+    path: "services/azalea-cloud/public/login.html",
+    sha256: "f6a0268074be3b0c30751fa09e3fe3fa7b882e539b0115474e5233c033396d8f",
+  },
+  "signup.html": {
+    path: "services/azalea-cloud/public/signup.html",
+    sha256: "ae1010316131ec13becb1efd1a4361f52844fd5caa065901e8c91320e7e4db99",
   },
 };
 

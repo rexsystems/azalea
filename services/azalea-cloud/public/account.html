@@ -1,0 +1,115 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account · RexSystems Cloud</title><style>
+:root { color-scheme: dark; --bg:#0a0a0a; --panel:#141414; --border:#262626; --text:#fafafa; --muted:#a3a3a3; --danger:#f87171; --ok:#4ade80; }
+* { box-sizing: border-box; }
+body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; display:flex; align-items:center; justify-content:center; padding:24px; }
+main { width:100%; max-width:420px; }
+.card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:28px; }
+h1 { font-size:22px; margin:0 0 6px; letter-spacing:-0.01em; }
+h2 { font-size:16px; margin:24px 0 8px; }
+p { margin:0 0 14px; color:var(--muted); }
+label { display:block; font-size:13px; color:var(--muted); margin:14px 0 6px; }
+input { width:100%; padding:10px 12px; border-radius:9px; border:1px solid var(--border); background:#0f0f0f; color:var(--text); font:inherit; }
+input:focus { outline:none; border-color:#737373; box-shadow:0 0 0 3px rgba(255,255,255,0.08); }
+button, .button { display:inline-flex; align-items:center; justify-content:center; width:100%; margin-top:18px; padding:10px 14px; border-radius:9px; border:1px solid transparent; background:#fafafa; color:#000; font:inherit; font-weight:600; cursor:pointer; text-decoration:none; }
+button:hover, .button:hover { background:#e5e5e5; }
+button.secondary { background:transparent; color:var(--text); border-color:var(--border); }
+button.secondary:hover { background:rgba(255,255,255,0.06); }
+button.danger { background:transparent; color:var(--danger); border-color:#7f1d1d; }
+button:disabled { opacity:0.55; cursor:default; }
+a { color:var(--text); }
+.links { margin-top:18px; font-size:14px; color:var(--muted); text-align:center; }
+.error { color:var(--danger); font-size:14px; margin-top:14px; min-height:1em; }
+.notice { color:var(--ok); font-size:14px; margin-top:14px; }
+.brand { display:flex; align-items:center; gap:10px; margin-bottom:20px; font-weight:600; }
+.brand img { width:28px; height:28px; }
+.row { display:flex; gap:10px; }
+.row button { margin-top:10px; }
+code, .codes { font-family: ui-monospace, "JetBrains Mono", monospace; }
+.codes { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:12px; border:1px solid var(--border); border-radius:9px; margin:10px 0; }
+.qr { background:#fff; border-radius:9px; padding:8px; width:200px; margin:10px auto; }
+.qr svg { display:block; width:100%; height:auto; }
+.hidden { display:none !important; }
+hr { border:0; border-top:1px solid var(--border); margin:24px 0; }
+.foot { margin-top:16px; text-align:center; font-size:12px; color:#737373; }
+</style>
+
+<script src="/assets/qrcode.js"></script>
+</head><body><main><div class="card"><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3c2.5 2.6 2.5 6 0 8.6C9.5 9 9.5 5.6 12 3Z"/><path d="M12 11.6c3.4-1.4 6.6-.3 8 2.7-3.4 1.4-6.6.3-8-2.7Z"/><path d="M12 11.6c-3.4-1.4-6.6-.3-8 2.7 3.4 1.4 6.6.3 8-2.7Z"/><path d="M12 11.6V21"/></svg><span>RexSystems Cloud</span></div><div id="main" class="hidden"><h1>Your account</h1><p id="email"></p><p id="usage"></p>
+<h2>Two-factor sign-in</h2><p id="tfaState"></p>
+<div id="tfaOff" class="hidden"><label for="tfaPass">Password</label><input id="tfaPass" type="password" autocomplete="current-password"><button id="tfaStart" class="secondary">Turn on two-factor sign-in</button></div>
+<div id="tfaSetup" class="hidden"><p>Scan this with your authenticator app, or type the key into it. Then enter the code it shows.</p><div class="qr" id="qr"></div>
+<p style="text-align:center"><code id="secret"></code></p><label for="tfaCode">Code</label><input id="tfaCode" inputmode="numeric" autocomplete="one-time-code"><button id="tfaEnable">Turn it on</button></div>
+<div id="tfaCodes" class="hidden"><p>Save these recovery codes somewhere safe. Each one signs you in once if you lose your phone.</p><div class="codes" id="codes"></div></div>
+<div id="tfaOn" class="hidden"><label for="tfaOnPass">Password</label><input id="tfaOnPass" type="password" autocomplete="current-password"><label for="tfaOnCode">Code</label><input id="tfaOnCode" autocomplete="one-time-code" placeholder="Authenticator or recovery code">
+<div class="row"><button id="tfaNewCodes" class="secondary">New recovery codes</button><button id="tfaDisable" class="danger">Turn off</button></div></div>
+<h2>Password</h2><label for="curPass">Current password</label><input id="curPass" type="password" autocomplete="current-password"><label for="newPass">New password</label><input id="newPass" type="password" autocomplete="new-password" minlength="8"><button id="changePass" class="secondary">Change password</button>
+<h2>Delete account</h2><p>Deletes this account and the synced copy of your data. What's on your devices stays.</p><label for="delPass">Password</label><input id="delPass" type="password" autocomplete="current-password"><div id="delCodeBox" class="hidden"><label for="delCode">Two-factor code</label><input id="delCode" autocomplete="one-time-code"></div><button id="delete" class="danger">Delete my account</button>
+<hr><button id="logout" class="secondary">Sign out everywhere</button>
+<div id="notice" class="notice"></div></div><div id="error" class="error" role="alert"></div></div>
+<div class="foot">Sync for <a href="https://github.com/rexsystems/azalea">Azalea</a>. Your hosts and keys are encrypted on your device before they reach this server.</div></main>
+<script>
+const api = async (path, opts = {}) => {
+  const headers = { "content-type": "application/json", ...(opts.headers || {}) };
+  const token = sessionStorage.getItem("azalea_access");
+  if (opts.auth && token) headers.authorization = "Bearer " + token;
+  const res = await fetch(path, { method: opts.method || "GET", headers, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: "same-origin" });
+  let data = {};
+  try { data = await res.json(); } catch {}
+  if (!res.ok) { const e = new Error(data.message || ("Request failed (" + res.status + ")")); e.code = data.error; e.status = res.status; throw e; }
+  return data;
+};
+const keep = (s) => { sessionStorage.setItem("azalea_access", s.access_token); sessionStorage.setItem("azalea_email", s.user.email); };
+async function ensureSession() {
+  try { keep(await api("/v1/auth/refresh", { method: "POST", body: {} })); return true; } catch { return false; }
+}
+const $ = (id) => document.getElementById(id);
+const show = (id, on = true) => $(id).classList.toggle("hidden", !on);
+const err = (e) => { $("error").textContent = e ? (e.message || String(e)) : ""; };
+const nextUrl = () => { const n = new URLSearchParams(location.search).get("next") || "/account"; return n.startsWith("/") && !n.startsWith("//") ? n : "/account"; };
+const kb = (n) => n < 1024 ? n + " bytes" : (n / 1024).toFixed(1) + " KB";
+let tfa = false;
+async function load() {
+  if (!(await ensureSession())) { location.replace("/login?next=/account"); return; }
+  const a = await api("/v1/account", { auth: true });
+  $("email").textContent = "Signed in as " + a.email + ".";
+  $("usage").textContent = a.vault_bytes ? "Synced data: " + kb(a.vault_bytes) + " of " + kb(a.vault_limit_bytes) + "." : "Nothing synced yet. Turn on sync in Azalea.";
+  const s = await api("/v1/account/2fa", { auth: true });
+  tfa = s.enabled;
+  $("tfaState").textContent = s.enabled ? "On. " + s.recovery_codes_left + " recovery codes left." : "Off. Turn it on to ask for a code from your phone when you sign in.";
+  show("tfaOff", !s.enabled); show("tfaOn", s.enabled); show("tfaSetup", false); show("delCodeBox", s.enabled);
+  show("main");
+}
+const note = (t) => { $("notice").textContent = t; err(); };
+const act = (id, fn) => $(id).addEventListener("click", async () => { $(id).disabled = true; err(); $("notice").textContent = ""; try { await fn(); } catch (e) { err(e); } finally { $(id).disabled = false; } });
+const showCodes = (codes) => { $("codes").innerHTML = ""; for (const c of codes) { const el = document.createElement("code"); el.textContent = c; $("codes").appendChild(el); } show("tfaCodes"); };
+act("tfaStart", async () => {
+  const r = await api("/v1/account/2fa/setup", { method: "POST", auth: true, body: { password: $("tfaPass").value } });
+  if (r.qr_svg) $("qr").innerHTML = r.qr_svg;
+  else if (window.qrcode) { const qr = qrcode(0, "M"); qr.addData(r.otpauth_uri, "Byte"); qr.make(); $("qr").innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true }); }
+  $("secret").textContent = r.secret; show("tfaOff", false); show("tfaSetup"); $("tfaCode").focus();
+});
+act("tfaEnable", async () => {
+  const r = await api("/v1/account/2fa/enable", { method: "POST", auth: true, body: { code: $("tfaCode").value } });
+  await load(); showCodes(r.recovery_codes); note("Two-factor sign-in is on.");
+});
+act("tfaNewCodes", async () => {
+  const r = await api("/v1/account/2fa/recovery-codes", { method: "POST", auth: true, body: { password: $("tfaOnPass").value, code: $("tfaOnCode").value } });
+  showCodes(r.recovery_codes); await load(); note("New recovery codes made. The old ones no longer work.");
+});
+act("tfaDisable", async () => {
+  await api("/v1/account/2fa/disable", { method: "POST", auth: true, body: { password: $("tfaOnPass").value, code: $("tfaOnCode").value } });
+  show("tfaCodes", false); await load(); note("Two-factor sign-in is off.");
+});
+act("changePass", async () => {
+  await api("/v1/account/password", { method: "POST", auth: true, body: { current_password: $("curPass").value, new_password: $("newPass").value } });
+  sessionStorage.clear(); location.replace("/login?next=/account");
+});
+act("delete", async () => {
+  if (!confirm("Delete this account and its synced data? This can't be undone.")) return;
+  await api("/v1/account/delete", { method: "POST", auth: true, body: { password: $("delPass").value, code: tfa ? $("delCode").value : undefined } });
+  sessionStorage.clear(); location.replace("/");
+});
+act("logout", async () => { await api("/v1/auth/logout", { method: "POST", auth: true }); sessionStorage.clear(); location.replace("/login"); });
+load().catch(err);</script></body></html>
