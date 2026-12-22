@@ -732,10 +732,13 @@ const ROUTES = [
 
 async function handle(request, env) {
   const url = new URL(request.url);
-  const path = url.pathname.replace(/\/+$/, "") || "/";
+  // The apps reach a server on its own domain at /api (the self-hosted layout
+  // behind a reverse proxy), so /api/v1/... is the same API as /v1/....
+  const pathname = /^\/api(\/|$)/.test(url.pathname) ? url.pathname.slice(4) || "/" : url.pathname;
+  const path = pathname.replace(/\/+$/, "") || "/";
   let pathMatched = false;
   for (const [method, pattern, handler] of ROUTES) {
-    const m = path.match(pattern) || url.pathname.match(pattern);
+    const m = path.match(pattern) || pathname.match(pattern);
     if (!m) continue;
     pathMatched = true;
     if (method !== request.method && !(method === "GET" && request.method === "HEAD")) continue;
