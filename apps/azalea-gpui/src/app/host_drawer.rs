@@ -33,6 +33,10 @@ pub struct HostDrawerForm {
     certificate: Entity<InputState>,
     mac: Entity<InputState>,
     proxy_jump: Entity<InputState>,
+    /// HTTP or SOCKS5 proxy for the first connection.
+    proxy: Entity<InputState>,
+    /// SetEnv, one NAME=value per line.
+    env: Entity<TextareaState>,
     /// The jump host is typed as `user@host:port` instead of picked.
     custom_jump: bool,
     port: i64,
@@ -132,6 +136,18 @@ impl AppState {
                 .placeholder("Anything worth remembering about this server")
                 .default_value(notes_value)
         });
+        let env_value = options
+            .env
+            .iter()
+            .map(|v| format!("{}={}", v.name, v.value))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let env = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .placeholder("LANG=en_US.UTF-8")
+                .default_value(env_value)
+        });
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(if is_edit {
@@ -143,6 +159,8 @@ impl AppState {
         });
         let show_advanced = options.jump_host_id.is_some()
             || options.proxy_jump.is_some()
+            || options.proxy.is_some()
+            || !options.env.is_empty()
             || options.startup_command.is_some()
             || options.keepalive_secs.is_some()
             || options.certificate.is_some()
@@ -211,6 +229,13 @@ impl AppState {
                 "ops@bastion.example.com:22",
                 options.proxy_jump.as_deref().unwrap_or(""),
             ),
+            proxy: mk(
+                window,
+                cx,
+                "socks5://127.0.0.1:1080",
+                options.proxy.as_deref().unwrap_or(""),
+            ),
+            env,
             custom_jump,
             port,
             group_id,
@@ -341,6 +366,24 @@ impl AppState {
                     cx.notify();
                     return;
                 }
+            }
+        }
+        let proxy = value(&f.proxy, cx).trim().to_string();
+        if !proxy.is_empty() {
+            if let Err(err) = azalea_core::sessions::proxy::parse_proxy(&proxy) {
+                f.error = Some(err.to_string().into());
+                cx.notify();
+                return;
+            }
+        }
+        values.options.proxy = (!proxy.is_empty()).then_some(proxy);
+        let env_text = f.env.read(cx).value().to_string();
+        match azalea_core::models::parse_env_lines(&env_text) {
+            Ok(env) => values.options.env = env,
+            Err(err) => {
+                f.error = Some(format!("Environment: {err}").into());
+                cx.notify();
+                return;
             }
         }
         if f.custom_jump {
@@ -1051,12 +1094,51 @@ impl AppState {
                         "Reach this server through a bastion, like ProxyJump. The jump host signs in with its own saved credentials.",
                     )));
             }
+            let env_focused = f.env.read(cx).focus_handle(cx).is_focused(window);
+            let env_block = div()
+                .flex()
+                .flex_col()
+                .gap(r(0.375))
+                .child(label("Environment variables"))
+                .child(
+                    div()
+                        .w_full()
+                        .rounded_lg_tw()
+                        .border_1()
+                        .px_3p5()
+                        .py_3()
+                        .text_sm_tw()
+                        .bg(t.bg_input)
+                        .border_color(if env_focused {
+                            t.accent
+                        } else {
+                            t.border_subtle
+                        })
+                        .text_color(t.text)
+                        .child(
+                            Textarea::new(&f.env)
+                                .appearance(false)
+                                .bordered(false)
+                                .p_0()
+                                .text_sm_tw(),
+                        ),
+                )
+                .child(hint(
+                    "One NAME=value per line, sent with the shell like SetEnv. The server keeps only the names its AcceptEnv allows (often LANG and LC_*).",
+                ));
             body = body.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_5()
                     .child(jump_block)
+                    .child(
+                        text_field(&f.proxy)
+                            .mono()
+                            .label("Proxy")
+                            .hint("Connect through an HTTP or SOCKS5 proxy: socks5://host:1080, http://user:password@host:3128. With a jump host, the proxy is used to reach the first hop."),
+                    )
+                    .child(env_block)
                     .child(
                         checkbox("drawer-use-agent", "Use the SSH agent", f.options.use_agent)
                             .description("Offer keys from ssh-agent, 1Password, Bitwarden or Pageant. Always tried when the host has no key or password.")

@@ -1757,6 +1757,21 @@ async fn run_session(
             ),
         }
     }
+    if !host.options.env.is_empty() {
+        for var in &host.options.env {
+            channel
+                .set_env(false, var.name.as_str(), var.value.as_str())
+                .await?;
+        }
+        emit_log(
+            &app,
+            &session_id,
+            &format!(
+                "Sent {} environment variable(s); the server keeps those its AcceptEnv allows",
+                host.options.env.len()
+            ),
+        );
+    }
     channel.request_shell(false).await?;
     emit_log(&app, &session_id, "Shell ready");
     if let Some(command) = host.options.startup_command.as_deref() {

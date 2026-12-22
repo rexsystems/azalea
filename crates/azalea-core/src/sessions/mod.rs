@@ -4,6 +4,7 @@ pub mod containers;
 pub mod local;
 pub mod manager;
 pub mod mosh;
+pub mod proxy;
 pub mod serial;
 pub mod sftp_ops;
 pub mod socks;

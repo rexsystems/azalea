@@ -112,6 +112,14 @@ pub struct HostOptions {
     /// host's key, or by asking.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_jump: Option<String>,
+    /// An HTTP or SOCKS5 proxy for the first connection:
+    /// `socks5://user:pass@host:1080` or `http://host:3128`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    /// Environment variables sent with the shell (SetEnv). The server only
+    /// takes the names its AcceptEnv allows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<EnvVar>,
     /// Open the shell with Mosh when the server and this computer have it,
     /// and fall back to plain SSH when they do not.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -176,6 +184,20 @@ impl HostOptions {
         if self.jump_host_id.is_some() {
             self.proxy_jump = None;
         }
+        self.proxy =
+            clean(self.proxy, 512).filter(|spec| crate::sessions::proxy::parse_proxy(spec).is_ok());
+        let mut env: Vec<EnvVar> = Vec::new();
+        for var in self.env {
+            let name = var.name.trim().to_string();
+            if is_env_name(&name) && !env.iter().any(|e| e.name == name) {
+                env.push(EnvVar {
+                    name,
+                    value: var.value.chars().take(1024).collect(),
+                });
+            }
+        }
+        env.truncate(32);
+        self.env = env;
         self.startup_command = clean(self.startup_command, 1024);
         self.certificate = clean(self.certificate, 16 * 1024);
         self.keepalive_secs = self.keepalive_secs.map(|s| s.min(3600));
@@ -192,6 +214,46 @@ impl HostOptions {
         self.tags = tags;
         self
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvVar {
+    pub name: String,
+    pub value: String,
+}
+
+/// A name a shell can export: letters, digits and _, not starting with a digit.
+pub fn is_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.len() <= 64
+}
+
+/// Reads `NAME=value` lines; blank lines and `#` comments are skipped.
+pub fn parse_env_lines(text: &str) -> Result<Vec<EnvVar>, String> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (name, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("Line {} needs NAME=value.", i + 1))?;
+        let name = name.trim();
+        if !is_env_name(name) {
+            return Err(format!(
+                "Line {}: {name} is not a variable name (letters, digits and _).",
+                i + 1
+            ));
+        }
+        out.push(EnvVar {
+            name: name.to_string(),
+            value: value.to_string(),
+        });
+    }
+    Ok(out)
 }
 
 pub const HOST_COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "blue", "purple"];

@@ -256,13 +256,32 @@ where
                     "Connecting to {}:{} as {}...",
                     hop.hostname, hop.port, hop.username
                 ));
-                client::connect(
-                    config.clone(),
-                    (hop.hostname.as_str(), hop.port as u16),
-                    handler,
-                )
-                .await
-                .map_err(|err| anyhow::anyhow!("Could not reach {}: {err}", hop.name))?
+                // The first hop's own proxy, else the one set on the target.
+                let proxy = hop
+                    .options
+                    .proxy
+                    .as_deref()
+                    .or(host.options.proxy.as_deref());
+                match proxy {
+                    Some(spec) => {
+                        let proxy = super::proxy::parse_proxy(spec)?;
+                        log(format!("Through the proxy {}...", proxy.display()));
+                        let stream =
+                            super::proxy::connect_via(&proxy, &hop.hostname, hop.port as u16)
+                                .await
+                                .map_err(|err| anyhow::anyhow!("{}: {err}", hop.name))?;
+                        client::connect_stream(config.clone(), stream, handler)
+                            .await
+                            .map_err(|err| anyhow::anyhow!("Could not reach {}: {err}", hop.name))?
+                    }
+                    None => client::connect(
+                        config.clone(),
+                        (hop.hostname.as_str(), hop.port as u16),
+                        handler,
+                    )
+                    .await
+                    .map_err(|err| anyhow::anyhow!("Could not reach {}: {err}", hop.name))?,
+                }
             }
             Some(previous) => {
                 log(format!(
