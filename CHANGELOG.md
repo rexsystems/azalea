@@ -12,6 +12,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Pick what a local terminal runs: on Windows PowerShell, Command Prompt, WSL or Git Bash; elsewhere any shell in /etc/shells.
 - RexSystems Cloud: a free hosted sync server at azalea-cloud.rexsystems.me, one choice when you add a sync account.
 - The phone app signs in to accounts with two-factor sign-in.
+- Settings → Connect lists the server keys you trusted, and Forget asks again on the next connection, for a server that was reinstalled.
 
 ### Changed
 

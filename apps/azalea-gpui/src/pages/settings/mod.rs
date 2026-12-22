@@ -1577,9 +1577,87 @@ fn connect(ctx: &RowCtx, cx: &mut Context<AppState>) -> AnyElement {
                 crate::components::host_status::set_stored_host_status(on);
                 view.update(cx, |_, cx| cx.notify());
             }),
+            ctx,
+            cx,
+        ))
+        .child(setting_row(
+            "Known hosts",
+            Some("Server keys you trusted. Forget one to be asked again on the next connection, for example after the server was reinstalled."),
+            known_hosts(cx),
             ctx.last(),
             cx,
         ))
+        .into_any_element()
+}
+
+/// The trusted server keys, each with a Forget button.
+fn known_hosts(cx: &mut Context<AppState>) -> AnyElement {
+    let t = cx.az().clone();
+    let core = bridge::core(cx);
+    let records = api::list_known_hosts(&core).unwrap_or_default();
+    if records.is_empty() {
+        return div()
+            .text_sm_tw()
+            .text_color(t.text_muted)
+            .child("No server keys yet. Azalea asks the first time it sees a server.")
+            .into_any_element();
+    }
+    let view = cx.entity();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(records.into_iter().enumerate().map(|(i, rec)| {
+            let name = if rec.port == 22 {
+                rec.hostname.clone()
+            } else if rec.hostname.contains(':') {
+                format!("[{}]:{}", rec.hostname, rec.port)
+            } else {
+                format!("{}:{}", rec.hostname, rec.port)
+            };
+            let view = view.clone();
+            let (host, port) = (rec.hostname.clone(), rec.port);
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px(r(0.75))
+                .py(r(0.5))
+                .rounded(r(0.5))
+                .border_1()
+                .border_color(t.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm_tw()
+                                .medium()
+                                .text_color(t.text)
+                                .truncate()
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_xs_tw()
+                                .text_color(t.text_muted)
+                                .truncate()
+                                .child(format!("{} · {}", rec.key_type, rec.fingerprint)),
+                        ),
+                )
+                .child(
+                    button(ElementId::Name(format!("settings-forget-key-{i}").into()))
+                        .secondary()
+                        .sm()
+                        .label("Forget")
+                        .on_click(move |_, _, cx| {
+                            let core = bridge::core(cx);
+                            let _ = api::forget_known_host(&core, host.clone(), port);
+                            view.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+        }))
         .into_any_element()
 }
 

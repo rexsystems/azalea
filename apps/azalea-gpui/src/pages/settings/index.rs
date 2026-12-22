@@ -127,6 +127,13 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "online offline status ping reachable dot latency",
     ),
     e(
+        "Known hosts",
+        "Server keys you trusted; forget one to be asked again.",
+        Tab::Connect,
+        Some("Known hosts"),
+        "known hosts host key fingerprint trust forget reinstalled changed server key",
+    ),
+    e(
         "Clipboard",
         "Select to copy, right-click or Ctrl+V to paste.",
         Tab::Terminal,

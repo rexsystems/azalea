@@ -543,6 +543,33 @@ impl Database {
         }
     }
 
+    pub fn list_known_hosts(&self) -> anyhow::Result<Vec<KnownHostRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT hostname, port, key_type, public_key, fingerprint, created_at
+             FROM known_hosts ORDER BY hostname ASC, port ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(KnownHostRecord {
+                hostname: row.get(0)?,
+                port: row.get(1)?,
+                key_type: row.get(2)?,
+                public_key: row.get(3)?,
+                fingerprint: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Forgets a server's key, so the next connection asks again.
+    pub fn delete_known_host(&self, hostname: &str, port: i64) -> anyhow::Result<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM known_hosts WHERE hostname = ?1 AND port = ?2",
+            params![hostname, port],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn upsert_known_host(&self, record: &KnownHostRecord) -> anyhow::Result<()> {
         self.conn.execute(
             "INSERT INTO known_hosts (hostname, port, key_type, public_key, fingerprint, created_at)

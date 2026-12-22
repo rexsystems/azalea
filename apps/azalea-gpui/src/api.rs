@@ -347,6 +347,12 @@ pub fn close_all_local_terminals(app: &AppHandle) -> R<()> {
 pub fn trust_host_key(app: &AppHandle, session_id: String) -> R<()> {
     c::known_hosts::trust_host_key(db(app), TrustHostKeyInput { session_id })
 }
+pub fn list_known_hosts(app: &AppHandle) -> R<Vec<azalea_core::models::KnownHostRecord>> {
+    c::known_hosts::list_known_hosts(db(app))
+}
+pub fn forget_known_host(app: &AppHandle, hostname: String, port: i64) -> R<bool> {
+    c::known_hosts::forget_known_host(db(app), hostname, port)
+}
 pub fn respond_host_key(session_id: String, accept: bool) -> R<()> {
     c::known_hosts::respond_host_key(session_id, accept)
 }

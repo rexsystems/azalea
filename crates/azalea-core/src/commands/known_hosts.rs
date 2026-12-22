@@ -16,6 +16,24 @@ pub fn trust_host_key(
         .map_err(|err| err.to_string())
 }
 
+/// The server keys Azalea has trusted, by host and port.
+pub fn list_known_hosts(
+    db: crate::host::State<'_, SharedDatabase>,
+) -> Result<Vec<crate::models::KnownHostRecord>, String> {
+    db.lock().list_known_hosts().map_err(|err| err.to_string())
+}
+
+/// Forgets one server key; the next connection to it asks again.
+pub fn forget_known_host(
+    db: crate::host::State<'_, SharedDatabase>,
+    hostname: String,
+    port: i64,
+) -> Result<bool, String> {
+    db.lock()
+        .delete_known_host(&hostname, port)
+        .map_err(|err| err.to_string())
+}
+
 /// Answers the prompt shown the first time a server key is seen.
 pub fn respond_host_key(session_id: String, accept: bool) -> Result<(), String> {
     if resolve_host_key_prompt(&session_id, accept) {
