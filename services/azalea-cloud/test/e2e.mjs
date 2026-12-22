@@ -1,0 +1,144 @@
+import crypto from "node:crypto";
+const B = process.argv[2] || "http://127.0.0.1:8787";
+let fails = 0;
+const ok = (c, m) => { if (!c) { fails++; console.log("FAIL", m); } else console.log("ok  ", m); };
+async function call(path, { method = "GET", body, token, desktop, cookie } = {}) {
+  const headers = { "content-type": "application/json" };
+  if (token) headers.authorization = "Bearer " + token;
+  if (desktop) headers["x-azalea-client"] = "desktop";
+  if (cookie) headers.cookie = cookie;
+  const r = await fetch(B + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let j = null; try { j = await r.json(); } catch {}
+  return { s: r.status, j, h: r.headers };
+}
+function totp(secret, t = Date.now() / 1000) {
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; let bits = "";
+  for (const c of secret) bits += A.indexOf(c).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(t / 30)));
+  const mac = crypto.createHmac("sha1", key).update(msg).digest(); const o = mac[19] & 15;
+  return String(((mac.readUInt32BE(o) & 0x7fffffff) % 1000000)).padStart(6, "0");
+}
+const email = `t${Date.now()}@example.com`, pw = "correct horse 1";
+let r = await call("/v1/auth/register", { method: "POST", body: { email, password: pw } });
+ok(r.s === 200 && r.j.access_token && !r.j.refresh_token && /azalea_refresh=/.test(r.h.get("set-cookie") || ""), "register (web) gives cookie, no refresh in body");
+const cookie = (r.h.get("set-cookie") || "").split(";")[0];
+r = await call("/v1/auth/register", { method: "POST", body: { email, password: pw } });
+ok(r.s === 400 && r.j.message === "registration failed", "duplicate register hidden");
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: "wrong pass" }, desktop: true });
+ok(r.s === 401, "wrong password 401");
+r = await call("/v1/auth/login", { method: "POST", body: { email: email.toUpperCase(), password: pw }, desktop: true });
+ok(r.s === 200 && r.j.refresh_token, "desktop login returns refresh token");
+let tok = r.j.access_token, rt = r.j.refresh_token;
+r = await call("/v1/auth/refresh", { method: "POST", body: { refresh_token: rt }, desktop: true });
+ok(r.s === 200 && r.j.refresh_token && r.j.refresh_token !== rt, "refresh rotates");
+r = await call("/v1/auth/refresh", { method: "POST", body: { refresh_token: rt }, desktop: true });
+ok(r.s === 401, "old refresh token rejected");
+r = await call("/v1/auth/refresh", { method: "POST", cookie });
+ok(r.s === 200 && r.j.access_token, "web refresh via cookie");
+r = await call("/v1/account", { token: tok });
+ok(r.s === 200 && r.j.email === email && r.j.two_factor_enabled === false, "account");
+r = await call("/v1/account", { token: tok + "x" });
+ok(r.s === 401, "bad token 401");
+r = await call("/v1/vault", { token: tok });
+ok(r.s === 200 && r.j.exists === false, "no vault");
+const v = { kdf_salt: "s", verifier: "v", ciphertext: "c".repeat(100), recovery_envelope: "e" };
+r = await call("/v1/vault", { method: "PUT", token: tok, body: { ...v, expected_version: 0 } });
+ok(r.s === 200 && r.j.version === 1, "vault create v1");
+r = await call("/v1/vault", { method: "PUT", token: tok, body: { ...v, expected_version: 0 } });
+ok(r.s === 409, "vault conflict");
+r = await call("/v1/vault", { method: "PUT", token: tok, body: { ...v, ciphertext: "d", expected_version: 1 } });
+ok(r.s === 200 && r.j.version === 2, "vault update v2");
+r = await call("/v1/vault", { token: tok });
+ok(r.j.exists && r.j.version === 2 && r.j.ciphertext === "d" && r.j.recovery_envelope === "e" && r.j.size_bytes === 4, "vault get");
+r = await call("/v1/vault", { method: "PUT", token: tok, body: { ...v, ciphertext: "x".repeat(1024 * 1024 + 10), expected_version: 2 } });
+ok(r.s === 413, "vault over limit 413");
+// 2FA
+r = await call("/v1/account/2fa/setup", { method: "POST", token: tok, body: { password: "nope nope" } });
+ok(r.s === 401, "2fa setup wrong password");
+r = await call("/v1/account/2fa/setup", { method: "POST", token: tok, body: { password: pw } });
+ok(r.s === 200 && r.j.secret && r.j.otpauth_uri.startsWith("otpauth://totp/"), "2fa setup");
+const secret = r.j.secret;
+r = await call("/v1/account/2fa/enable", { method: "POST", token: tok, body: { code: "000000" } });
+ok(r.s === 400, "2fa enable wrong code");
+r = await call("/v1/account/2fa/enable", { method: "POST", token: tok, body: { code: totp(secret) } });
+ok(r.s === 200 && r.j.recovery_codes?.length === 10, "2fa enable");
+const codes = r.j.recovery_codes;
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: pw }, desktop: true });
+ok(r.s === 401 && r.j.error === "two_factor_required", "login needs code");
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: pw, totp_code: totp(secret) }, desktop: true });
+ok(r.s === 401 && r.j.message === "invalid two-factor code", "replayed code refused (step already used by enable)");
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: pw, totp_code: totp(secret, Date.now() / 1000 + 30) }, desktop: true });
+ok(r.s === 200, "next-step code accepted");
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: pw, totp_code: codes[0].toUpperCase().replace("-", " ") }, desktop: true });
+ok(r.s === 200, "recovery code accepted");
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: pw, totp_code: codes[0] }, desktop: true });
+ok(r.s === 401, "recovery code single use");
+tok = (await call("/v1/auth/login", { method: "POST", body: { email, password: pw, totp_code: codes[1] }, desktop: true })).j.access_token;
+r = await call("/v1/account/2fa", { token: tok });
+ok(r.j.enabled && r.j.recovery_codes_left === 8, "2fa status");
+// desktop PKCE
+const verifier = crypto.randomBytes(32).toString("base64url");
+const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+r = await call("/v1/auth/desktop/begin", { method: "POST", desktop: true, body: { code_challenge: challenge, code_challenge_method: "S256", client_state: "statestate" } });
+ok(r.s === 200 && /^[0-9a-f]{64}$/.test(r.j.handle), "desktop begin");
+const handle = r.j.handle;
+r = await call("/v1/auth/desktop/approve", { method: "POST", token: tok, body: { handle, client_state: "wrongstate" } });
+ok(r.s === 400, "approve wrong state");
+r = await call("/v1/auth/desktop/approve", { method: "POST", token: tok, body: { handle, client_state: "statestate" } });
+ok(r.s === 200 && r.j.code, "approve");
+r = await call("/v1/auth/desktop/exchange", { method: "POST", desktop: true, body: { handle, code: r.j.code, code_verifier: verifier } });
+ok(r.s === 200 && r.j.refresh_token && r.j.user.email === email, "exchange");
+r = await call("/v1/auth/desktop/exchange", { method: "POST", desktop: true, body: { handle, code: "x", code_verifier: verifier } });
+ok(r.s === 400, "exchange single use");
+// AI config
+r = await call("/v1/ai/config", { token: tok });
+ok(r.s === 200 && r.j.enabled === false, "ai disabled");
+// shares
+r = await call("/v1/shares", { method: "POST", token: tok });
+ok(r.s === 200 && /^[0-9a-f]{32}$/.test(r.j.id) && r.j.hostToken, "share create");
+const { id, hostToken } = r.j;
+const wsBase = B.replace(/^http/, "ws");
+const bad = new WebSocket(`${wsBase}/v1/shares/${id}/host?token=nope`);
+const badClosed = await new Promise((res) => { bad.onerror = () => res(true); bad.onopen = () => res(false); });
+ok(badClosed, "host with wrong token refused");
+const host = new WebSocket(`${wsBase}/v1/shares/${id}/host?token=${hostToken}`); host.binaryType = "arraybuffer";
+const hostMsgs = []; host.onmessage = (e) => hostMsgs.push(e.data);
+await new Promise((res) => (host.onopen = res));
+await new Promise((res) => setTimeout(res, 300));
+ok(hostMsgs.some((m) => typeof m === "string" && JSON.parse(m).t === "hello"), "host hello");
+const viewer = new WebSocket(`${wsBase}/v1/shares/${id}/view`); viewer.binaryType = "arraybuffer";
+const viewMsgs = []; viewer.onmessage = (e) => viewMsgs.push(e.data);
+await new Promise((res) => (viewer.onopen = res));
+await new Promise((res) => setTimeout(res, 300));
+ok(hostMsgs.some((m) => typeof m === "string" && JSON.parse(m).t === "joined" && JSON.parse(m).viewers === 1), "host told viewer joined");
+host.send(new Uint8Array([1, 2, 3]));
+viewer.send(new Uint8Array([9]));
+await new Promise((res) => setTimeout(res, 300));
+ok(viewMsgs.some((m) => m instanceof ArrayBuffer && m.byteLength === 3), "viewer got frame");
+ok(hostMsgs.some((m) => m instanceof ArrayBuffer && new Uint8Array(m)[0] === 9), "host got input");
+r = await fetch(`${B}/s/${id}`); const page = await r.text();
+ok(r.status === 200 && page.includes("<html") , "viewer page");
+r = await fetch(`${B}/s/assets/xterm.js`); ok(r.status === 200 && (await r.text()).length > 100000, "xterm asset");
+r = await call(`/v1/shares/${id}`, { method: "DELETE", token: tok });
+ok(r.s === 204, "end share");
+await new Promise((res) => setTimeout(res, 300));
+ok(viewMsgs.some((m) => typeof m === "string" && JSON.parse(m).t === "ended"), "viewer told ended");
+const late = new WebSocket(`${wsBase}/v1/shares/${id}/view`);
+ok(await new Promise((res) => { late.onerror = () => res(true); late.onopen = () => res(false); }), "ended share gone");
+// pages
+for (const p of ["/", "/login", "/signup", "/authorize", "/account", "/forgot-password"]) {
+  r = await fetch(B + p); ok(r.status === 200 && (r.headers.get("content-type") || "").startsWith("text/html"), "page " + p);
+}
+// password change + delete
+r = await call("/v1/account/password", { method: "POST", token: tok, body: { current_password: pw, new_password: "new password 2" } });
+ok(r.s === 200, "password change");
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: "new password 2", totp_code: codes[2] }, desktop: true });
+ok(r.s === 200, "login with new password");
+tok = r.j.access_token;
+r = await call("/v1/account/delete", { method: "POST", token: tok, body: { password: "new password 2", code: codes[3] } });
+ok(r.s === 200, "delete account");
+r = await call("/v1/auth/login", { method: "POST", body: { email, password: "new password 2" }, desktop: true });
+ok(r.s === 401, "deleted account can't log in");
+console.log(fails ? `${fails} FAILED` : "ALL PASSED");
+process.exit(fails ? 1 : 0);

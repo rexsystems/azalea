@@ -1,0 +1,27 @@
+# RexSystems Cloud: Azalea's sync server on Cloudflare Workers (free plan).
+name = "azalea-cloud"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "azalea-cloud.rexsystems.me", custom_domain = true }]
+
+[vars]
+INSTANCE_NAME = "RexSystems Cloud"
+# TURNSTILE_SITE_KEY and the secrets JWT_SECRET / TURNSTILE_SECRET are set
+# with `wrangler secret put` (or in the dashboard), never in this file.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "azalea-cloud"
+database_id = "REPLACE_WITH_D1_ID"
+
+[[durable_objects.bindings]]
+name = "SHARES"
+class_name = "ShareRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ShareRoom"]
+
+[triggers]
+crons = ["17 4 * * *"]
