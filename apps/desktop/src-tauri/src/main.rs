@@ -11,6 +11,6 @@ fn main() {
     }
 
     // Keep alive for the whole process so panics / events flush on exit.
-    let _sentry = azalea_lib::crash_report::init_sentry();
+    let _sentry = azalea_core::crash_report::init_sentry();
     azalea_lib::run()
 }

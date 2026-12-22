@@ -1,7 +1,13 @@
+// Phones compile without the desktop-only pieces (serial, Mosh, local shells),
+// which leaves some of their helpers unused there.
+#![cfg_attr(mobile, allow(unused_imports, unused_variables, dead_code))]
+
 pub mod activity;
 pub mod commands;
 pub mod crash_report;
+#[cfg(desktop)]
 pub mod desktop_prefs;
+#[cfg(desktop)]
 pub mod discord;
 pub mod host;
 pub mod keys;
@@ -13,6 +19,7 @@ pub mod sessions;
 pub mod share;
 pub mod store;
 pub mod sync;
+#[cfg(desktop)]
 pub mod voice;
 
 use crate::commands::{accounts, ai, sync as sync_commands};
@@ -56,8 +63,13 @@ pub fn version_with_build_is_newer(current: &semver::Version, remote: &semver::V
 /// The UI shell calls this, installs its [`host::HostBackend`] with
 /// [`host::AppHandle::set_backend`], then calls [`start_background`].
 pub fn init() -> anyhow::Result<AppHandle> {
+    init_with(AppHandle::new(APP_IDENTIFIER))
+}
+
+/// [`init`] for a shell that made the [`AppHandle`] itself, for example to
+/// give it the phone's app data directory.
+pub fn init_with(app: AppHandle) -> anyhow::Result<AppHandle> {
     let _ = dotenvy::dotenv();
-    let app = AppHandle::new(APP_IDENTIFIER);
     match app.path().app_data_dir() {
         Ok(dir) => match store::legacy_migration::migrate_legacy_data_dir(&dir) {
             Ok(store::legacy_migration::MigrationOutcome::NothingToDo) => {}
@@ -88,14 +100,18 @@ pub fn init() -> anyhow::Result<AppHandle> {
     app.manage(ai::AiCancelMap::default());
     app.manage(ai::SharedVoiceAiConfig::default());
     app.manage(sync_commands::BrowserLoginState::default());
-    let desktop = desktop_prefs::DesktopPrefs::new(app.handle())?;
-    app.manage(discord::DiscordPresence::new(desktop.discord_presence()));
-    app.manage(desktop);
+    #[cfg(desktop)]
+    {
+        let desktop = desktop_prefs::DesktopPrefs::new(app.handle())?;
+        app.manage(discord::DiscordPresence::new(desktop.discord_presence()));
+        app.manage(desktop);
+    }
     Ok(app)
 }
 
 /// Starts the services that talk back to the UI (ssh config export, MCP
 /// server, voice assistant and tray). Call after the UI backend is installed.
+#[cfg(desktop)]
 pub fn start_background(app: &AppHandle) -> anyhow::Result<()> {
     if let Err(error) = openssh::init(app.handle()) {
         eprintln!("Could not start the ssh config export: {error}");
@@ -114,6 +130,7 @@ pub fn start_background(app: &AppHandle) -> anyhow::Result<()> {
 }
 
 /// Whether closing the main window should hide it to the tray instead of quitting.
+#[cfg(desktop)]
 pub fn should_close_to_tray(app: &AppHandle) -> bool {
     voice::VoiceAssistant::should_close_to_tray(app)
 }

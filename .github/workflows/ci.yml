@@ -55,6 +55,7 @@ jobs:
               - '.github/workflows/ci.yml'
             desktop:
               - 'apps/desktop/src-tauri/**'
+              - 'crates/azalea-core/**'
               - '.github/workflows/ci.yml'
             gpui:
               - 'apps/azalea-gpui/**'

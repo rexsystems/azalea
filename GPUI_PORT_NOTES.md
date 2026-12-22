@@ -13,8 +13,8 @@ match yet, and why.
   The command and event names are unchanged.
 - `apps/azalea-gpui`: the GPUI app. Every React component in `apps/desktop/src`
   has a GPUI counterpart, named after it in the module's doc comment.
-- `apps/desktop` is still in the tree and still builds the Tauri app. It is
-  excluded from the Cargo workspace.
+- `apps/desktop` is the phone app (Tauri). Its backend is `azalea-core` too.
+  It is excluded from the Cargo workspace.
 
 Data stays where it was. The app uses the same identifier
 (`me.rexsystems.azalea.desktop`), so the same data directory, database,
@@ -79,8 +79,12 @@ StatusNotifierItem over D-Bus, so it needs no GTK.
 ## Not matched yet, and why
 
 ### Mobile
-- **Android.** The Tauri app also built for Android. GPUI is desktop only, so
-  the mobile runtime has no GPUI counterpart.
+- **Android and iOS.** GPUI is desktop only, so the phones run the Tauri app in
+  `apps/desktop`. Its Rust side is now a thin shell over `azalea-core`, the
+  same backend the GPUI app uses: `src-tauri/src/commands.rs` wraps the core's
+  commands under their old names (made by `src-tauri/codegen/gen_commands.py`
+  from `codegen/commands.json`), and the core is built with `cfg(mobile)` on
+  phones, which leaves out local shells, serial ports, voice and the tray.
 
 ### Window and shell
 - On Linux the window draws its own 20px shadow inset around the client area

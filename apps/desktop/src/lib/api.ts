@@ -17,6 +17,7 @@ import type {
   UpdateHostInput,
 } from "@azalea/shared";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { withTwoFactor } from "./twoFactor";
 
 export function listGroups(): Promise<HostGroup[]> {
   return invoke("list_groups");
@@ -519,9 +520,11 @@ export function syncPasswordLogin(
   email: string,
   password: string,
 ): Promise<void> {
-  return invoke("sync_password_login", {
-    input: { email, password },
-  });
+  return withTwoFactor((totp_code) =>
+    invoke("sync_password_login", {
+      input: { email, password, totp_code: totp_code ?? null },
+    }),
+  );
 }
 
 export interface SelfHostProbe {
@@ -653,15 +656,18 @@ export function connectSelfhost(input: {
   email: string;
   password: string;
 }): Promise<ConnectSelfhostResult> {
-  return invoke("connect_selfhost", {
-    input: {
-      label: input.label,
-      base_url: input.base_url,
-      web_url: input.web_url ?? null,
-      email: input.email,
-      password: input.password,
-    },
-  });
+  return withTwoFactor((totp_code) =>
+    invoke("connect_selfhost", {
+      input: {
+        label: input.label,
+        base_url: input.base_url,
+        web_url: input.web_url ?? null,
+        email: input.email,
+        password: input.password,
+        totp_code: totp_code ?? null,
+      },
+    }),
+  );
 }
 
 export interface ConnectPersonalCloudResult {

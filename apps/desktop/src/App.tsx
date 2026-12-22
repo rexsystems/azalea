@@ -89,6 +89,7 @@ import { setStoredCustomCss } from "./lib/customCss";
 import { checkForUpdateSilent } from "./lib/updater";
 import { getStoredAutoSync, setStoredAutoSync } from "./lib/settings";
 import { useIsMobile } from "./hooks/useIsMobile";
+import { TwoFactorPrompt } from "./components/TwoFactorPrompt";
 
 // Loaded on first open to keep them (and react-markdown) out of the startup bundle.
 const SettingsPage = lazy(() =>
@@ -2981,6 +2982,8 @@ function App() {
         onConfirm={() => pendingConfirm?.onConfirm()}
         onCancel={() => setPendingConfirm(null)}
       />
+
+      <TwoFactorPrompt />
 
       <PromptDialog
         open={pendingPrompt !== null}

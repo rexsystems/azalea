@@ -23,6 +23,7 @@ on:
     branches: [master, gpui]
     paths:
       - 'apps/desktop/**'
+      - 'crates/azalea-core/**'
       - 'packages/**'
       - 'package.json'
       - 'package-lock.json'

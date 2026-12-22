@@ -40,7 +40,14 @@ fn main() {
 
     println!("cargo:rustc-check-cfg=cfg(desktop)");
     println!("cargo:rustc-check-cfg=cfg(mobile)");
-    println!("cargo:rustc-cfg=desktop");
+    // Phones build the same backend for the Tauri app; everything that needs a
+    // desktop (local shells, serial ports, voice, tray) is behind cfg(desktop).
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os == "android" || os == "ios" {
+        println!("cargo:rustc-cfg=mobile");
+    } else {
+        println!("cargo:rustc-cfg=desktop");
+    }
 }
 
 fn load_env_file(path: &PathBuf, values: &mut HashMap<String, String>) {

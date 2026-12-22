@@ -24,6 +24,24 @@ pub trait HostBackend: Send + Sync + 'static {
     fn exit(&self, code: i32);
     /// Show or hide the tray icon and set its tooltip.
     fn set_tray(&self, visible: bool, tooltip: &str);
+
+    /// Asks the user to pick a file. The default uses the desktop's native
+    /// dialog; a shell without one (a phone) supplies its own.
+    fn pick_file(&self, request: dialog::FileRequest, done: dialog::FileCallback) {
+        dialog::native_pick_file(request, done);
+    }
+    /// Asks where to save a file.
+    fn save_file(&self, request: dialog::FileRequest, done: dialog::FileCallback) {
+        dialog::native_save_file(request, done);
+    }
+    /// Shows a message and reports whether the user confirmed it.
+    fn message(&self, request: dialog::MessageRequest, done: Box<dyn FnOnce(bool) + Send>) {
+        dialog::native_message(request, done);
+    }
+    /// Opens a URL or a file with the system's default app.
+    fn open(&self, target: &str) -> Result<(), String> {
+        opener::native_open(target)
+    }
 }
 
 /// Error type returned by the shim, mirroring `crate::host::Error` usage.
@@ -46,6 +64,8 @@ impl From<Error> for String {
 
 struct Inner {
     identifier: String,
+    /// Where app data lives when the shell knows better than `dirs` (phones).
+    data_dir: Option<PathBuf>,
     states: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     backend: OnceLock<Arc<dyn HostBackend>>,
 }
@@ -64,9 +84,15 @@ impl fmt::Debug for AppHandle {
 
 impl AppHandle {
     pub fn new(identifier: impl Into<String>) -> Self {
+        Self::with_data_dir(identifier, None)
+    }
+
+    /// Like [`AppHandle::new`], with the app data directory given by the shell.
+    pub fn with_data_dir(identifier: impl Into<String>, data_dir: Option<PathBuf>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 identifier: identifier.into(),
+                data_dir,
                 states: RwLock::new(HashMap::new()),
                 backend: OnceLock::new(),
             }),
@@ -134,6 +160,7 @@ impl AppHandle {
     pub fn path(&self) -> PathResolver {
         PathResolver {
             identifier: self.inner.identifier.clone(),
+            data_dir: self.inner.data_dir.clone(),
         }
     }
 
@@ -157,11 +184,15 @@ impl AppHandle {
     }
 
     pub fn dialog(&self) -> dialog::Dialog {
-        dialog::Dialog
+        dialog::Dialog {
+            backend: self.backend().cloned(),
+        }
     }
 
     pub fn opener(&self) -> opener::Opener {
-        opener::Opener
+        opener::Opener {
+            backend: self.backend().cloned(),
+        }
     }
 }
 
@@ -204,19 +235,25 @@ impl<T: Send + Sync + 'static> std::ops::Deref for State<'_, T> {
 /// Resolves the app's directories the way Tauri did, so existing data is found.
 pub struct PathResolver {
     identifier: String,
+    data_dir: Option<PathBuf>,
 }
 
 impl PathResolver {
     /// `$XDG_DATA_HOME/<identifier>` on Linux, `~/Library/Application Support/<identifier>`
     /// on macOS and `%APPDATA%\<identifier>` on Windows — the same as Tauri's `app_data_dir`.
     pub fn app_data_dir(&self) -> Result<PathBuf, Error> {
+        if let Some(dir) = &self.data_dir {
+            return Ok(dir.clone());
+        }
         dirs::data_dir()
             .map(|dir| dir.join(&self.identifier))
             .ok_or_else(|| Error("No data directory".into()))
     }
 
     pub fn home_dir(&self) -> Result<PathBuf, Error> {
-        dirs::home_dir().ok_or_else(|| Error("No home directory".into()))
+        dirs::home_dir()
+            .or_else(|| self.data_dir.clone())
+            .ok_or_else(|| Error("No home directory".into()))
     }
 }
 
@@ -300,10 +337,13 @@ pub mod ipc {
 /// Native dialogs, shaped like `tauri_plugin_dialog`.
 pub mod dialog {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
-    pub struct Dialog;
+    pub struct Dialog {
+        pub(super) backend: Option<Arc<dyn super::HostBackend>>,
+    }
 
-    #[derive(Clone, Copy, Debug, Default)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub enum MessageDialogKind {
         #[default]
         Info,
@@ -311,7 +351,7 @@ pub mod dialog {
         Error,
     }
 
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum MessageDialogButtons {
         Ok,
         OkCancel,
@@ -320,58 +360,179 @@ pub mod dialog {
         OkCancelCustom(String, String),
     }
 
+    /// A file dialog: filters as (name, extensions) and a suggested name.
+    #[derive(Clone, Debug, Default)]
+    pub struct FileRequest {
+        pub filters: Vec<(String, Vec<String>)>,
+        pub file_name: Option<String>,
+    }
+
+    /// A message dialog.
+    #[derive(Clone, Debug)]
+    pub struct MessageRequest {
+        pub title: String,
+        pub message: String,
+        pub kind: MessageDialogKind,
+        pub buttons: MessageDialogButtons,
+    }
+
+    pub type FileCallback = Box<dyn FnOnce(Option<PathBuf>) + Send>;
+
     impl Dialog {
         pub fn message(&self, message: impl Into<String>) -> MessageDialogBuilder {
             MessageDialogBuilder {
-                message: message.into(),
-                title: String::new(),
-                kind: MessageDialogKind::Info,
-                buttons: MessageDialogButtons::Ok,
+                backend: self.backend.clone(),
+                request: MessageRequest {
+                    message: message.into(),
+                    title: String::new(),
+                    kind: MessageDialogKind::Info,
+                    buttons: MessageDialogButtons::Ok,
+                },
             }
         }
 
         pub fn file(&self) -> FileDialogBuilder {
             FileDialogBuilder {
-                filters: Vec::new(),
-                file_name: None,
+                backend: self.backend.clone(),
+                request: FileRequest::default(),
             }
         }
     }
 
     pub struct MessageDialogBuilder {
-        message: String,
-        title: String,
-        kind: MessageDialogKind,
-        buttons: MessageDialogButtons,
+        backend: Option<Arc<dyn super::HostBackend>>,
+        request: MessageRequest,
     }
 
     impl MessageDialogBuilder {
         pub fn title(mut self, title: impl Into<String>) -> Self {
-            self.title = title.into();
+            self.request.title = title.into();
             self
         }
 
         pub fn kind(mut self, kind: MessageDialogKind) -> Self {
-            self.kind = kind;
+            self.request.kind = kind;
             self
         }
 
         pub fn buttons(mut self, buttons: MessageDialogButtons) -> Self {
-            self.buttons = buttons;
+            self.request.buttons = buttons;
             self
         }
 
         /// Shows the dialog without blocking and calls `callback` with the answer.
         pub fn show(self, callback: impl FnOnce(bool) + Send + 'static) {
+            match self.backend {
+                Some(backend) => backend.message(self.request, Box::new(callback)),
+                None => native_message(self.request, Box::new(callback)),
+            }
+        }
+    }
+
+    /// A picked path (stands in for `crate::host::dialog::FilePath`).
+    pub struct FilePath(PathBuf);
+
+    impl FilePath {
+        pub fn into_path(self) -> Result<PathBuf, super::Error> {
+            Ok(self.0)
+        }
+    }
+
+    pub struct FileDialogBuilder {
+        backend: Option<Arc<dyn super::HostBackend>>,
+        request: FileRequest,
+    }
+
+    impl FileDialogBuilder {
+        pub fn add_filter(mut self, name: impl Into<String>, extensions: &[&str]) -> Self {
+            self.request.filters.push((
+                name.into(),
+                extensions.iter().map(|ext| ext.to_string()).collect(),
+            ));
+            self
+        }
+
+        pub fn set_file_name(mut self, name: impl Into<String>) -> Self {
+            self.request.file_name = Some(name.into());
+            self
+        }
+
+        pub fn pick_file(self, callback: impl FnOnce(Option<FilePath>) + Send + 'static) {
+            let done: FileCallback = Box::new(move |path| callback(path.map(FilePath)));
+            match self.backend {
+                Some(backend) => backend.pick_file(self.request, done),
+                None => native_pick_file(self.request, done),
+            }
+        }
+
+        pub fn save_file(self, callback: impl FnOnce(Option<FilePath>) + Send + 'static) {
+            let done: FileCallback = Box::new(move |path| callback(path.map(FilePath)));
+            match self.backend {
+                Some(backend) => backend.save_file(self.request, done),
+                None => native_save_file(self.request, done),
+            }
+        }
+    }
+
+    #[cfg(desktop)]
+    fn native_file_dialog(request: &FileRequest) -> rfd::AsyncFileDialog {
+        let mut dialog = rfd::AsyncFileDialog::new();
+        for (name, extensions) in &request.filters {
+            dialog = dialog.add_filter(name, extensions);
+        }
+        if let Some(name) = &request.file_name {
+            dialog = dialog.set_file_name(name);
+        }
+        dialog
+    }
+
+    /// The desktop's native open dialog. Phones have none: nothing is picked.
+    pub fn native_pick_file(request: FileRequest, done: FileCallback) {
+        #[cfg(desktop)]
+        {
+            let dialog = native_file_dialog(&request);
+            super::async_runtime::spawn(async move {
+                let picked = dialog.pick_file().await;
+                done(picked.map(|file| file.path().to_path_buf()));
+            });
+        }
+        #[cfg(not(desktop))]
+        {
+            let _ = request;
+            done(None);
+        }
+    }
+
+    /// The desktop's native save dialog. Phones have none: nothing is picked.
+    pub fn native_save_file(request: FileRequest, done: FileCallback) {
+        #[cfg(desktop)]
+        {
+            let dialog = native_file_dialog(&request);
+            super::async_runtime::spawn(async move {
+                let picked = dialog.save_file().await;
+                done(picked.map(|file| file.path().to_path_buf()));
+            });
+        }
+        #[cfg(not(desktop))]
+        {
+            let _ = request;
+            done(None);
+        }
+    }
+
+    /// The desktop's native message box. Without one the answer is "no".
+    pub fn native_message(request: MessageRequest, done: Box<dyn FnOnce(bool) + Send>) {
+        #[cfg(desktop)]
+        {
             let dialog = rfd::AsyncMessageDialog::new()
-                .set_title(&self.title)
-                .set_description(&self.message)
-                .set_level(match self.kind {
+                .set_title(&request.title)
+                .set_description(&request.message)
+                .set_level(match request.kind {
                     MessageDialogKind::Info => rfd::MessageLevel::Info,
                     MessageDialogKind::Warning => rfd::MessageLevel::Warning,
                     MessageDialogKind::Error => rfd::MessageLevel::Error,
                 });
-            let (dialog, ok_label) = match self.buttons {
+            let (dialog, ok_label) = match request.buttons {
                 MessageDialogButtons::Ok => (dialog.set_buttons(rfd::MessageButtons::Ok), None),
                 MessageDialogButtons::OkCancel => {
                     (dialog.set_buttons(rfd::MessageButtons::OkCancel), None)
@@ -397,64 +558,13 @@ pub mod dialog {
                     }
                     _ => false,
                 };
-                callback(confirmed);
+                done(confirmed);
             });
         }
-    }
-
-    /// A picked path (stands in for `crate::host::dialog::FilePath`).
-    pub struct FilePath(PathBuf);
-
-    impl FilePath {
-        pub fn into_path(self) -> Result<PathBuf, super::Error> {
-            Ok(self.0)
-        }
-    }
-
-    pub struct FileDialogBuilder {
-        filters: Vec<(String, Vec<String>)>,
-        file_name: Option<String>,
-    }
-
-    impl FileDialogBuilder {
-        pub fn add_filter(mut self, name: impl Into<String>, extensions: &[&str]) -> Self {
-            self.filters.push((
-                name.into(),
-                extensions.iter().map(|ext| ext.to_string()).collect(),
-            ));
-            self
-        }
-
-        pub fn set_file_name(mut self, name: impl Into<String>) -> Self {
-            self.file_name = Some(name.into());
-            self
-        }
-
-        fn build(&self) -> rfd::AsyncFileDialog {
-            let mut dialog = rfd::AsyncFileDialog::new();
-            for (name, extensions) in &self.filters {
-                dialog = dialog.add_filter(name, extensions);
-            }
-            if let Some(name) = &self.file_name {
-                dialog = dialog.set_file_name(name);
-            }
-            dialog
-        }
-
-        pub fn pick_file(self, callback: impl FnOnce(Option<FilePath>) + Send + 'static) {
-            let dialog = self.build();
-            super::async_runtime::spawn(async move {
-                let picked = dialog.pick_file().await;
-                callback(picked.map(|file| FilePath(file.path().to_path_buf())));
-            });
-        }
-
-        pub fn save_file(self, callback: impl FnOnce(Option<FilePath>) + Send + 'static) {
-            let dialog = self.build();
-            super::async_runtime::spawn(async move {
-                let picked = dialog.save_file().await;
-                callback(picked.map(|file| FilePath(file.path().to_path_buf())));
-            });
+        #[cfg(not(desktop))]
+        {
+            let _ = request;
+            done(false);
         }
     }
 
@@ -465,15 +575,27 @@ pub mod dialog {
 
 /// Opening URLs in the default browser, shaped like `tauri_plugin_opener`.
 pub mod opener {
-    pub struct Opener;
+    use std::sync::Arc;
+
+    pub struct Opener {
+        pub(super) backend: Option<Arc<dyn super::HostBackend>>,
+    }
 
     impl Opener {
+        fn open(&self, target: &str) -> Result<(), super::Error> {
+            match &self.backend {
+                Some(backend) => backend.open(target),
+                None => native_open(target),
+            }
+            .map_err(super::Error)
+        }
+
         pub fn open_url(
             &self,
             url: impl AsRef<str>,
             _with: Option<&str>,
         ) -> Result<(), super::Error> {
-            open::that_detached(url.as_ref()).map_err(|e| super::Error(e.to_string()))
+            self.open(url.as_ref())
         }
 
         pub fn open_path(
@@ -481,7 +603,19 @@ pub mod opener {
             path: impl AsRef<str>,
             _with: Option<&str>,
         ) -> Result<(), super::Error> {
-            open::that_detached(path.as_ref()).map_err(|e| super::Error(e.to_string()))
+            self.open(path.as_ref())
+        }
+    }
+
+    /// Opens with the desktop's default app. Phones need their shell for this.
+    pub fn native_open(target: &str) -> Result<(), String> {
+        #[cfg(desktop)]
+        {
+            open::that_detached(target).map_err(|e| e.to_string())
+        }
+        #[cfg(not(desktop))]
+        {
+            Err(format!("Can't open {target} here."))
         }
     }
 
