@@ -391,13 +391,19 @@ mod tests {
             up.write_all(&buf).await.unwrap();
             up.read_exact(&mut buf).await.unwrap();
             c.write_all(&buf).await.unwrap();
-            // Second client: refused.
+            // Second client: refused. The whole request is read first and the
+            // socket stays open until the client is done, since closing with
+            // unread data resets the connection on Windows.
             let (mut c, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 64];
-            let _ = c.read(&mut buf).await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                c.read_exact(&mut b).await.unwrap();
+                head.push(b[0]);
+            }
             c.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                 .await
                 .unwrap();
+            let _ = c.read(&mut b).await;
         });
         let spec = parse_proxy(&format!("http://bob:pw@{paddr}")).unwrap();
         let mut s = connect_via(&spec, "127.0.0.1", target.port())
