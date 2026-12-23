@@ -24,6 +24,7 @@ pub mod sync_dialogs;
 pub mod sync_flow;
 pub mod tmux_ui;
 pub mod tray;
+pub mod update_toast;
 pub mod workspaces;
 
 pub use state::*;

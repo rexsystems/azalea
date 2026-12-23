@@ -11,6 +11,8 @@
 use std::path::Path;
 #[cfg(not(target_os = "windows"))]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 const ENDPOINTS: &[&str] = &[
     "https://updates.azalea.rexsystems.me/latest.json",
@@ -55,6 +57,9 @@ pub fn set_channel(channel: Channel) {
 
 /// Where to look, in order. Nightly falls back to the stable manifests.
 fn endpoints(channel: Channel) -> Vec<&'static str> {
+    if let Some(url) = test_manifest() {
+        return vec![url];
+    }
     let nightly = (channel == Channel::Nightly).then_some(NIGHTLY_ENDPOINT);
     nightly
         .into_iter()
@@ -122,9 +127,48 @@ pub enum UpdateCheck {
     Unavailable { message: String },
 }
 
+/// Debug builds look for updates only when this names a manifest, to try the
+/// update screens. Release builds never read it.
+#[cfg(debug_assertions)]
+fn test_manifest() -> Option<&'static str> {
+    static URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    URL.get_or_init(|| std::env::var("AZALEA_TEST_UPDATE_MANIFEST").ok())
+        .as_deref()
+}
+
+#[cfg(not(debug_assertions))]
+fn test_manifest() -> Option<&'static str> {
+    None
+}
+
 /// isUpdaterSupported: release builds only.
 pub fn supported() -> bool {
-    !cfg!(debug_assertions)
+    !cfg!(debug_assertions) || test_manifest().is_some()
+}
+
+/// The page with a version's notes and packages: `0.3.1+9` is the release
+/// `v0.3.1-build.9`.
+pub fn release_url(version: &str) -> String {
+    format!(
+        "https://github.com/rexsystems/azalea/releases/tag/v{}",
+        version.replacen('+', "-build.", 1)
+    )
+}
+
+/// How much of a package has arrived; the total is 0 until it is known.
+#[derive(Debug, Default)]
+pub struct Progress {
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Progress {
+    pub fn get(&self) -> (u64, u64) {
+        (
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
 }
 
 fn platform_key() -> String {
@@ -163,6 +207,8 @@ pub fn format_error(message: &str) -> String {
     message.trim_start_matches("Error: ").to_string()
 }
 
+pub const NETWORK_ERROR: &str = "network request failed";
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(format!("azalea/{}", crate::APP_VERSION))
@@ -187,7 +233,7 @@ async fn fetch_release() -> Result<serde_json::Value, String> {
                     resp.status()
                 )
             }
-            Err(_) => last = "network request failed".into(),
+            Err(_) => last = NETWORK_ERROR.into(),
         }
     }
     Err(last)
@@ -301,30 +347,36 @@ fn verify(bytes: &[u8], signature: &str, version: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn download(update: &PendingUpdate) -> Result<Vec<u8>, String> {
-    let resp = client()?
+async fn download(update: &PendingUpdate, progress: &Progress) -> Result<Vec<u8>, String> {
+    let mut resp = client()?
         .get(&update.url)
         .header(reqwest::header::ACCEPT, "application/octet-stream")
         .send()
         .await
-        .map_err(|_| "network request failed".to_string())?;
+        .map_err(|_| NETWORK_ERROR.to_string())?;
     if !resp.status().is_success() {
         return Err(format!(
             "Download request failed with status: {}",
             resp.status()
         ));
     }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|_| "network request failed".to_string())?;
-    Ok(bytes.to_vec())
+    let total = resp.content_length().unwrap_or(0);
+    progress.total.store(total, Ordering::Relaxed);
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|_| NETWORK_ERROR.to_string())? {
+        bytes.extend_from_slice(&chunk);
+        progress.done.store(bytes.len() as u64, Ordering::Relaxed);
+    }
+    Ok(bytes)
 }
 
 /// installUpdate: downloadAndInstall, then relaunch. On success the app
 /// exits, so this only returns with an error.
-pub async fn download_and_install(update: PendingUpdate) -> Result<(), String> {
-    let bytes = download(&update).await?;
+pub async fn download_and_install(
+    update: PendingUpdate,
+    progress: Arc<Progress>,
+) -> Result<(), String> {
+    let bytes = download(&update, &progress).await?;
     verify(&bytes, &update.signature, &update.version)?;
     install(&bytes, &update.version)?;
     relaunch()
@@ -424,13 +476,26 @@ fn relaunch() -> Result<(), String> {
 
 // ------------------------------------------------------------------ Linux
 
+/// Whether this copy updates itself, or a package manager does it.
+#[cfg(target_os = "linux")]
+pub fn can_install() -> bool {
+    // The AUR package holds the same binary as the .deb.
+    bundle_type() != Some(BundleType::Deb)
+        || first_existing(&["/usr/bin/dpkg", "/bin/dpkg"]).is_some()
+}
+
+/// Whether this copy updates itself, or a package manager does it.
+#[cfg(not(target_os = "linux"))]
+pub fn can_install() -> bool {
+    true
+}
+
 #[cfg(target_os = "linux")]
 fn install(bytes: &[u8], version: &str) -> Result<(), String> {
+    if !can_install() {
+        return Err("Azalea was installed by your package manager. Update it there.".into());
+    }
     match bundle_type() {
-        // The AUR package holds the same binary as the .deb.
-        Some(BundleType::Deb) if first_existing(&["/usr/bin/dpkg", "/bin/dpkg"]).is_none() => {
-            Err("Azalea was installed by your package manager. Update it there.".into())
-        }
         Some(BundleType::Deb) => install_package(bytes, version, "deb"),
         Some(BundleType::Rpm) => install_package(bytes, version, "rpm"),
         _ => install_appimage(bytes, version),
@@ -849,6 +914,14 @@ fn relaunch() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_page() {
+        assert_eq!(
+            release_url("0.3.1+9"),
+            "https://github.com/rexsystems/azalea/releases/tag/v0.3.1-build.9"
+        );
+    }
 
     #[test]
     fn build_number_decides_between_stamped_releases() {

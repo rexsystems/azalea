@@ -35,6 +35,16 @@ Installer binaries and `latest.json` are published to **Cloudflare R2**
 
 `https://updates.azalea.rexsystems.me`
 
+## In the app
+
+Azalea checks once, when it starts. If there is a newer version, a card in the
+bottom right corner offers it; closing the card hides it until the next start.
+Settings → About → Updates checks on demand. Copies installed from the AUR get
+no card, because pacman updates them.
+
+Debug builds don't check. To try the card in one, start it with
+`AZALEA_TEST_UPDATE_MANIFEST=<address of a manifest>`. Release builds ignore it.
+
 ## R2 layout
 
 ```

@@ -86,6 +86,8 @@ impl AppState {
             return;
         }
         updater::set_channel(channel);
+        // What the other channel offered.
+        self.dismiss_update(cx);
         let ui = &mut self.pages.settings.update;
         *ui = UpdateUi {
             generation: ui.generation + 1,
@@ -96,28 +98,9 @@ impl AppState {
     }
 
     fn update_install(&mut self, cx: &mut Context<Self>) {
-        let ui = &mut self.pages.settings.update;
-        let (Some(update), Some(_)) = (ui.pending.clone(), ui.pending_version.as_ref()) else {
-            return;
-        };
-        ui.busy = true;
-        ui.error = None;
-        ui.status = Some("Downloading update…".into());
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            // On success the app restarts into the new version.
-            let result = bridge::run(updater::download_and_install(update)).await;
-            if let Err(err) = result {
-                let _ = this.update(cx, |this, cx| {
-                    let ui = &mut this.pages.settings.update;
-                    ui.error = Some(err);
-                    ui.status = None;
-                    ui.busy = false;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        if let Some(update) = self.pages.settings.update.pending.clone() {
+            self.request_update_install(update, cx);
+        }
     }
 }
 
@@ -128,7 +111,8 @@ pub(super) fn render(
 ) -> AnyElement {
     let t = cx.az().clone();
     let ui = &state.pages.settings.update;
-    let busy = ui.busy;
+    let installing = state.update_installing();
+    let busy = ui.busy || installing;
     let pending = ui.pending_version.clone();
     let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(
         button("settings-update-check")

@@ -262,6 +262,7 @@ pub struct AppState {
     pub vars_dialog: Option<crate::app::snippet_vars::VarsDialog>,
     pub snippet_values: HashMap<String, String>,
     pub connection_error: Option<ConnectionErrorState>,
+    pub update_toast: Option<crate::app::update_toast::UpdateToast>,
     pub wake_busy: bool,
     pub key_picker: Option<KeyPicker>,
     pub focus_settings_sync: bool,
@@ -354,6 +355,7 @@ impl AppState {
             vars_dialog: None,
             snippet_values: HashMap::new(),
             connection_error: None,
+            update_toast: None,
             wake_busy: false,
             key_picker: None,
             focus_settings_sync: false,
@@ -379,6 +381,7 @@ impl AppState {
         state.refresh_all(cx);
         state.install_listeners(cx);
         state.start_probe_timer(cx);
+        state.check_update_at_start(cx);
         // App.tsx pushes the AI prefs to the voice worker on mount.
         crate::ai::sync_voice_config(cx);
         state
@@ -645,6 +648,7 @@ impl Render for AppState {
             .text_color(t.text)
             .bg(t.bg_base)
             .child(shell)
+            .children(self.render_update_toast(cx))
             .children(overlays)
             .children(menu)
     }
