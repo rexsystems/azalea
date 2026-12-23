@@ -608,6 +608,47 @@ fn set_placeholder(
     }
 }
 
+/// Which agents the AI button can open.
+fn agents_card(cx: &mut Context<AppState>) -> gpui::Div {
+    use azalea_core::agents::{self, AgentKind};
+    let t = cx.az().clone();
+    let mut body = card(cx).gap_0().mb_6().child(
+        div()
+            .text_sm_tw()
+            .medium()
+            .text_color(t.text)
+            .child("Claude Code and Codex"),
+    );
+    body = body.child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(
+        "The AI button on a terminal opens the one installed on your computer, signed in with your own account. It sees that terminal and asks before it runs something. Azalea never sees your account.",
+    ));
+    for kind in AgentKind::ALL {
+        let found = agents::find(kind);
+        body = body.child(
+            div()
+                .mt_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .text_sm_tw()
+                .child(div().flex_none().text_color(t.text).child(kind.label()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs_tw()
+                        .text_color(t.text_muted)
+                        .child(match &found {
+                            Some(path) => path.to_string_lossy().into_owned(),
+                            None => "Not installed. The panel shows how.".into(),
+                        }),
+                ),
+        );
+    }
+    body
+}
+
 pub(super) fn render(
     state: &mut AppState,
     ctx: &RowCtx,
@@ -640,10 +681,17 @@ pub(super) fn render(
     if !enabled {
         return out
             .child(div().text_sm_tw().text_color(t.text_muted).child(
-                "AI is off. Turn it on to configure a provider and use Ask / Agent in the terminal.",
+                "AI is off. Turn it on to use Claude Code or Codex beside a terminal, or a provider of your own.",
             ))
             .into_any_element();
     }
+    out = out.child(agents_card(cx)).child(
+        div()
+            .mb_3()
+            .text_sm_tw()
+            .text_color(t.text_muted)
+            .child("The rest is for Azalea's own chat, with an API key or a local model."),
+    );
 
     let ui = &state.pages.settings.ai;
     let busy = ui.busy;

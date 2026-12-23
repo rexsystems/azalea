@@ -1142,11 +1142,13 @@ impl AppState {
 
     pub fn render_ai_panel(
         &mut self,
+        wanted: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let session = self.ai_panel_session_id.clone();
-        let show = self.viewing_terminal
+        let show = wanted
+            && self.viewing_terminal
             && crate::ai::is_enabled()
             && session.is_some()
             && session == self.active_tab_id;
@@ -1366,6 +1368,15 @@ impl AppState {
                             this.ai_panel.settings_open = false;
                             cx.notify();
                         })),
+                    )
+                    .child(
+                        header_btn(
+                            "ai-agents",
+                            IconName::ArrowLeftRight,
+                            "Use Claude Code or Codex",
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_agent(cx))),
                     )
                     .child(
                         header_btn("ai-new", IconName::Plus, "New chat", false)

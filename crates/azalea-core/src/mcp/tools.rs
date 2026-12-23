@@ -11,6 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 use super::{McpPrefs, McpServer};
+use crate::agents::{self, AgentSession, TerminalAction, TerminalRequest};
 use crate::models::Host;
 use crate::sessions::batch::connect_trusted;
 use crate::store::SharedDatabase;
@@ -30,11 +31,24 @@ enum Group {
     Hosts,
     Exec,
     Files,
+    /// The terminal beside an agent that Azalea started.
+    Terminal,
 }
 
 impl Group {
+    /// What a caller may use. An agent beside a terminal gets that terminal
+    /// and its server's files; everything else follows the switches.
+    fn allowed_for(self, prefs: &McpPrefs, agent: Option<&AgentSession>) -> bool {
+        match (self, agent) {
+            (Group::Terminal, agent) => agent.is_some(),
+            (Group::Files, Some(agent)) if agent.host_id.is_some() => true,
+            _ => self.allowed(prefs),
+        }
+    }
+
     fn allowed(self, prefs: &McpPrefs) -> bool {
         match self {
+            Group::Terminal => false,
             Group::Read => true,
             Group::Keys => prefs.allow_keys,
             Group::Hosts => prefs.allow_hosts,
@@ -50,9 +64,26 @@ impl Group {
             Group::Hosts => "Hosts",
             Group::Exec => "Run commands",
             Group::Files => "Files",
+            Group::Terminal => "terminal",
         }
     }
 }
+
+/// Keys `type_in_terminal` can press, with what a terminal sends for them.
+const KEYS: [(&str, &str); 12] = [
+    ("enter", "\r"),
+    ("ctrl_c", "\x03"),
+    ("ctrl_d", "\x04"),
+    ("ctrl_z", "\x1a"),
+    ("escape", "\x1b"),
+    ("tab", "\t"),
+    ("space", " "),
+    ("backspace", "\x7f"),
+    ("up", "\x1b[A"),
+    ("down", "\x1b[B"),
+    ("right", "\x1b[C"),
+    ("left", "\x1b[D"),
+];
 
 struct Tool {
     name: &'static str,
@@ -69,6 +100,61 @@ fn object(properties: Value, required: &[&str]) -> Value {
 
 fn tool_table() -> Vec<Tool> {
     vec![
+        Tool {
+            name: "terminal_info",
+            group: Group::Terminal,
+            description: "Where the terminal beside you is: server, user, current folder, size, and whether a command or a full-screen program is running in it.",
+            read_only: true,
+            destructive: false,
+            schema: || object(json!({}), &[]),
+        },
+        Tool {
+            name: "read_terminal",
+            group: Group::Terminal,
+            description: "Read the last lines of the terminal the user is looking at, with earlier output that scrolled away.",
+            read_only: true,
+            destructive: false,
+            schema: || {
+                object(
+                    json!({
+                        "lines": { "type": "integer", "description": "Default 200, at most 2000." }
+                    }),
+                    &[],
+                )
+            },
+        },
+        Tool {
+            name: "run_in_terminal",
+            group: Group::Terminal,
+            description: "Run a shell command in the terminal beside you, where the user sees it, and return its output and exit code. It keeps that shell's folder and environment.",
+            read_only: false,
+            destructive: true,
+            schema: || {
+                object(
+                    json!({
+                        "command": { "type": "string" },
+                        "timeout_seconds": { "type": "integer", "description": "How long to wait for it to end. Default 120, at most 900. It keeps running after that." }
+                    }),
+                    &["command"],
+                )
+            },
+        },
+        Tool {
+            name: "type_in_terminal",
+            group: Group::Terminal,
+            description: "Type text into the terminal beside you, or press a key: to answer a prompt, leave a program, or stop a command with ctrl_c. Not for running commands and never for passwords.",
+            read_only: false,
+            destructive: true,
+            schema: || {
+                object(
+                    json!({
+                        "text": { "type": "string", "description": "Typed as it is, without Enter." },
+                        "key": { "type": "string", "enum": KEYS.map(|(name, _)| name), "description": "Pressed after the text." }
+                    }),
+                    &[],
+                )
+            },
+        },
         Tool {
             name: "list_hosts",
             group: Group::Read,
@@ -268,7 +354,12 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 }
 
 /// Answers one JSON-RPC message. Notifications and responses return `None`.
-pub async fn handle_message(app: &AppHandle, message: Value) -> Option<Value> {
+/// `agent` is set when the caller is an agent beside a terminal.
+pub async fn handle_message(
+    app: &AppHandle,
+    agent: Option<&AgentSession>,
+    message: Value,
+) -> Option<Value> {
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str)?;
     let id = match id {
@@ -288,13 +379,17 @@ pub async fn handle_message(app: &AppHandle, message: Value) -> Option<Value> {
                 .iter()
                 .find(|candidate| **candidate == asked)
                 .unwrap_or(&SUPPORTED_VERSIONS[0]);
+            let instructions = match agent {
+                Some(session) => agents::instructions(session),
+                None => "Azalea is the user's SSH client. Use list_hosts and list_keys first. Anything that changes a server may need the user to approve a dialog in the Azalea window.".to_string(),
+            };
             rpc_result(
                 id,
                 json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": "azalea", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "Azalea is the user's SSH client. Use list_hosts and list_keys first. Anything that changes a server may need the user to approve a dialog in the Azalea window."
+                    "instructions": instructions
                 }),
             )
         }
@@ -303,12 +398,16 @@ pub async fn handle_message(app: &AppHandle, message: Value) -> Option<Value> {
             let prefs = server.prefs();
             let tools: Vec<Value> = tool_table()
                 .into_iter()
-                .filter(|tool| tool.group.allowed(&prefs))
+                .filter(|tool| tool.group.allowed_for(&prefs, agent))
                 .map(|tool| {
+                    let mut schema = (tool.schema)();
+                    if tool.group == Group::Files && agent.is_some_and(|a| a.host_id.is_some()) {
+                        host_is_optional(&mut schema);
+                    }
                     json!({
                         "name": tool.name,
                         "description": tool.description,
-                        "inputSchema": (tool.schema)(),
+                        "inputSchema": schema,
                         "annotations": {
                             "readOnlyHint": tool.read_only,
                             "destructiveHint": tool.destructive,
@@ -329,7 +428,7 @@ pub async fn handle_message(app: &AppHandle, message: Value) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let outcome = call_tool(app, &name, &args).await;
+            let outcome = call_tool(app, agent, &name, &args).await;
             match outcome {
                 Ok(text) => rpc_result(
                     id,
@@ -372,14 +471,60 @@ fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
     }
 }
 
-async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<String, ToolError> {
+/// Leaves `host_id` out of the required arguments.
+fn host_is_optional(schema: &mut Value) {
+    if let Some(required) = schema["required"].as_array_mut() {
+        required.retain(|name| name != "host_id");
+    }
+    schema["properties"]["host_id"]["description"] =
+        "Leave out for the server in the terminal beside you.".into();
+}
+
+async fn call_tool(
+    app: &AppHandle,
+    agent: Option<&AgentSession>,
+    name: &str,
+    args: &Value,
+) -> Result<String, ToolError> {
     let tool = tool_table()
         .into_iter()
         .find(|tool| tool.name == name)
         .ok_or(ToolError::Unknown)?;
     let server = app.state::<McpServer>();
-    let prefs = server.prefs();
-    if !tool.group.allowed(&prefs) {
+    let mut prefs = server.prefs();
+    let mut args = args.clone();
+    let mut allowed = tool.group.allowed_for(&prefs, agent);
+    if let (Group::Files, Some(own)) = (tool.group, agent.and_then(|a| a.host_id.as_deref())) {
+        if text_arg(&args, "host_id").is_none_or(|id| id.is_empty() || id == own) {
+            args["host_id"] = own.into();
+            // The agent asked the user itself, in the panel, so Azalea only
+            // asks again where the host is set to ask.
+            prefs.confirm_actions = false;
+            let host = load_host(app.state::<SharedDatabase>().inner(), own).ok();
+            if let (Some(agent), Some(host), "write_file") =
+                (agent, host.filter(|h| h.options.protect), name)
+            {
+                let path = text_arg(&args, "path").unwrap_or_default();
+                let content = text_arg(&args, "content").unwrap_or_default();
+                let body = format!(
+                    "An AI agent wants to write {} bytes to {path} on {}. A file that is there will be replaced.\n\n{}",
+                    content.len(),
+                    host.name,
+                    preview(content, 500)
+                );
+                if let Err(declined) =
+                    ask_beside(app, agent, "Write this file?", body, "Write file").await
+                {
+                    server.record(name, Some(host.name), "declined");
+                    return Err(declined);
+                }
+            }
+        } else {
+            allowed = prefs.allow_files;
+        }
+    }
+    let args = &args;
+    if !allowed {
         server.record(name, None, "blocked");
         return fail(format!(
             "The \"{}\" switch is off in Azalea (Settings, AI tools). Ask the user to turn it on.",
@@ -392,7 +537,10 @@ async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<String, 
         .or_else(|| args.get("key_id"))
         .and_then(Value::as_str)
         .map(|id| describe_target(app, id));
-    let result = dispatch(app, &prefs, name, args).await;
+    let result = match (tool.group, agent) {
+        (Group::Terminal, Some(agent)) => terminal(app, agent, name, args).await,
+        _ => dispatch(app, &prefs, name, args).await,
+    };
     let outcome = match &result {
         Ok(_) => "ok",
         Err(ToolError::Failed(message)) if message.starts_with("Declined") => "declined",
@@ -412,6 +560,124 @@ fn describe_target(app: &AppHandle, id: &str) -> String {
         return key.name;
     }
     id.to_string()
+}
+
+/// The tools for the terminal an agent sits next to.
+async fn terminal(
+    app: &AppHandle,
+    agent: &AgentSession,
+    name: &str,
+    args: &Value,
+) -> Result<String, ToolError> {
+    let number = |key: &str, default: u64, max: u64| {
+        args.get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or(default)
+            .clamp(1, max)
+    };
+    let action = match name {
+        "terminal_info" => TerminalAction::Info,
+        "read_terminal" => TerminalAction::Read {
+            lines: number("lines", 200, 2000) as usize,
+        },
+        "run_in_terminal" => {
+            let command = required(args, "command")?;
+            if command.len() > 65536 || command.contains(['\0', '\x1b', '\x03', '\x04']) {
+                return fail("Command must be at most 64 KiB of plain text.");
+            }
+            ask_if_risky(app, agent, command).await?;
+            TerminalAction::Run {
+                command: command.to_string(),
+                timeout_secs: number("timeout_seconds", 120, MAX_TIMEOUT),
+            }
+        }
+        _ => {
+            let mut text = text_arg(args, "text").unwrap_or_default().to_string();
+            if text.len() > 65536 || text.contains(|c: char| c.is_control() && c != '\n') {
+                return fail(
+                    "Text must be at most 64 KiB without control characters. Use key for keys.",
+                );
+            }
+            ask_if_risky(app, agent, &text).await?;
+            if let Some(key) = text_arg(args, "key") {
+                let Some((_, sent)) = KEYS.iter().find(|(name, _)| *name == key) else {
+                    return fail(format!("Unknown key \"{key}\"."));
+                };
+                text.push_str(sent);
+            }
+            if text.is_empty() {
+                return fail("Give text, a key, or both.");
+            }
+            TerminalAction::Type { text }
+        }
+    };
+    let answer = app
+        .agent_terminal(TerminalRequest {
+            terminal_id: agent.terminal_id.clone(),
+            action,
+        })
+        .await
+        .map_err(ToolError::Failed)?;
+    match answer {
+        Value::String(text) => Ok(text),
+        other => pretty(&other),
+    }
+}
+
+/// Hosts set to "Ask before risky commands" ask here too, whatever the agent
+/// itself was allowed to do.
+async fn ask_if_risky(
+    app: &AppHandle,
+    agent: &AgentSession,
+    command: &str,
+) -> Result<(), ToolError> {
+    let Some(host_id) = agent.host_id.as_deref() else {
+        return Ok(());
+    };
+    let host = match load_host(app.state::<SharedDatabase>().inner(), host_id) {
+        Ok(host) => host,
+        Err(_) => return Ok(()),
+    };
+    if !host.options.protect || crate::risky::risky(command).is_none() {
+        return Ok(());
+    }
+    ask_beside(
+        app,
+        agent,
+        "Run this command?",
+        format!(
+            "An AI agent wants to run this on {} ({}@{}):\n\n{}",
+            host.name,
+            host.username,
+            host.hostname,
+            preview(command, 900)
+        ),
+        "Run",
+    )
+    .await
+}
+
+/// Asks in the Azalea window, where the agent is.
+async fn ask_beside(
+    app: &AppHandle,
+    agent: &AgentSession,
+    title: &str,
+    body: String,
+    button: &str,
+) -> Result<(), ToolError> {
+    let question = app.agent_terminal(TerminalRequest {
+        terminal_id: agent.terminal_id.clone(),
+        action: TerminalAction::Confirm {
+            title: title.to_string(),
+            body,
+            button: button.to_string(),
+        },
+    });
+    match tokio::time::timeout(CONFIRM_TIMEOUT, question).await {
+        Ok(Ok(Value::Bool(true))) => Ok(()),
+        Ok(_) => fail("Declined by the user in Azalea."),
+        Err(_) => fail("Declined: the user did not answer in Azalea in time."),
+    }
 }
 
 async fn dispatch(
@@ -896,6 +1162,28 @@ mod tests {
         assert!(plain_token("bad#user", "username").is_err());
         assert!(plain_token("deploy@10.0.0.5", "username").is_ok());
         assert!(plain_token("srv-1.example.com", "hostname").is_ok());
+    }
+
+    #[test]
+    fn an_agent_gets_its_terminal_and_its_servers_files_only() {
+        let prefs = McpPrefs::default();
+        let mut agent = AgentSession {
+            terminal_id: "t".into(),
+            host_id: Some("h".into()),
+            name: "web".into(),
+            label: "root@web".into(),
+            local: false,
+            cwd: None,
+        };
+        assert!(!Group::Terminal.allowed_for(&prefs, None));
+        assert!(!Group::Files.allowed_for(&prefs, None));
+        assert!(Group::Terminal.allowed_for(&prefs, Some(&agent)));
+        assert!(Group::Files.allowed_for(&prefs, Some(&agent)));
+        for group in [Group::Exec, Group::Keys, Group::Hosts] {
+            assert!(!group.allowed_for(&prefs, Some(&agent)));
+        }
+        agent.host_id = None;
+        assert!(!Group::Files.allowed_for(&prefs, Some(&agent)));
     }
 
     #[test]

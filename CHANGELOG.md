@@ -6,6 +6,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 
 ### New
 
+- Claude Code and Codex beside a terminal: the AI button opens the one installed on your computer, signed in with your own account. It reads what the terminal shows, runs commands in it once you allow them, and reads and writes the server's files. A dot on the button and a notification say when it waits for you. Azalea's own chat, with an API key or a local model, is still there.
 - Import from PuTTY, KiTTY, WinSCP and MobaXterm: Azalea finds their sessions on your computer, with folders and key files. Registry exports (`.reg`), `WinSCP.ini`, `.mxtsessions` and CSV files like Termius' work too. With no hosts yet, the home page offers them right away.
 - "Ask before risky commands", per host: `rm -rf`, `reboot`, `DROP TABLE` and the like, and pastes of several lines, wait for a second yes. Snippets, batch commands, Terminal AI, the MCP server and people typing in a shared session go through it too.
 - Snippets and batch commands can have blanks: `docker logs {{container}}` asks for the container when it runs, `{{lines:100}}` starts from 100.
@@ -18,10 +19,12 @@ What changed in each stable release. Nightly builds list their commits on the [r
 
 - Anonymous usage data, still off unless you turn it on, now includes which pages of the app are used. If you had it on, Azalea asks you again.
 - Connecting to a host with no key or password asks for either one and saves it. It used to take only a key.
+- Commands an AI runs in your terminal show as you would type them, without the bookkeeping around them, and stay out of the shell's history.
 - When tabs run out of room, the toolbar buttons used least move into a More menu, so tab names stay readable.
 
 ### Fixed
 
+- AI commands work in a fish shell. fish refused them before.
 - The play button on a snippet in the terminal's list runs it. Only a click on the text did.
 
 ## 0.3.1

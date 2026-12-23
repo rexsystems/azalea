@@ -227,11 +227,31 @@ pub fn start_local_terminal(
             pixel_height: 0,
         })?;
 
-        let mut cmd = pick_shell(shell.as_deref());
-        let home = std::env::var("USERPROFILE")
-            .or_else(|_| std::env::var("HOME"))
-            .unwrap_or_else(|_| ".".to_string());
-        cmd.cwd(home);
+        let program = crate::agents::take_program(&session_id);
+        #[cfg(windows)]
+        let is_shell = program.is_none();
+        let mut cmd = match program {
+            Some(program) => {
+                let mut cmd = CommandBuilder::new(&program.program);
+                cmd.args(&program.args);
+                for (key, value) in &program.env {
+                    cmd.env(key, value);
+                }
+                for key in &program.env_remove {
+                    cmd.env_remove(key);
+                }
+                cmd.cwd(&program.cwd);
+                cmd
+            }
+            None => {
+                let mut cmd = pick_shell(shell.as_deref());
+                let home = std::env::var("USERPROFILE")
+                    .or_else(|_| std::env::var("HOME"))
+                    .unwrap_or_else(|_| ".".to_string());
+                cmd.cwd(home);
+                cmd
+            }
+        };
         cmd.env("TERM", "xterm-256color");
         // Azalea's own launch token and WebKit workaround would leak into browsers opened from the shell.
         #[cfg(target_os = "linux")]
@@ -260,7 +280,7 @@ pub fn start_local_terminal(
         );
 
         #[cfg(windows)]
-        {
+        if is_shell {
             let mut guard = manager.lock();
             if let Some(session) = guard.sessions.get_mut(&session_id) {
                 let _ = session.writer.write_all(b"\r\n");

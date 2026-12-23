@@ -8,10 +8,11 @@
 mod http;
 mod tools;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::agents::AgentSession;
 use crate::host::{AppHandle, State};
 use parking_lot::Mutex;
 use rand::RngCore;
@@ -86,6 +87,11 @@ pub struct McpServer {
     runtime: Mutex<Runtime>,
     activity: Mutex<VecDeque<McpActivity>>,
     token: Mutex<Option<String>>,
+    /// Agents beside a terminal, by agent id, with the token each one has.
+    agents: Mutex<HashMap<String, (String, AgentSession)>>,
+    /// Where those agents reach us. Open while there is one, whether or not
+    /// other AI tools may use Azalea.
+    agent_runtime: Mutex<Runtime>,
 }
 
 impl McpServer {
@@ -103,6 +109,8 @@ impl McpServer {
             runtime: Mutex::new(Runtime::default()),
             activity: Mutex::new(VecDeque::new()),
             token: Mutex::new(None),
+            agents: Mutex::new(HashMap::new()),
+            agent_runtime: Mutex::new(Runtime::default()),
         })
     }
 
@@ -139,6 +147,68 @@ impl McpServer {
         };
         *cached = Some(token.clone());
         Ok(token)
+    }
+
+    /// Gives an agent its own way in: the address and a token for it alone.
+    pub(crate) fn open_agent(
+        &self,
+        app: &AppHandle,
+        agent_id: &str,
+        session: AgentSession,
+    ) -> Result<(String, String), String> {
+        let port = {
+            let mut runtime = self.agent_runtime.lock();
+            match runtime.port {
+                Some(port) => port,
+                None => {
+                    let listener = bind_with_retry(0).map_err(|e| e.to_string())?;
+                    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+                    let (shutdown, stop) = oneshot::channel();
+                    runtime.shutdown = Some(shutdown);
+                    runtime.port = Some(port);
+                    crate::host::async_runtime::spawn(http::serve(
+                        app.clone(),
+                        listener,
+                        port,
+                        stop,
+                    ));
+                    port
+                }
+            }
+        };
+        let token = new_token();
+        self.agents
+            .lock()
+            .insert(agent_id.to_string(), (token.clone(), session));
+        Ok((format!("http://127.0.0.1:{port}/mcp"), token))
+    }
+
+    pub(crate) fn close_agent(&self, agent_id: &str) {
+        let mut agents = self.agents.lock();
+        agents.remove(agent_id);
+        if agents.is_empty() {
+            let mut runtime = self.agent_runtime.lock();
+            if let Some(shutdown) = runtime.shutdown.take() {
+                let _ = shutdown.send(());
+            }
+            runtime.port = None;
+        }
+    }
+
+    /// The agent a token belongs to. Only on the agents' own port.
+    fn agent_for(&self, port: u16, given: &str) -> Option<AgentSession> {
+        if self.agent_runtime.lock().port != Some(port) {
+            return None;
+        }
+        self.agents
+            .lock()
+            .values()
+            .find(|(token, _)| http::token_matches(given, token))
+            .map(|(_, session)| session.clone())
+    }
+
+    fn is_agent_port(&self, port: u16) -> bool {
+        self.agent_runtime.lock().port == Some(port)
     }
 
     fn regenerate_token(&self) -> anyhow::Result<String> {
@@ -284,34 +354,6 @@ pub fn mcp_regenerate_token(server: State<'_, McpServer>) -> Result<McpStatus, S
     Ok(server.status())
 }
 
-/// Finds the `claude` CLI. A desktop app often starts without the shell's
-/// PATH, so the usual install folders are checked as well.
-fn find_claude() -> Option<PathBuf> {
-    let names: &[&str] = if cfg!(windows) {
-        &["claude.exe", "claude.cmd"]
-    } else {
-        &["claude"]
-    };
-    let mut folders: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect())
-        .unwrap_or_default();
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        let home = PathBuf::from(home);
-        folders.push(home.join(".local").join("bin"));
-        folders.push(home.join(".claude").join("local"));
-        folders.push(home.join(".npm-global").join("bin"));
-        folders.push(home.join(".bun").join("bin"));
-        if let Ok(versions) = fs::read_dir(home.join(".nvm").join("versions").join("node")) {
-            folders.extend(versions.flatten().map(|v| v.path().join("bin")));
-        }
-    }
-    folders.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
-    folders
-        .iter()
-        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|candidate| candidate.is_file())
-}
-
 /// Registers this server with Claude Code for the current user, replacing an
 /// older "azalea" entry (for example after a token change).
 pub async fn mcp_connect_claude_code(server: State<'_, McpServer>) -> Result<String, String> {
@@ -319,7 +361,7 @@ pub async fn mcp_connect_claude_code(server: State<'_, McpServer>) -> Result<Str
     let (Some(url), Some(token)) = (status.url, status.token) else {
         return Err("Turn on AI tools first.".into());
     };
-    let claude = find_claude().ok_or_else(|| {
+    let claude = crate::agents::find(crate::agents::AgentKind::Claude).ok_or_else(|| {
         "Claude Code was not found on this computer. Install it, or use Copy Claude Code command."
             .to_string()
     })?;

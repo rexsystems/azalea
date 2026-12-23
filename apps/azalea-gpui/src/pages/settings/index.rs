@@ -173,7 +173,7 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "Provider, model, mode and terminal context.",
         Tab::Ai,
         Some("Terminal AI"),
-        "ai assistant agent ask provider model api key openai anthropic claude bedrock",
+        "ai assistant agent ask provider model api key openai anthropic claude code codex bedrock",
     ),
     e(
         "AI tools (MCP)",

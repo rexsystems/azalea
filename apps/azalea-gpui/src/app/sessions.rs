@@ -272,6 +272,10 @@ impl AppState {
         } else {
             format!("Disconnect from \"{}\"?", tab.title)
         };
+        let message = match self.agent_panel.panes.get(tab_id).filter(|p| !p.ended) {
+            Some(pane) => format!("{message} {} beside it ends too.", pane.kind.label()),
+            None => message,
+        };
         let id = tab_id.to_string();
         self.confirm(
             Confirm::new(title, message).confirm_label("Close").danger(),
@@ -295,6 +299,7 @@ impl AppState {
         self.pending_cd.remove(tab_id);
         self.pending_line.remove(tab_id);
         self.live_stop_session(tab_id);
+        self.stop_agent(tab_id, cx);
         if self.live_shares.contains_key(tab_id) {
             self.stop_share(tab_id, cx);
         }
@@ -585,6 +590,11 @@ impl AppState {
                 let _ = weak.update(cx, |this, cx| f(this, &payload, cx));
             })
         };
+        self.listeners.push(on("agent-bell", |this, p, cx| {
+            if let Some(id) = p.as_str() {
+                this.on_agent_bell(id, cx);
+            }
+        }));
         self.listeners.push(on("terminal-status", |this, p, cx| {
             this.on_terminal_status(p, cx);
             // The terminal's own listener (handleTerminalStatusChange) runs after App's.
@@ -667,6 +677,10 @@ impl AppState {
         let error = p["error"].as_str().map(str::to_string);
 
         // Shell ended cleanly (exit / Ctrl+D): close the tab, no confirm, no reconnect.
+        if status == "exited" && crate::terminal::agent::is_agent(&session_id) {
+            self.on_agent_exit(&session_id, cx);
+            return;
+        }
         if status == "exited" {
             self.forward_statuses.remove(&session_id);
             self.clear_reconnect_state(&session_id, cx);

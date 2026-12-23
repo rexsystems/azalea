@@ -5,6 +5,7 @@
 //! new to paint. Each tab owns a [`TerminalView`] that draws the grid and turns
 //! keys and mouse input into bytes for the session.
 
+pub mod agent;
 pub mod guard;
 pub mod images;
 pub mod keep;
@@ -74,6 +75,10 @@ impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
             Event::PtyWrite(_) | Event::ClipboardStore(..) | Event::ColorRequest(..) => {
+                bridge::send_shell(bridge::ShellMsg::TermEvent(self.id.clone(), event));
+            }
+            // An agent rings when it is done or has a question.
+            Event::Bell if agent::is_agent(&self.id) => {
                 bridge::send_shell(bridge::ShellMsg::TermEvent(self.id.clone(), event));
             }
             _ => {}
@@ -167,6 +172,8 @@ fn push_context(id: &str, bytes: &[u8]) {
 pub fn feed(id: &str, bytes: &[u8]) -> bool {
     push_context(id, bytes);
     crate::ai_command::tap_output(id, bytes);
+    let shown = crate::ai_command::through_veil(id, bytes);
+    let bytes = shown.as_ref();
     let Some(shared) = shared(id) else {
         return false;
     };
@@ -229,6 +236,7 @@ pub fn on_event(id: &str, event: Event, cx: &mut App) {
             let reply = format(rgb);
             write_raw(id, reply.as_bytes(), cx);
         }
+        Event::Bell => bridge::dispatch("agent-bell", &serde_json::json!(id), cx),
         _ => {}
     }
 }
@@ -264,6 +272,9 @@ fn writer(cx: &App) -> &'static mpsc::UnboundedSender<(String, String)> {
 pub fn write_raw(id: &str, bytes: &[u8], cx: &App) {
     if is_replay(id) {
         return;
+    }
+    if bytes == b"\x03" {
+        crate::ai_command::interrupted(id, cx);
     }
     let _ = writer(cx).unbounded_send((id.to_string(), crate::util::b64(bytes)));
 }
@@ -311,7 +322,8 @@ pub fn insert_text(id: &str, text: &str, cx: &App) {
 }
 
 pub fn log_command(id: &str, command: &str, source: &str, cx: &App) {
-    if is_replay(id) {
+    // What is typed to an agent is a message, not a command.
+    if is_replay(id) || agent::is_agent(id) {
         return;
     }
     let core = bridge::core(cx);
@@ -577,7 +589,9 @@ impl AppState {
                 .map(|t| t.host_id.clone())
                 .unwrap_or_else(|| id.to_string())
         };
-        suggest::bind(id, &host_key);
+        if !agent::is_agent(id) {
+            suggest::bind(id, &host_key);
+        }
         if local && suggest::wants_remote("local") {
             std::thread::spawn(|| {
                 let Some(home) = dirs::home_dir() else {
@@ -615,6 +629,9 @@ impl AppState {
                 }
                 view::TerminalEvent::Shell => this.on_shell_event(&id_owned, cx),
                 view::TerminalEvent::Activate => {
+                    if agent::is_agent(&id_owned) {
+                        return;
+                    }
                     if this.active_tab_id.as_deref() != Some(id_owned.as_str()) {
                         this.active_tab_id = Some(id_owned.clone());
                         this.after_view_change(cx);

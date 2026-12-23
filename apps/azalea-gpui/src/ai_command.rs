@@ -1,7 +1,7 @@
 //! lib/aiCommand.ts: runs one Agent command in a session's shell and reads
 //! its output back between two invisible OSC markers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -35,6 +35,22 @@ pub fn tracked_command(command: &str, token: &str, powershell: bool) -> String {
     }
     let quoted = format!("'{}'", command.replace('\'', "'\\''"));
     format!("printf '\\033]9999;%s:start\\007' '{token}'; eval {quoted}; printf '\\033]9999;%s:done:%s\\007' '{token}' \"$?\"\n")
+}
+
+/// [`tracked_command`] for fish, which has `$status` and its own quoting.
+fn tracked_fish(command: &str, token: &str) -> String {
+    let quoted = format!("'{}'", command.replace('\\', "\\\\").replace('\'', "\\'"));
+    format!("printf '\\033]9999;%s:start\\007' '{token}'; eval {quoted}; printf '\\033]9999;%s:done:%s\\007' '{token}' $status\n")
+}
+
+/// What fish answers to the POSIX line, instead of running it.
+const FISH_REFUSAL: &str = "$? is not the exit status";
+
+/// Sessions known to be in fish.
+static FISH: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+pub fn is_fish(id: &str) -> bool {
+    FISH.lock().as_ref().is_some_and(|f| f.contains(id))
 }
 
 fn tail(s: &str, max: usize) -> String {
@@ -130,8 +146,141 @@ impl Tracker {
     }
 }
 
+/// Hides the bookkeeping typed around a command: from the moment it is typed
+/// until its start marker, the terminal gets the plain command instead.
+struct Veil {
+    marker: Vec<u8>,
+    shown: Vec<u8>,
+    held: Vec<u8>,
+    limit: usize,
+}
+
+static VEILS: Mutex<Option<HashMap<String, Veil>>> = Mutex::new(None);
+
+/// What the terminal should see of `bytes`.
+pub fn through_veil<'a>(id: &str, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+    let mut veils = VEILS.lock();
+    let Some(map) = veils.as_mut() else {
+        return bytes.into();
+    };
+    let Some(veil) = map.get_mut(id) else {
+        return bytes.into();
+    };
+    veil.held.extend_from_slice(bytes);
+    let at = veil
+        .held
+        .windows(veil.marker.len())
+        .position(|w| w == veil.marker);
+    match at {
+        Some(at) => {
+            let mut out = veil.shown.clone();
+            out.extend(modes(&veil.held[..at]));
+            out.extend_from_slice(&veil.held[at + veil.marker.len()..]);
+            map.remove(id);
+            out.into()
+        }
+        // Not the echo: show everything rather than hide output.
+        None if veil.held.len() > veil.limit => {
+            map.remove(id).map(|v| v.held).unwrap_or_default().into()
+        }
+        None => Vec::new().into(),
+    }
+}
+
+/// Shows what was held back, when the command never started.
+pub fn unveil(id: &str) {
+    let held = VEILS
+        .lock()
+        .as_mut()
+        .and_then(|map| map.remove(id))
+        .map(|veil| veil.held)
+        .unwrap_or_default();
+    if !held.is_empty() && terminal::feed(id, &held) {
+        bridge::send_shell(bridge::ShellMsg::TermDirty(id.to_string()));
+    }
+}
+
+/// The parts of an echo that change how the terminal works rather than what
+/// it shows: modes, keypad, keyboard protocol, shell integration marks.
+fn modes(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != 0x1b {
+            i += 1;
+            continue;
+        }
+        let rest = &bytes[i..];
+        let (len, keep) = match rest.get(1) {
+            Some(b'[') => {
+                let end = rest[2..].iter().position(|b| (0x40..=0x7e).contains(b));
+                match end {
+                    Some(end) => {
+                        let last = rest[2 + end];
+                        let private = matches!(rest.get(2), Some(b'?' | b'>' | b'<' | b'='));
+                        (
+                            3 + end,
+                            private && matches!(last, b'h' | b'l' | b'u' | b'm'),
+                        )
+                    }
+                    None => (rest.len(), false),
+                }
+            }
+            Some(b']') => {
+                let bel = rest.iter().position(|b| *b == 0x07).map(|p| p + 1);
+                let st = rest.windows(2).position(|w| w == b"\x1b\\").map(|p| p + 2);
+                let end = match (bel, st) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (a, b) => a.or(b).unwrap_or(rest.len()),
+                };
+                let keep = rest.starts_with(b"\x1b]133;") || rest.starts_with(b"\x1b]7;");
+                (end, keep)
+            }
+            Some(b'=' | b'>') => (2, true),
+            _ => (1, false),
+        };
+        if keep {
+            out.extend_from_slice(&rest[..len]);
+        }
+        i += len.max(1);
+    }
+    out
+}
+
+pub fn is_running(id: &str) -> bool {
+    RUNNING.lock().as_ref().is_some_and(|r| r.contains_key(id))
+}
+
+/// Ctrl-C went to the terminal. The shell drops the whole line it was on, the
+/// end marker with it, so a run that hasn't ended soon after counts as stopped.
+pub fn interrupted(id: &str, cx: &App) {
+    let Some(handle) = RUNNING.lock().as_ref().and_then(|r| r.get(id).cloned()) else {
+        return;
+    };
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            executor.timer(std::time::Duration::from_millis(1200)).await;
+            handle.stopped.store(true, Ordering::Release);
+            let _ = handle.wake.unbounded_send(());
+        })
+        .detach();
+}
+
+/// The shell began the command (or already ended it).
+pub fn has_started(id: &str) -> bool {
+    TAPS.lock()
+        .as_ref()
+        .and_then(|taps| taps.get(id))
+        .is_none_or(|tap| tap.tracker.started)
+}
+
 struct Tap {
     tracker: Tracker,
+    /// fish turned the line down.
+    refused: bool,
+    /// The last of what came before the command started.
+    before: String,
     pending: Vec<u8>,
     snapshot: String,
     result: Option<CommandResult>,
@@ -139,7 +288,7 @@ struct Tap {
 }
 
 static TAPS: Mutex<Option<HashMap<String, Tap>>> = Mutex::new(None);
-static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static RUNNING: Mutex<Option<HashMap<String, AbortHandle>>> = Mutex::new(None);
 
 /// `TextDecoder` with `stream: true`.
 fn decode_stream(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
@@ -180,6 +329,10 @@ pub fn tap_output(id: &str, bytes: &[u8]) {
         return;
     }
     let chunk = decode_stream(&mut tap.pending, bytes);
+    if !tap.tracker.started && !tap.refused {
+        tap.before = tail(&format!("{}{chunk}", tap.before), 4096);
+        tap.refused = tap.before.contains(FISH_REFUSAL);
+    }
     match tap.tracker.push(&chunk) {
         Some(result) => {
             tap.snapshot = result.output.clone();
@@ -210,6 +363,8 @@ impl AbortHandle {
 
 pub struct Run {
     pub abort: AbortHandle,
+    /// Show the plain command in the terminal instead of what is typed.
+    pub tidy: bool,
     session_id: String,
     command: String,
     powershell: bool,
@@ -221,19 +376,21 @@ pub struct Run {
 /// Prepares a run, or fails when the session already runs one.
 pub fn prepare(session_id: &str, command: &str, powershell: bool) -> Result<Run, String> {
     let mut running = RUNNING.lock();
-    let running = running.get_or_insert_with(HashSet::new);
-    if running.contains(session_id) {
+    let running = running.get_or_insert_with(HashMap::new);
+    if running.contains_key(session_id) {
         return Err("A command is already running in this session.".into());
     }
-    running.insert(session_id.to_string());
     let (tx, rx) = mpsc::unbounded();
+    let abort = AbortHandle {
+        session_id: session_id.to_string(),
+        stopped: Arc::new(AtomicBool::new(false)),
+        wake: tx,
+    };
+    running.insert(session_id.to_string(), abort.clone());
     let token = format!("azalea_{}", uuid::Uuid::new_v4().simple());
     Ok(Run {
-        abort: AbortHandle {
-            session_id: session_id.to_string(),
-            stopped: Arc::new(AtomicBool::new(false)),
-            wake: tx,
-        },
+        abort,
+        tidy: !powershell && !(cfg!(windows) && crate::api::is_local_session(session_id)),
         session_id: session_id.to_string(),
         command: command.to_string(),
         powershell,
@@ -253,6 +410,7 @@ impl Drop for Cleanup {
         if let Some(r) = RUNNING.lock().as_mut() {
             r.remove(&self.0);
         }
+        unveil(&self.0);
     }
 }
 
@@ -271,6 +429,8 @@ impl Run {
             self.session_id.clone(),
             Tap {
                 tracker: Tracker::new(&self.token),
+                refused: false,
+                before: String::new(),
                 pending: Vec::new(),
                 snapshot: String::new(),
                 result: None,
@@ -293,7 +453,29 @@ impl Run {
                 })
             })
         };
-        let wrapped = tracked_command(&self.command, &self.token, self.powershell);
+        let mut wrapped = if is_fish(&self.session_id) {
+            tracked_fish(&self.command, &self.token)
+        } else {
+            tracked_command(&self.command, &self.token, self.powershell)
+        };
+        if self.tidy {
+            VEILS.lock().get_or_insert_with(HashMap::new).insert(
+                self.session_id.clone(),
+                Veil {
+                    marker: format!("\x1b]9999;{}:start\x07", self.token).into_bytes(),
+                    shown: format!("{}\r\n", self.command.trim_end().replace('\n', "\r\n"))
+                        .into_bytes(),
+                    held: Vec::new(),
+                    // Shells redraw the line as it is typed, some for every key.
+                    limit: 16 * 1024 + wrapped.len() * 64,
+                },
+            );
+        }
+        if !self.powershell {
+            // Ctrl-U: not after something half typed. The space keeps the
+            // line out of the shell's history.
+            wrapped = format!("\x15 {wrapped}");
+        }
         let (id, command) = (self.session_id.clone(), self.command.clone());
         cx.update(|cx| {
             if terminal::log_typed() {
@@ -307,13 +489,21 @@ impl Run {
                 drop(status);
                 return Err(CommandError::Stopped);
             }
-            let (snapshot, result) = {
+            let (snapshot, result, refused) = {
                 let mut taps = TAPS.lock();
                 match taps.as_mut().and_then(|t| t.get_mut(&self.session_id)) {
-                    Some(tap) => (tap.snapshot.clone(), tap.result.take()),
-                    None => (String::new(), None),
+                    Some(tap) => (tap.snapshot.clone(), tap.result.take(), tap.refused),
+                    None => (String::new(), None, false),
                 }
             };
+            if refused && !is_fish(&self.session_id) {
+                FISH.lock()
+                    .get_or_insert_with(Default::default)
+                    .insert(self.session_id.clone());
+                let line = format!("\x15 {}", tracked_fish(&self.command, &self.token));
+                let id = self.session_id.clone();
+                cx.update(|cx| terminal::write_raw(&id, line.as_bytes(), cx));
+            }
             if snapshot != last {
                 last = snapshot.clone();
                 on_output(snapshot, cx);
@@ -353,10 +543,49 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_sees_the_plain_command() {
+        let veil = |id: &str, limit| {
+            VEILS.lock().get_or_insert_with(HashMap::new).insert(
+                id.into(),
+                Veil {
+                    marker: b"\x1b]9999;tok:start\x07".to_vec(),
+                    shown: b"ls\r\n".to_vec(),
+                    held: Vec::new(),
+                    limit,
+                },
+            )
+        };
+        veil("veil-a", 1000);
+        assert!(through_veil("veil-a", b" printf '...'; eval 'ls'").is_empty());
+        let seen = through_veil(
+            "veil-a",
+            b"\x1b[1mx\x1b[0m\r\n\x1b[?2004l\x1b]133;C\x07\x1b]9999;tok:start\x07a.txt\r\n",
+        );
+        assert_eq!(
+            seen.as_ref(),
+            b"ls\r\n\x1b[?2004l\x1b]133;C\x07a.txt\r\n".as_slice()
+        );
+        // Afterwards everything passes as it is.
+        assert_eq!(through_veil("veil-a", b"$ ").as_ref(), b"$ ");
+        // Something else is printing: nothing stays hidden.
+        veil("veil-b", 8);
+        assert!(through_veil("veil-b", b"1234").is_empty());
+        assert_eq!(through_veil("veil-b", b"567890").as_ref(), b"1234567890");
+    }
+
+    #[test]
     fn quoting() {
         assert_eq!(
             tracked_command("echo 'hi'", "t", false),
             "printf '\\033]9999;%s:start\\007' 't'; eval 'echo '\\''hi'\\'''; printf '\\033]9999;%s:done:%s\\007' 't' \"$?\"\n"
+        );
+    }
+
+    #[test]
+    fn fish_quoting() {
+        assert_eq!(
+            tracked_fish(r"echo 'a\b'", "t"),
+            "printf '\\033]9999;%s:start\\007' 't'; eval 'echo \\'a\\\\b\\''; printf '\\033]9999;%s:done:%s\\007' 't' $status\n"
         );
     }
 

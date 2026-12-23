@@ -2215,12 +2215,12 @@ fn ai(
     div()
         .child(panel_header(
             "AI",
-            "Your API keys, your provider. Off by default.",
+            "Claude Code or Codex with your own account, or a provider of your own.",
             cx,
         ))
         .child(setting_row(
             "Terminal AI",
-            Some("Ask and Agent in the active terminal session."),
+            Some("An agent or a chat beside the terminal."),
             terminal_ai,
             ctx,
             cx,

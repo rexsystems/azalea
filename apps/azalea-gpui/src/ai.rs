@@ -385,6 +385,11 @@ pub fn set_asked() {
     kv::set(ASKED_KEY, "1");
 }
 
+/// Someone was asked about AI, or used the switch, and it is off.
+pub fn was_turned_off() -> bool {
+    kv::get(ENABLED_KEY).as_deref() == Some("0")
+}
+
 pub fn is_enabled() -> bool {
     kv::get(ENABLED_KEY).as_deref() == Some("1")
 }

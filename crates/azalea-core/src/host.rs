@@ -38,6 +38,15 @@ pub trait HostBackend: Send + Sync + 'static {
     fn message(&self, request: dialog::MessageRequest, done: Box<dyn FnOnce(bool) + Send>) {
         dialog::native_message(request, done);
     }
+    /// An agent asks for the terminal it sits next to. Only a shell with
+    /// terminals of its own can answer.
+    fn agent_terminal(
+        &self,
+        _request: crate::agents::TerminalRequest,
+        reply: crate::agents::TerminalReply,
+    ) {
+        reply(Err("There is no terminal here.".into()));
+    }
     /// Opens a URL or a file with the system's default app.
     fn open(&self, target: &str) -> Result<(), String> {
         opener::native_open(target)
@@ -187,6 +196,25 @@ impl AppHandle {
         dialog::Dialog {
             backend: self.backend().cloned(),
         }
+    }
+
+    /// Hands a request to the terminal an agent sits next to.
+    pub async fn agent_terminal(
+        &self,
+        request: crate::agents::TerminalRequest,
+    ) -> Result<serde_json::Value, String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        match self.backend() {
+            Some(backend) => backend.agent_terminal(
+                request,
+                Box::new(move |answer| {
+                    let _ = tx.send(answer);
+                }),
+            ),
+            None => return Err("There is no terminal here.".into()),
+        }
+        rx.await
+            .unwrap_or_else(|_| Err("The terminal was closed.".into()))
     }
 
     pub fn opener(&self) -> opener::Opener {

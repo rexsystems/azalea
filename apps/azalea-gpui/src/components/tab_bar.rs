@@ -62,7 +62,7 @@ fn split_actions<T>(
 }
 
 pub fn ai_enabled() -> bool {
-    crate::ai::is_enabled()
+    crate::components::agent_panel::available()
 }
 
 impl AppState {
@@ -265,15 +265,7 @@ impl AppState {
                         Rc::new(|this, _, cx| {
                             this.forwards_open = false;
                             this.snippets_open = false;
-                            if let Some(id) = this.active_tab_id.clone() {
-                                this.ai_panel_session_id =
-                                    if this.ai_panel_session_id.as_ref() == Some(&id) {
-                                        None
-                                    } else {
-                                        Some(id)
-                                    };
-                            }
-                            cx.notify();
+                            this.toggle_ai_panel(cx);
                         }),
                     ));
                 }
@@ -367,9 +359,15 @@ impl AppState {
                 }),
             ));
         }
+        // An agent waits in a closed panel.
+        let waiting = self
+            .active_tab_id
+            .as_deref()
+            .is_some_and(|id| self.agent_waiting(id));
         acts.into_iter()
             .map(|(name, title, active, f)| {
                 div()
+                    .relative()
                     .id(ElementId::Name(format!("tab-action-{title}").into()))
                     .rounded_lg_tw()
                     .p_2()
@@ -407,6 +405,17 @@ impl AppState {
                         },
                     )
                     .child(icon(name).size(15.))
+                    .when(waiting && title == "AI", |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(5.))
+                                .right(px(5.))
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(t.host_yellow),
+                        )
+                    })
                     .into_any_element()
             })
             .collect()

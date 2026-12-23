@@ -6,6 +6,7 @@
 
 use std::{cell::RefCell, collections::HashMap, future::Future, rc::Rc, sync::Arc};
 
+use azalea_core::agents::{TerminalReply, TerminalRequest};
 use azalea_core::host::{async_runtime, AppHandle, HostBackend};
 use futures::{channel::mpsc, StreamExt};
 use gpui::{App, AsyncApp, Global};
@@ -20,6 +21,8 @@ pub enum ShellMsg {
     TermDirty(String),
     /// Something a terminal asked for (a reply to the host, a clipboard copy).
     TermEvent(String, alacritty_terminal::event::Event),
+    /// An agent asks for the terminal beside it.
+    AgentTerminal(TerminalRequest, TerminalReply),
 }
 
 struct GpuiBackend {
@@ -52,6 +55,11 @@ impl HostBackend for GpuiBackend {
         let _ = self
             .tx
             .unbounded_send(ShellMsg::Emit(event.to_string(), payload));
+    }
+    fn agent_terminal(&self, request: TerminalRequest, reply: TerminalReply) {
+        let _ = self
+            .tx
+            .unbounded_send(ShellMsg::AgentTerminal(request, reply));
     }
     fn show_main_window(&self) {
         let _ = self.tx.unbounded_send(ShellMsg::ShowMain);
@@ -148,6 +156,9 @@ pub fn install(app: &AppHandle, cx: &mut App, on_shell: ShellHandler) {
                 ShellMsg::Emit(event, payload) => dispatch(&event, &payload, cx),
                 ShellMsg::TermDirty(id) => crate::terminal::on_dirty(&id, cx),
                 ShellMsg::TermEvent(id, ev) => crate::terminal::on_event(&id, ev, cx),
+                ShellMsg::AgentTerminal(request, reply) => {
+                    crate::terminal::agent::answer(request, reply, cx)
+                }
                 other => on_shell(other, cx),
             });
         }

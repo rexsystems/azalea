@@ -226,7 +226,7 @@ fn host_allowed(host: Option<&String>, port: u16) -> bool {
 /// Compares in constant time: the time taken doesn't depend on where the
 /// two tokens first differ. Only the length can show, and every token we
 /// issue has the same length.
-fn token_matches(given: &str, expected: &str) -> bool {
+pub(super) fn token_matches(given: &str, expected: &str) -> bool {
     let (a, b) = (given.as_bytes(), expected.as_bytes());
     if a.len() != b.len() {
         return false;
@@ -239,21 +239,29 @@ async fn respond(app: &AppHandle, port: u16, request: Request) -> Response {
         return Response::plain(403, "Forbidden", "Unexpected Host header.");
     }
     let server = app.state::<McpServer>();
-    if !server.prefs().enabled {
-        return Response::plain(503, "Service Unavailable", "The Azalea MCP server is off.");
-    }
-    let expected = match server.token() {
-        Ok(token) => token,
-        Err(_) => {
-            return Response::plain(500, "Internal Server Error", "Access token unavailable.")
-        }
-    };
     let given = request
         .headers
         .get("authorization")
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if !token_matches(given, &expected) {
+    // The agents' port and the one for other AI tools never take each
+    // other's tokens.
+    let (known, agent) = if server.is_agent_port(port) {
+        let agent = server.agent_for(port, given);
+        (agent.is_some(), agent)
+    } else {
+        if !server.prefs().enabled {
+            return Response::plain(503, "Service Unavailable", "The Azalea MCP server is off.");
+        }
+        let expected = match server.token() {
+            Ok(token) => token,
+            Err(_) => {
+                return Response::plain(500, "Internal Server Error", "Access token unavailable.")
+            }
+        };
+        (token_matches(given, &expected), None)
+    };
+    if !known {
         let mut response = Response::plain(401, "Unauthorized", "Missing or wrong access token.");
         response
             .headers
@@ -287,7 +295,7 @@ async fn respond(app: &AppHandle, port: u16, request: Request) -> Response {
         Value::Array(items) => {
             let mut answers = Vec::new();
             for item in items {
-                if let Some(answer) = tools::handle_message(app, item).await {
+                if let Some(answer) = tools::handle_message(app, agent.as_ref(), item).await {
                     answers.push(answer);
                 }
             }
@@ -297,7 +305,7 @@ async fn respond(app: &AppHandle, port: u16, request: Request) -> Response {
                 Response::json(&Value::Array(answers))
             }
         }
-        single => match tools::handle_message(app, single).await {
+        single => match tools::handle_message(app, agent.as_ref(), single).await {
             Some(answer) => Response::json(&answer),
             None => Response::accepted(),
         },

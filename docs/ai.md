@@ -1,4 +1,49 @@
-# Terminal AI
+# AI beside a terminal
+
+The AI button on a terminal opens a panel with Claude Code, Codex or Azalea's
+own chat. The button shows when AI is on in **Settings → AI**, or when `claude`
+or `codex` is installed and you have not turned AI off.
+
+## Claude Code and Codex
+
+Azalea starts the `claude` or `codex` program you installed, unchanged, in the
+panel. You sign in inside it, with your own account or API key. Azalea does not
+see the account, its tokens or its usage.
+
+What Azalea adds is a set of tools for the terminal beside it:
+
+| Tool | What it does | Asks first |
+| --- | --- | --- |
+| `terminal_info` | server, user, folder, size, what is running | no |
+| `read_terminal` | the last lines of the terminal, up to 2000 | no |
+| `run_in_terminal` | runs a command there and returns its output and exit code | yes |
+| `type_in_terminal` | answers a prompt or presses a key such as Ctrl+C | yes |
+| `list_directory`, `read_file`, `write_file` | the server's files, over SFTP | yes |
+
+The question comes from the agent, in the panel, and "don't ask again" there is
+remembered for that server only. Claude Code starts in the mode that asks
+before each command; Shift+Tab changes it. On a host with **Ask before risky
+commands**, Azalea asks as well before a risky command or a file write, whatever
+the agent was allowed.
+
+Good to know:
+
+- Reading the terminal sends its text to the agent's provider. Close the panel,
+  or don't start an agent, on a terminal you don't want read.
+- The agent's own shell and file tools work on your computer, not on the
+  server.
+- Closing the panel hides it and the agent keeps working. Closing the terminal
+  ends it. A dot on the button and a notification say when it waits for you.
+- Each server has its own folder under Azalea's data folder, so earlier
+  conversations (`/resume`) don't mix. The agent asks once per server whether to
+  trust that folder.
+- `run_in_terminal` can't follow a full-screen program such as an editor or
+  tmux. The agent then types and reads instead.
+- The tools are on a port of 127.0.0.1 that is open only while an agent runs,
+  with a token for that one terminal. The [MCP server](mcp.md) for other AI
+  tools is separate and stays off unless you turn it on.
+
+## Azalea chat
 
 Enable AI in **Settings → AI**, choose a provider, save its API key, and select
 a model. Ollama needs a running local server and no key.
@@ -17,7 +62,7 @@ the official [OpenAI Models API](https://developers.openai.com/api/reference/res
 [Anthropic Models API](https://platform.claude.com/docs/en/api/models/list), and
 [Bedrock Chat Completions documentation](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html).
 
-## Commands and approval
+### Commands and approval
 
 In **Agent → Confirm each command**, shell commands and file writes remain
 pending until approved. Approve executes the next action; Approve all executes
@@ -34,7 +79,7 @@ terminal. Closing the panel or switching sessions stops its active AI operation.
 Ask mode runs code only when you click Run or Write. Full access runs Agent
 actions without the approval step.
 
-## Web search and work history
+### Web search and work history
 
 Web search defaults to **Mwmbl**, using its public API without an account or API
 key. Its independent index has less coverage than larger engines. DuckDuckGo is
@@ -71,7 +116,7 @@ record user-facing messages, actions, and results, not private model reasoning
 or inferred to-do completion. Stop cancels web requests too. Interrupted work
 recovered after restarting is marked stopped instead of resuming automatically.
 
-## Verification
+### Verification
 
 ```sh
 npm run test:ai --workspace @azalea/desktop
