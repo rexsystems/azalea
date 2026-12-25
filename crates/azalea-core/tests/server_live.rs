@@ -165,7 +165,7 @@ async fn a_checkup_finds_something_to_say() {
         eprintln!("{:?} {} | {} | {:?}", f.level, f.title, f.detail, f.help);
     }
     assert!(found.iter().any(|f| f.title.contains("isk")));
-    let heaps = checkup::space(m, &w.root, "/").await.unwrap();
+    let heaps = checkup::space(m, &w.root, "/var").await.unwrap();
     assert!(!heaps.is_empty() && heaps.iter().all(|h| h.size > 0));
     eprintln!("{heaps:#?}");
 }

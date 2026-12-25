@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Starts two throwaway OpenSSH servers on 127.0.0.1 for the live tests and
+# Starts three throwaway OpenSSH servers on 127.0.0.1 for the live tests and
 # prints the variables they read, one NAME=value per line:
 #
-#   2222  trusts a key          AZALEA_SFTP_TEST, AZALEA_DOCKER_TEST
+#   2222  trusts a key          AZALEA_DOCKER_TEST
 #   2223  trusts only a CA      AZALEA_CERT_TEST
+#   2224  takes a password      AZALEA_FILES_TEST
 #
-# Run as the user the tests sign in as. Needs openssh-server.
+# The first two are for the user who runs this. The third is for a user made
+# here, "azalea-live", who may use sudo with that password. Needs
+# openssh-server; for a throwaway machine only.
 set -euo pipefail
 
 dir=$(mktemp -d)
@@ -23,11 +26,18 @@ mv "$dir/user-cert.pub" "$dir/good-cert.pub"
 ssh-keygen -q -s "$dir/ca" -I wrong -n someone-else -V +1h "$dir/user.pub"
 mv "$dir/user-cert.pub" "$dir/wrong-cert.pub"
 
+password=$(openssl rand -hex 16)
+id azalea-live >/dev/null 2>&1 || sudo useradd --create-home --shell /bin/bash azalea-live
+echo "azalea-live:$password" | sudo chpasswd
+echo "azalea-live ALL=(ALL) ALL" | sudo install -m 440 /dev/stdin /etc/sudoers.d/azalea-live
+
+# sshd goes by the first line that sets something, so "$@" wins.
 start() {
   local port=$1
   shift
   {
     printf '%s\n' \
+      "$@" \
       "Port $port" \
       "ListenAddress 127.0.0.1" \
       "HostKey $dir/host" \
@@ -36,15 +46,15 @@ start() {
       "KbdInteractiveAuthentication no" \
       "UsePAM yes" \
       "StrictModes no" \
-      "Subsystem sftp $sftp" \
-      "$@"
+      "Subsystem sftp $sftp"
   } > "$dir/sshd-$port.conf"
   sudo /usr/sbin/sshd -f "$dir/sshd-$port.conf" -E "$dir/sshd-$port.log"
 }
 start 2222 "AuthorizedKeysFile $dir/authorized_keys"
 start 2223 "AuthorizedKeysFile none" "TrustedUserCAKeys $dir/ca.pub"
+start 2224 "PasswordAuthentication yes"
 
-for port in 2222 2223; do
+for port in 2222 2223 2224; do
   for _ in $(seq 50); do
     if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then continue 2; fi
     sleep 0.1
@@ -54,6 +64,6 @@ for port in 2222 2223; do
   exit 1
 done
 
-echo "AZALEA_SFTP_TEST=127.0.0.1:2222:$me:$dir/user"
+echo "AZALEA_FILES_TEST=127.0.0.1:2224:azalea-live:$password"
 echo "AZALEA_DOCKER_TEST=127.0.0.1:2222:$me:$dir/user"
 echo "AZALEA_CERT_TEST=127.0.0.1:2223:$me:$dir/user:$dir/good-cert.pub:$dir/wrong-cert.pub"

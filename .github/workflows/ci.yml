@@ -276,7 +276,7 @@ jobs:
         shell: bash # the default has no pipefail, so tee would hide a failure
         run: |
           cargo test -p azalea-core \
-            --test sftp_ops_live --test ssh_cert_live --test containers_live \
+            --test files_live --test server_live --test ssh_cert_live --test containers_live \
             -- --nocapture 2>&1 | tee live.log
           if grep -q "not set; skipping" live.log; then
             echo "::error::A live test skipped itself"

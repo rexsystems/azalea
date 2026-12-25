@@ -159,7 +159,7 @@ CI also runs the file transfer, certificate and container tests against a real O
 
 ```bash
 eval "$(.github/start-test-sshd.sh | sed 's/^/export /')"
-cargo test -p azalea-core --test files_live --test ssh_cert_live --test containers_live
+cargo test -p azalea-core --test files_live --test server_live --test ssh_cert_live --test containers_live
 ```
 
 ### Build
