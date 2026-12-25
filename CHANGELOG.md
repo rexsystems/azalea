@@ -2,7 +2,7 @@
 
 What changed in each stable release. Nightly builds list their commits on the [releases page](https://github.com/rexsystems/azalea/releases).
 
-## Unreleased
+## 0.4.0
 
 ### New
 
