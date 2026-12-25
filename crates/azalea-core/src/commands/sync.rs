@@ -330,77 +330,6 @@ fn urlencoding_encode(v: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod browser_login_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn starting_again_cancels_old_attempt_without_old_cleanup_clearing_the_new_one() {
-        let state = BrowserLoginState::default();
-        let (old_id, old_cancel, _) = state.start();
-        let old_guard = BrowserLoginGuard {
-            state: &state,
-            id: old_id,
-        };
-        let (new_id, new_cancel, _) = state.start();
-        tokio::time::timeout(Duration::from_millis(100), old_cancel.notified())
-            .await
-            .unwrap();
-        drop(old_guard);
-        assert_eq!(state.0.lock().as_ref().unwrap().0, new_id);
-        state.cancel();
-        tokio::time::timeout(Duration::from_millis(100), new_cancel.notified())
-            .await
-            .unwrap();
-        assert!(state.0.lock().is_none());
-    }
-
-    #[tokio::test]
-    async fn blocked_browser_can_submit_code_to_the_current_attempt() {
-        let state = BrowserLoginState::default();
-        let (_, _, mut receiver) = state.start();
-        state
-            .0
-            .lock()
-            .as_ref()
-            .unwrap()
-            .2
-            .try_send("one-time-code-for-pkce-exchange".into())
-            .unwrap();
-        assert_eq!(
-            receiver.recv().await.as_deref(),
-            Some("one-time-code-for-pkce-exchange")
-        );
-        state.cancel();
-        assert!(receiver.recv().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn local_network_preflight_and_invalid_state_do_not_consume_the_valid_callback() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let callback = tokio::spawn(wait_for_callback(listener, "expected-state"));
-        let mut preflight = tokio::net::TcpStream::connect(address).await.unwrap();
-        preflight.write_all(b"OPTIONS /callback HTTP/1.1\r\nHost: localhost\r\nAccess-Control-Request-Private-Network: true\r\n\r\n").await.unwrap();
-        let mut response = String::new();
-        preflight.read_to_string(&mut response).await.unwrap();
-        assert!(response.contains("204 No Content"));
-        assert!(response.contains("Access-Control-Allow-Private-Network: true"));
-        for (state, status) in [
-            ("wrong-state", "400 Bad Request"),
-            ("expected-state", "200 OK"),
-        ] {
-            let body = serde_json::json!({"state":state,"code":"one-time-code"}).to_string();
-            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-            stream.write_all(format!("POST /callback HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
-            let mut response = String::new();
-            stream.read_to_string(&mut response).await.unwrap();
-            assert!(response.contains(status));
-        }
-        assert_eq!(callback.await.unwrap().unwrap(), "one-time-code");
-    }
-}
-
 pub async fn sync_logout(
     state: crate::host::State<'_, SharedSyncState>,
     db: crate::host::State<'_, SharedDatabase>,
@@ -517,4 +446,75 @@ pub async fn sync_now(
     sync::perform_sync(&mut sync, &db, settings, resolution.as_deref())
         .await
         .map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod browser_login_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn starting_again_cancels_old_attempt_without_old_cleanup_clearing_the_new_one() {
+        let state = BrowserLoginState::default();
+        let (old_id, old_cancel, _) = state.start();
+        let old_guard = BrowserLoginGuard {
+            state: &state,
+            id: old_id,
+        };
+        let (new_id, new_cancel, _) = state.start();
+        tokio::time::timeout(Duration::from_millis(100), old_cancel.notified())
+            .await
+            .unwrap();
+        drop(old_guard);
+        assert_eq!(state.0.lock().as_ref().unwrap().0, new_id);
+        state.cancel();
+        tokio::time::timeout(Duration::from_millis(100), new_cancel.notified())
+            .await
+            .unwrap();
+        assert!(state.0.lock().is_none());
+    }
+
+    #[tokio::test]
+    async fn blocked_browser_can_submit_code_to_the_current_attempt() {
+        let state = BrowserLoginState::default();
+        let (_, _, mut receiver) = state.start();
+        state
+            .0
+            .lock()
+            .as_ref()
+            .unwrap()
+            .2
+            .try_send("one-time-code-for-pkce-exchange".into())
+            .unwrap();
+        assert_eq!(
+            receiver.recv().await.as_deref(),
+            Some("one-time-code-for-pkce-exchange")
+        );
+        state.cancel();
+        assert!(receiver.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn local_network_preflight_and_invalid_state_do_not_consume_the_valid_callback() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let callback = tokio::spawn(wait_for_callback(listener, "expected-state"));
+        let mut preflight = tokio::net::TcpStream::connect(address).await.unwrap();
+        preflight.write_all(b"OPTIONS /callback HTTP/1.1\r\nHost: localhost\r\nAccess-Control-Request-Private-Network: true\r\n\r\n").await.unwrap();
+        let mut response = String::new();
+        preflight.read_to_string(&mut response).await.unwrap();
+        assert!(response.contains("204 No Content"));
+        assert!(response.contains("Access-Control-Allow-Private-Network: true"));
+        for (state, status) in [
+            ("wrong-state", "400 Bad Request"),
+            ("expected-state", "200 OK"),
+        ] {
+            let body = serde_json::json!({"state":state,"code":"one-time-code"}).to_string();
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(format!("POST /callback HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).await.unwrap();
+            assert!(response.contains(status));
+        }
+        assert_eq!(callback.await.unwrap().unwrap(), "one-time-code");
+    }
 }
