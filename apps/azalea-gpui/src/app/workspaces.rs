@@ -43,6 +43,26 @@ pub struct SavedWorkspace {
     pub split_row_ratio: Option<f64>,
 }
 
+/// Where a tab's text is kept: its saved workspace and its place in it.
+type Place = (String, usize);
+
+/// The open tabs, over a restart into an update.
+#[derive(Serialize, Deserialize)]
+struct RestartTabs {
+    account_id: String,
+    /// When it was written (Unix ms).
+    at: i64,
+    workspace: SavedWorkspace,
+    /// The saved workspace each tab came from, to go on keeping its text.
+    places: Vec<Option<Place>>,
+}
+
+const RESTART_KEY: &str = "azalea:restart-tabs:v1";
+const RESTART_ID: &str = "restart";
+/// Tabs older than this don't come back by themselves: the update must have
+/// failed, and nobody expects them anymore.
+const RESTART_MAX_AGE_MS: i64 = 15 * 60 * 1000;
+
 #[derive(Default)]
 pub struct WorkspacesState {
     pub account_id: Option<String>,
@@ -229,19 +249,16 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn save_workspace(&mut self, cx: &mut Context<Self>) {
-        let visible: Vec<_> = self
-            .tabs
-            .iter()
-            .filter(|t| !t.popped_out)
-            .cloned()
-            .collect();
-        if visible.is_empty() || self.active_account.is_none() {
-            return;
+    /// The open tabs as a workspace, and their ids. None without any.
+    fn tabs_as_workspace(&self) -> Option<(SavedWorkspace, Vec<String>)> {
+        let visible: Vec<_> = self.tabs.iter().filter(|t| !t.popped_out).collect();
+        if visible.is_empty() {
+            return None;
         }
-        let tabs: Vec<WorkspaceTab> = visible
+        let tabs = visible
             .iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(me, tab)| {
                 let members: Vec<usize> = match tab.split_group {
                     Some(g) => visible
                         .iter()
@@ -251,16 +268,14 @@ impl AppState {
                         .collect(),
                     None => Vec::new(),
                 };
-                let me = visible.iter().position(|c| c.id == tab.id);
-                let in_grid = members.len() >= 2;
                 WorkspaceTab {
                     host_id: tab.host_id.clone(),
                     local: api::is_local_session(&tab.id),
                     split_with: (members.len() == 2)
-                        .then(|| members.iter().copied().find(|i| Some(*i) != me))
+                        .then(|| members.iter().copied().find(|i| *i != me))
                         .flatten()
                         .map(|m| m as i64),
-                    split_group: in_grid.then(|| members[0] as i64),
+                    split_group: (members.len() >= 2).then(|| members[0] as i64),
                 }
             })
             .collect();
@@ -268,9 +283,24 @@ impl AppState {
             .iter()
             .position(|t| Some(&t.id) == self.active_tab_id.as_ref())
             .unwrap_or(0) as i64;
-        let tab_ids: Vec<String> = visible.iter().map(|t| t.id.clone()).collect();
-        let split_ratio = (self.split_ratio as f64).clamp(0.2, 0.8);
-        let split_row_ratio = Some((self.split_row_ratio as f64).clamp(0.2, 0.8));
+        let workspace = SavedWorkspace {
+            id: String::new(),
+            name: String::new(),
+            tabs,
+            active_tab,
+            split_ratio: (self.split_ratio as f64).clamp(0.2, 0.8),
+            split_row_ratio: Some((self.split_row_ratio as f64).clamp(0.2, 0.8)),
+        };
+        Some((workspace, visible.iter().map(|t| t.id.clone()).collect()))
+    }
+
+    pub fn save_workspace(&mut self, cx: &mut Context<Self>) {
+        if self.active_account.is_none() {
+            return;
+        }
+        let Some((workspace, tab_ids)) = self.tabs_as_workspace() else {
+            return;
+        };
         self.prompt(
             PendingPrompt::new("Save workspace", move |name, this, _, cx| {
                 let mut items = this.visible_workspaces().to_vec();
@@ -284,10 +314,7 @@ impl AppState {
                 items.push(SavedWorkspace {
                     id,
                     name,
-                    tabs: tabs.clone(),
-                    active_tab,
-                    split_ratio,
-                    split_row_ratio,
+                    ..workspace.clone()
                 });
                 this.persist_workspaces(items, cx);
             })
@@ -296,6 +323,55 @@ impl AppState {
             .confirm_label("Save workspace"),
             cx,
         );
+    }
+
+    /// Remembers the open tabs and their text for the next start, which
+    /// follows at once.
+    pub fn keep_tabs_for_restart(&self) {
+        let Some(account_id) = self.active_account.as_ref().map(|a| a.id.clone()) else {
+            return;
+        };
+        let Some((mut workspace, tab_ids)) = self.tabs_as_workspace() else {
+            return;
+        };
+        workspace.id = RESTART_ID.into();
+        workspace.name = "your tabs".into();
+        if crate::prefs::terminal_settings().keep_text {
+            for (index, tab) in tab_ids.iter().enumerate() {
+                if let Some(text) = crate::terminal::keep::text_of(tab) {
+                    crate::terminal::keep::write(RESTART_ID, index, &text);
+                }
+            }
+        }
+        let places = tab_ids
+            .iter()
+            .map(|tab| self.workspace_tabs.get(tab).cloned())
+            .collect();
+        crate::kv::set_json(
+            RESTART_KEY,
+            &RestartTabs {
+                account_id,
+                at: crate::util::now_ms(),
+                workspace,
+                places,
+            },
+        );
+    }
+
+    /// Opens the tabs [`keep_tabs_for_restart`](Self::keep_tabs_for_restart)
+    /// remembered.
+    pub fn reopen_tabs_after_restart(&mut self, cx: &mut Context<Self>) {
+        let Some(kept) = crate::kv::get_json::<RestartTabs>(RESTART_KEY) else {
+            return;
+        };
+        crate::kv::remove(RESTART_KEY);
+        let age = crate::util::now_ms() - kept.at;
+        let same_account = self.active_account.as_ref().map(|a| &a.id) == Some(&kept.account_id);
+        if same_account && (0..RESTART_MAX_AGE_MS).contains(&age) {
+            self.open_tabs_of(kept.workspace, kept.places, cx);
+        } else {
+            crate::terminal::keep::forget(RESTART_ID);
+        }
     }
 
     pub fn rename_workspace(&mut self, workspace: SavedWorkspace, cx: &mut Context<Self>) {
@@ -351,23 +427,22 @@ impl AppState {
         );
     }
 
-    pub fn open_workspace(
+    pub fn open_workspace(&mut self, workspace: SavedWorkspace, cx: &mut Context<Self>) {
+        let places = (0..workspace.tabs.len())
+            .map(|index| Some((workspace.id.clone(), index)))
+            .collect();
+        self.open_tabs_of(workspace, places, cx);
+    }
+
+    /// Opens every tab of `workspace`, with its text from last time. `places`
+    /// is where the text of each is kept from now on.
+    fn open_tabs_of(
         &mut self,
         workspace: SavedWorkspace,
-        window: &mut gpui::Window,
+        places: Vec<Option<Place>>,
         cx: &mut Context<Self>,
     ) {
         if self.workspaces.busy || self.active_account.is_none() {
-            return;
-        }
-        let missing = workspace
-            .tabs
-            .iter()
-            .any(|tab| !tab.local && !self.hosts.iter().any(|h| h.id == tab.host_id));
-        if missing {
-            self.workspaces.error =
-                Some("This workspace includes deleted hosts. Restore those hosts or save a new workspace.".into());
-            self.navigate(crate::pages::NavPage::Home, window, cx);
             return;
         }
         self.workspaces.busy = true;
@@ -375,18 +450,20 @@ impl AppState {
         let account_id = self.active_account.as_ref().map(|a| a.id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let mut ids: Vec<String> = Vec::new();
-            let mut failed = false;
+            let mut ids: Vec<Option<String>> = Vec::new();
             for (index, tab) in workspace.tabs.iter().enumerate() {
                 let text = if crate::prefs::terminal_settings().keep_text {
                     let id = workspace.id.clone();
-                    cx.background_executor().spawn(async move { crate::terminal::keep::read(&id, index) })
+                    cx.background_executor()
+                        .spawn(async move { crate::terminal::keep::read(&id, index) })
                         .await
                 } else {
                     None
                 };
                 let still = this
-                    .update(cx, |this, _| this.active_account.as_ref().map(|a| a.id.clone()) == account_id)
+                    .update(cx, |this, _| {
+                        this.active_account.as_ref().map(|a| a.id.clone()) == account_id
+                    })
                     .unwrap_or(false);
                 if !still {
                     let _ = this.update(cx, |this, cx| {
@@ -396,44 +473,38 @@ impl AppState {
                     return;
                 }
                 let id = if tab.local {
-                    this.update(cx, |this, cx| Some(this.open_local_with_text(text, cx))).ok().flatten()
-                } else {
-                    let host = this
-                        .update(cx, |this, _| this.hosts.iter().find(|h| h.id == tab.host_id).cloned())
+                    this.update(cx, |this, cx| this.open_local_with_text(text, cx))
                         .ok()
-                        .flatten();
-                    match host {
-                        Some(host) => match this.update(cx, |this, cx| this.connect_with_text(host, text, cx)) {
-                            Ok(task) => task.await,
-                            Err(_) => None,
-                        },
-                        None => None,
+                } else {
+                    let connecting = this.update(cx, |this, cx| {
+                        let host = this.hosts.iter().find(|h| h.id == tab.host_id).cloned()?;
+                        Some(this.connect_with_text(host, text, cx))
+                    });
+                    match connecting {
+                        Ok(Some(connecting)) => connecting.await,
+                        _ => None,
                     }
                 };
-                match id {
-                    Some(id) => {
-                        let place = (workspace.id.clone(), index);
-                        let _ = this.update(cx, |this, cx| {
-                            // Opened twice: the newest one is remembered.
-                            this.workspace_tabs.retain(|_, p| *p != place);
-                            this.workspace_tabs.insert(id.clone(), place);
-                            this.start_keeping_text(cx);
-                        });
-                        ids.push(id)
-                    }
-                    None => {
-                        failed = true;
-                        break;
-                    }
+                let place = places.get(index).cloned().flatten();
+                if let (Some(id), Some(place)) = (&id, place) {
+                    let _ = this.update(cx, |this, cx| {
+                        // Opened twice: the newest one is remembered.
+                        this.workspace_tabs.retain(|_, p| *p != place);
+                        this.workspace_tabs.insert(id.clone(), place);
+                        this.start_keeping_text(cx);
+                    });
                 }
+                ids.push(id);
+            }
+            if workspace.id == RESTART_ID {
+                crate::terminal::keep::forget(RESTART_ID);
             }
             let _ = this.update(cx, |this, cx| {
                 this.workspaces.busy = false;
-                if failed {
-                    this.workspaces.error = Some(
-                        "Workspace opening stopped because a session failed or was cancelled. Opened tabs have been kept."
-                            .into(),
-                    );
+                let skipped = ids.iter().filter(|id| id.is_none()).count();
+                if skipped == ids.len() {
+                    this.workspaces.error =
+                        Some("Nothing could be opened. The hosts may have been deleted.".into());
                     cx.notify();
                     return;
                 }
@@ -456,7 +527,7 @@ impl AppState {
                     }
                 }
                 for tab in this.tabs.iter_mut() {
-                    if let Some(index) = ids.iter().position(|id| id == &tab.id) {
+                    if let Some(index) = ids.iter().position(|id| id.as_ref() == Some(&tab.id)) {
                         tab.split_group = keys[index].and_then(|k| groups.get(&k).copied());
                     }
                 }
@@ -465,9 +536,17 @@ impl AppState {
                 this.split_ratio = workspace.split_ratio as f32;
                 this.split_row_ratio =
                     workspace.split_row_ratio.unwrap_or(0.5).clamp(0.2, 0.8) as f32;
-                this.active_tab_id = ids.get(workspace.active_tab as usize).cloned();
+                this.active_tab_id = ids
+                    .get(workspace.active_tab as usize)
+                    .cloned()
+                    .flatten()
+                    .or_else(|| ids.iter().flatten().next().cloned());
                 this.viewing_terminal = true;
-                this.status_message = format!("Opened workspace: {}", workspace.name).into();
+                this.status_message = match skipped {
+                    0 => format!("Opened {}", workspace.name),
+                    n => format!("Opened {}, without {n} that couldn't be", workspace.name),
+                }
+                .into();
                 this.after_view_change(cx);
                 this.after_tabs_changed(cx);
                 cx.notify();

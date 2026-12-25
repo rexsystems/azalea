@@ -404,6 +404,7 @@ impl AppState {
         state.install_listeners(cx);
         state.start_probe_timer(cx);
         state.check_update_at_start(cx);
+        state.reopen_tabs_after_restart(cx);
         // App.tsx pushes the AI prefs to the voice worker on mount.
         crate::ai::sync_voice_config(cx);
         state

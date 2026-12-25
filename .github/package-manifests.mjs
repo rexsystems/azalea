@@ -30,6 +30,8 @@ function wingetInstaller(arch, asset) {
   InstallerSha256: ${asset.sha256.toUpperCase()}`;
 }
 
+/** The product code is the installer's uninstall key, which Tauri names after
+ * the product. */
 export function winget(app, version, date, assets) {
   const installers = Object.entries(app.windows).map(([arch, match]) =>
     wingetInstaller(arch, pickAsset(assets, match)),
@@ -52,6 +54,7 @@ InstallModes:
 - interactive
 - silent
 UpgradeBehavior: install
+ProductCode: ${app.name}
 ReleaseDate: ${date}
 Installers:
 ${installers.join("\n")}
@@ -65,10 +68,11 @@ PublisherSupportUrl: https://github.com/${app.repo}/issues
 PackageName: ${app.name}
 PackageUrl: ${app.homepage}
 License: ${app.license}
-LicenseUrl: https://github.com/${app.repo}/blob/HEAD/LICENSE
+LicenseUrl: https://github.com/${app.repo}/blob/v${version}/LICENSE
 ShortDescription: ${app.description}
 Tags:
 ${app.tags.map((tag) => `- ${tag}`).join("\n")}
+ReleaseNotesUrl: https://github.com/${app.repo}/releases/tag/v${version}
 ManifestType: defaultLocale
 ManifestVersion: ${schema}
 `,

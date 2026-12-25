@@ -395,7 +395,7 @@ impl AppState {
             }
             PaletteAction::Workspace(id) => {
                 if let Some(w) = self.workspaces.items.iter().find(|w| w.id == id).cloned() {
-                    self.open_workspace(w, window, cx);
+                    self.open_workspace(w, cx);
                 }
             }
             PaletteAction::Key(_) => self.navigate(NavPage::Keys, window, cx),

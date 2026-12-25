@@ -362,8 +362,8 @@ pub fn workspaces_section(state: &AppState, cx: &mut Context<AppState>) -> AnyEl
                                 ev.position,
                                 vec![
                                     MenuSection(vec![
-                                        item("open", "Open", IconName::Play, move |this, w, cx| {
-                                            this.open_workspace(a.clone(), w, cx)
+                                        item("open", "Open", IconName::Play, move |this, _, cx| {
+                                            this.open_workspace(a.clone(), cx)
                                         })
                                         .disabled(busy),
                                         item(
@@ -413,8 +413,8 @@ pub fn workspaces_section(state: &AppState, cx: &mut Context<AppState>) -> AnyEl
                             .sm()
                             .disabled(busy)
                             .label("Open")
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.open_workspace(w1.clone(), w, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_workspace(w1.clone(), cx)
                             })),
                     )
                     .child(

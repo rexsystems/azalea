@@ -37,9 +37,12 @@ pub struct UpdateToast {
 fn open_sessions_message(count: usize) -> Option<String> {
     match count {
         0 => None,
-        1 => Some("Azalea restarts to update, which closes the open terminal.".into()),
+        1 => Some(
+            "Azalea restarts to update. The open terminal comes back with its text, but what runs in it stops."
+                .into(),
+        ),
         n => Some(format!(
-            "Azalea restarts to update, which closes the {n} open terminals."
+            "Azalea restarts to update. The {n} open terminals come back with their text, but what runs in them stops."
         )),
     }
 }
@@ -125,8 +128,15 @@ impl AppState {
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
-            // On success the app restarts into the new version.
-            let result = bridge::run(updater::download_and_install(update, progress)).await;
+            let mut result = bridge::run(updater::download_and_install(update, progress)).await;
+            if result.is_ok() {
+                // The tabs and their text come back in the new version.
+                let _ = this.update(cx, |this, _| this.keep_tabs_for_restart());
+                result = cx.update(|cx| {
+                    crate::app::before_quit(cx);
+                    updater::relaunch()
+                });
+            }
             let _ = this.update(cx, |this, cx| {
                 if let (Err(err), Some(toast)) = (result, &mut this.update_toast) {
                     let message = if err == updater::NETWORK_ERROR {

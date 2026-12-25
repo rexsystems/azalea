@@ -9,6 +9,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - When a host can't be reached, its tab says why in plain words and offers what helps: try again, sign in another way, wake the machine, allow old algorithms, or edit the host. It used to be one dialog for all tabs.
 - Old routers and servers that speak only outdated SSH can be allowed one by one (Advanced in the host). Servers limited to NIST curves work without that.
 - After a dropped connection the first try to reconnect comes at once.
+- After an update your tabs come back, split views and text included.
 
 ### Fixed
 

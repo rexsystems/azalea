@@ -370,16 +370,15 @@ async fn download(update: &PendingUpdate, progress: &Progress) -> Result<Vec<u8>
     Ok(bytes)
 }
 
-/// installUpdate: downloadAndInstall, then relaunch. On success the app
-/// exits, so this only returns with an error.
+/// Downloads the update and installs it (on Windows: starts its installer).
+/// The new version runs after [`relaunch`].
 pub async fn download_and_install(
     update: PendingUpdate,
     progress: Arc<Progress>,
 ) -> Result<(), String> {
     let bytes = download(&update, &progress).await?;
     verify(&bytes, &update.signature, &update.version)?;
-    install(&bytes, &update.version)?;
-    relaunch()
+    install(&bytes, &update.version)
 }
 
 /// `azalea --install-update <package> <signature file> <version>`: the
@@ -465,13 +464,14 @@ fn install(bytes: &[u8], version: &str) -> Result<(), String> {
             result as isize
         ));
     }
-    // The installer closes and restarts the app itself.
-    std::process::exit(0);
+    Ok(())
 }
 
+/// Leaves the stage to the new version; returns only when that failed.
 #[cfg(target_os = "windows")]
-fn relaunch() -> Result<(), String> {
-    Ok(())
+pub fn relaunch() -> Result<(), String> {
+    // The installer waits for the app to close and starts it again.
+    std::process::exit(0);
 }
 
 // ------------------------------------------------------------------ Linux
@@ -800,8 +800,9 @@ fn install_error(stderr: &[u8]) -> String {
     }
 }
 
+/// Leaves the stage to the new version; returns only when that failed.
 #[cfg(target_os = "linux")]
-fn relaunch() -> Result<(), String> {
+pub fn relaunch() -> Result<(), String> {
     let exe = appimage_path()
         .or_else(|| std::env::current_exe().ok())
         .ok_or("Could not find the app to restart")?;
@@ -890,8 +891,9 @@ fn install(bytes: &[u8], version: &str) -> Result<(), String> {
     }
 }
 
+/// Leaves the stage to the new version; returns only when that failed.
 #[cfg(target_os = "macos")]
-fn relaunch() -> Result<(), String> {
+pub fn relaunch() -> Result<(), String> {
     let bundle = app_bundle()?;
     std::process::Command::new("open")
         .arg("-n")
@@ -907,7 +909,7 @@ fn install(_bytes: &[u8], _version: &str) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-fn relaunch() -> Result<(), String> {
+pub fn relaunch() -> Result<(), String> {
     Ok(())
 }
 
