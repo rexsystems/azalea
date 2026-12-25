@@ -90,6 +90,15 @@ sudo dnf install azalea
 
 New versions then come with `apt upgrade` and `dnf upgrade`.
 
+## Install on macOS
+
+```bash
+brew tap rexsystems/azalea https://github.com/rexsystems/azalea
+brew install --cask rexsystems/azalea/azalea
+```
+
+Azalea is not notarized by Apple. If macOS blocks the first start, open System Settings → Privacy & Security and click **Open Anyway**.
+
 Everything else is on the [releases page](https://github.com/rexsystems/azalea/releases/latest).
 
 ## Development
