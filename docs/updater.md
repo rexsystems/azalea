@@ -210,8 +210,12 @@ in them. How to add them is in the [README](../README.md#install-on-linux).
 
 ## Package managers
 
+Homebrew needs no work: this repository is the tap. `release.yml` calls
+`homebrew.yml` after a stable release, which writes `Casks/azalea.rb`, installs
+it on a Mac runner and pushes it. Actions → **Homebrew** does the same by hand.
+
 Each stable release run has a `package-manifests` artifact with ready files for
-winget, Homebrew and the AUR. To write them for any release:
+winget and the AUR. To write them for any release:
 
 ```bash
 node .github/package-manifests.mjs v0.3.0-build.4 package-manifests
@@ -220,8 +224,6 @@ node .github/package-manifests.mjs v0.3.0-build.4 package-manifests
 - winget: copy `winget/` to `manifests/r/RexSystems/Azalea/<version>/` in a fork of
   [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) and open a
   pull request. Check it first with `winget validate --manifest winget`.
-- Homebrew: put `homebrew/Casks/azalea.rb` in a `rexsystems/homebrew-tap`
-  repository. People install with `brew install --cask rexsystems/tap/azalea`.
 - AUR: push `aur/` to `ssh://aur@aur.archlinux.org/azalea-bin.git`.
 
 ## In the app

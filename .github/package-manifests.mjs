@@ -34,7 +34,7 @@ export function winget(app, version, date, assets) {
   const installers = Object.entries(app.windows).map(([arch, match]) =>
     wingetInstaller(arch, pickAsset(assets, match)),
   );
-  const schema = "1.10.0";
+  const schema = "1.28.0";
   const head = (kind) =>
     `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${kind}.${schema}.schema.json
 
@@ -95,11 +95,16 @@ export function cask(app, version, assets) {
   homepage "${app.homepage}"
 
   auto_updates true
-  depends_on macos: ">= :big_sur"
+  depends_on macos: :big_sur
 
   app "${app.name}.app"
 
   zap trash: "~/Library/Application Support/${app.identifier}"
+
+  caveats <<~EOS
+    ${app.name} is not notarized by Apple. If macOS blocks the first start, open
+    System Settings, Privacy & Security, and click Open Anyway.
+  EOS
 end
 `;
 }

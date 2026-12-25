@@ -31,6 +31,8 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+      - "Casks/**"
+      - ".github/workflows/homebrew.yml"
       - "services/**"
       - "apps/azalea-server-web/**"
   workflow_dispatch:
@@ -786,7 +788,15 @@ jobs:
       tag: ${{ needs.version.outputs.tag }}
     secrets: inherit
 
-  # winget, Homebrew and AUR files for this release, to submit by hand (see
+  # The Homebrew cask in Casks/ moves to this build once it installs on a Mac.
+  homebrew:
+    needs: [version, publish]
+    if: ${{ !inputs.dry_run && needs.version.outputs.channel == 'stable' }}
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+
+  # winget and AUR files for this release, to submit by hand (see
   # docs/updater.md).
   package-manifests:
     needs: [version, publish]

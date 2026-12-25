@@ -1,0 +1,106 @@
+name: Homebrew
+
+# Puts a stable release in the Homebrew tap, which is this repository: the cask
+# is Casks/azalea.rb. release.yml calls this right after it publishes a stable
+# release. The cask is installed on a real Mac first and only pushed when that
+# works. Run it by hand to publish the latest stable release again, or tick
+# dry_run to stop after the test install.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (empty: the latest stable release)"
+        type: string
+        default: ""
+      dry_run:
+        description: "Test the cask, but don't push it"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+# Not release.yml's group: this runs inside a release and would wait for itself.
+concurrency:
+  group: homebrew
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  HOMEBREW_NO_ANALYTICS: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  cask:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: master
+
+      - name: Write the cask
+        id: cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --json tagName --jq .tagName)
+          fi
+          if [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" != false ]; then
+            echo "::error::$TAG is a nightly; the tap only carries stable releases"
+            exit 1
+          fi
+          node .github/package-manifests.mjs "$TAG" "$RUNNER_TEMP/manifests"
+          mkdir -p Casks
+          cp "$RUNNER_TEMP/manifests/homebrew/Casks/azalea.rb" Casks/azalea.rb
+          cat Casks/azalea.rb
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Install it on this Mac
+        run: |
+          brew update --quiet
+          brew tap-new --no-git azalea/check
+          TAP="$(brew --repository)/Library/Taps/azalea/homebrew-check"
+          mkdir -p "$TAP/Casks"
+          cp Casks/azalea.rb "$TAP/Casks/"
+          brew style "$TAP/Casks/azalea.rb" || echo "::warning::brew style has remarks on the cask"
+          brew install --cask azalea/check/azalea
+          WANT=$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/azalea.rb)
+          HAVE=$(defaults read /Applications/Azalea.app/Contents/Info CFBundleShortVersionString)
+          echo "Installed Azalea $HAVE, cask $WANT"
+          case "$WANT" in "$HAVE"*) ;; *) echo "::error::The app is $HAVE"; exit 1 ;; esac
+          brew uninstall --cask azalea
+          brew untap azalea/check
+
+      - name: Push the cask
+        if: ${{ !inputs.dry_run }}
+        env:
+          TAG: ${{ steps.cask.outputs.tag }}
+        run: |
+          git add Casks/azalea.rb
+          if git diff --cached --quiet; then
+            echo "The cask already has $TAG"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Homebrew: Azalea $TAG"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:master; then exit 0; fi
+            git pull --rebase origin master
+          done
+          echo "::error::Could not push the cask"
+          exit 1
+
+      - name: Install it the way people do
+        if: ${{ !inputs.dry_run }}
+        run: |
+          brew tap rexsystems/azalea https://github.com/rexsystems/azalea
+          brew install --cask rexsystems/azalea/azalea
+          test -x /Applications/Azalea.app/Contents/MacOS/azalea || ls /Applications/Azalea.app/Contents/MacOS
