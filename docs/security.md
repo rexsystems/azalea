@@ -52,8 +52,9 @@ We assume the attacker can:
   accounts, rolled back to older versions, or replayed across accounts.
 - **Own the remote SSH server the user connects to.** They can show arbitrary
   text in the terminal (do not paste that blindly). We pin modern SSH KEX /
-  cipher / MAC lists and drop HMAC-SHA1 by default (opt out with
-  `AZALEA_ALLOW_LEGACY_SSH=1`). SFTP downloads stay under `$HOME`; uploads
+  cipher / MAC lists and leave out SHA-1 key exchange, CBC and HMAC-SHA1.
+  "Allow old algorithms" in a host adds them for that host only
+  (`AZALEA_ALLOW_LEGACY_SSH=1` for all). SFTP downloads stay under `$HOME`; uploads
   reject reads from `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`,
   `~/.docker`, and `~/.password-store`. Terminal hyperlinks (OSC 8) accept
   only `https://`, `mailto:`, or `http://www.`.

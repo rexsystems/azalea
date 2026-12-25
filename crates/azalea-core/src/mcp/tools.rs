@@ -963,9 +963,7 @@ fn update_host(db: &SharedDatabase, args: &Value) -> Result<String, ToolError> {
             host.group_id = Some(group_id.to_string());
         }
     }
-    let has_password = crate::keys::get_host_password(&host.id)
-        .map(|p| p.is_some())
-        .unwrap_or(false);
+    let has_password = crate::commands::hosts::has_saved_password(&host.id);
     let has_key = host.key_id.is_some();
     host.auth_type = match host.auth_type.as_str() {
         "key" if has_key => "key",

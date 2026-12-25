@@ -282,6 +282,13 @@ impl AppState {
         if !self.probes_active() || self.probe_state.running || !crate::app::window_visible(cx) {
             return;
         }
+        // Servers with an open session answer already; don't knock on those.
+        let live: std::collections::HashSet<String> = self
+            .tabs
+            .iter()
+            .filter(|t| t.status == crate::app::TabStatus::Connected)
+            .map(|t| t.host_id.clone())
+            .collect();
         let ids: Vec<String> = self.hosts.iter().map(|h| h.id.clone()).collect();
         let key = ids.join(",");
         if key.is_empty() {
@@ -299,9 +306,10 @@ impl AppState {
         self.probe_state.last_ids = key;
         self.probe_state.last_run = Some(Instant::now());
         let core = crate::bridge::core(cx);
+        let ask: Vec<String> = ids.into_iter().filter(|id| !live.contains(id)).collect();
         cx.spawn(async move |this, cx| {
             let results =
-                crate::bridge::run(async move { crate::api::probe_hosts(&core, ids).await }).await;
+                crate::bridge::run(async move { crate::api::probe_hosts(&core, ask).await }).await;
             let _ = this.update(cx, |this, cx| {
                 this.probe_state.running = false;
                 if let Ok(results) = results {
@@ -317,6 +325,14 @@ impl AppState {
                                 },
                             )
                         })
+                        .chain(live.into_iter().map(|host_id| {
+                            let probe = HostProbe {
+                                online: true,
+                                latency_ms: None,
+                                via_jump: false,
+                            };
+                            (host_id, probe)
+                        }))
                         .collect();
                     cx.notify();
                 }

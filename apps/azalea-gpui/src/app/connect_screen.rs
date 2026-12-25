@@ -28,14 +28,12 @@ enum StepState {
     Pending,
     Active,
     Done,
-    Failed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
     Connecting,
     Connected,
-    Error,
 }
 
 struct Step {
@@ -45,11 +43,12 @@ struct Step {
     state: StepState,
 }
 
-const STEP_MS: u64 = 260;
-const ENTER_MS: f32 = 320.;
-const EXIT_HOLD_MS: u64 = 320;
-const EXIT_MS: f32 = 360.;
-const FILL_MS: f32 = 520.;
+// Short enough that a fast server is never held up by its own screen.
+const STEP_MS: u64 = 70;
+const ENTER_MS: f32 = 160.;
+const EXIT_HOLD_MS: u64 = 90;
+const EXIT_MS: f32 = 160.;
+const FILL_MS: f32 = 200.;
 const NODE: f32 = 2.75; // --connect-node-size, rem
 
 fn build_steps(logs: &[String], status: Status) -> Vec<Step> {
@@ -74,44 +73,30 @@ fn build_steps(logs: &[String], status: Status) -> Vec<Step> {
     let joined = logs.join("\n").to_lowercase();
     let has = |n: &str| joined.contains(n);
     let tcp = has("tcp connection established") || has("authenticating");
-    let auth_started = has("authenticating");
     let auth_ok = has("authentication successful") || has("opening shell") || has("shell ready");
-    let shell_started = has("opening shell") || has("shell ready");
     let shell_ok = has("shell ready");
-    let failed = status == Status::Error;
-    let mark = |done: bool, active_when: bool, fail_here: bool| {
+    let mark = |done: bool, active_when: bool| {
         if done {
             StepState::Done
-        } else if failed && fail_here {
-            StepState::Failed
-        } else if active_when && !failed {
+        } else if active_when {
             StepState::Active
         } else {
             StepState::Pending
         }
     };
     vec![
-        mk(
-            "Reach",
-            "TCP open",
-            IconName::Network,
-            mark(tcp, true, !tcp),
-        ),
+        mk("Reach", "TCP open", IconName::Network, mark(tcp, true)),
         mk(
             "Auth",
             "Credentials",
             IconName::KeyRound,
-            mark(auth_ok, auth_started || tcp, auth_started && !auth_ok),
+            mark(auth_ok, tcp),
         ),
         mk(
             "Shell",
             "Session",
             IconName::SquareTerminal,
-            mark(
-                shell_ok,
-                shell_started || auth_ok,
-                shell_started && !shell_ok,
-            ),
+            mark(shell_ok, auth_ok),
         ),
     ]
 }
@@ -150,7 +135,6 @@ impl AppState {
     ) -> Option<AnyElement> {
         let tab = self.tabs.iter().find(|t| t.id == id)?.clone();
         let status = match tab.status {
-            TabStatus::Error => Status::Error,
             TabStatus::Connected => Status::Connected,
             _ if tab.had_connected => Status::Connected,
             _ => Status::Connecting,
@@ -171,10 +155,6 @@ impl AppState {
         let steps = build_steps(&tab.logs, status);
         let target_done = match status {
             Status::Connected => steps.len(),
-            Status::Error => steps
-                .iter()
-                .position(|s| s.state == StepState::Failed)
-                .unwrap_or_else(|| steps.iter().filter(|s| s.state == StepState::Done).count()),
             Status::Connecting => steps.iter().filter(|s| s.state == StepState::Done).count(),
         };
 
@@ -237,22 +217,11 @@ impl AppState {
             window.request_animation_frame();
         }
 
-        let visual: Vec<StepState> = steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                if status == Status::Error && s.state == StepState::Failed && i == target_done {
-                    StepState::Failed
-                } else if i < shown_done {
-                    StepState::Done
-                } else if i == shown_done
-                    && shown_done < steps.len()
-                    && !(status == Status::Error && i == target_done)
-                {
-                    StepState::Active
-                } else {
-                    StepState::Pending
-                }
+        let visual: Vec<StepState> = (0..steps.len())
+            .map(|i| match i.cmp(&shown_done) {
+                std::cmp::Ordering::Less => StepState::Done,
+                std::cmp::Ordering::Equal => StepState::Active,
+                std::cmp::Ordering::Greater => StepState::Pending,
             })
             .collect();
 
@@ -262,9 +231,7 @@ impl AppState {
             .iter()
             .position(|s| *s == StepState::Active)
             .map(|i| steps[i].label);
-        let headline = if status == Status::Error {
-            "Could not connect"
-        } else if status == Status::Connected && all_done {
+        let headline = if status == Status::Connected && all_done {
             "Connected"
         } else {
             match active_label {
@@ -274,19 +241,12 @@ impl AppState {
                 _ => "Connecting",
             }
         };
-        let headline_tone = if status == Status::Error {
-            t.danger
-        } else if status == Status::Connected && all_done {
+        let headline_tone = if status == Status::Connected && all_done {
             t.text
         } else {
             t.text_secondary
         };
-        let headline_text: SharedString = if status == Status::Error {
-            tab.error
-                .clone()
-                .unwrap_or_else(|| headline.to_string())
-                .into()
-        } else if status == Status::Connected && all_done {
+        let headline_text: SharedString = if status == Status::Connected && all_done {
             headline.into()
         } else {
             format!("{headline}…").into()
@@ -303,7 +263,6 @@ impl AppState {
             .and_then(|h| h.os_id.clone());
 
         let green = css("#86efac");
-        let red = css("#fca5a5");
         let n = steps.len();
 
         // Columns with their nodes and labels.
@@ -321,13 +280,6 @@ impl AppState {
                             .size(18.)
                             .stroke(2.75)
                             .into_any_element(),
-                    ),
-                    StepState::Failed => (
-                        gpui::transparent_black(),
-                        css("rgba(248, 113, 113, 0.2)"),
-                        css("#f87171"),
-                        vec![base],
-                        icon(IconName::X).size(18.).stroke(2.75).into_any_element(),
                     ),
                     StepState::Active => {
                         let mut halo = t.accent;
@@ -355,7 +307,6 @@ impl AppState {
             let label_color = match state {
                 StepState::Active => t.text,
                 StepState::Done => green,
-                StepState::Failed => red,
                 StepState::Pending => t.text_muted,
             };
             let desc_color = match state {
@@ -462,12 +413,7 @@ impl AppState {
         // Session log.
         let live = status == Status::Connecting || (status == Status::Connected && !all_done);
         let visible_logs: Vec<String> = tab.logs.iter().rev().take(8).rev().cloned().collect();
-        let log_body: AnyElement = if status == Status::Error && tab.error.is_some() {
-            div()
-                .text_color(red)
-                .child(tab.error.clone().unwrap_or_default())
-                .into_any_element()
-        } else if status == Status::Connected && all_done {
+        let log_body: AnyElement = if status == Status::Connected && all_done {
             div()
                 .text_color(t.text)
                 .child("Shell ready")
@@ -498,6 +444,7 @@ impl AppState {
             c.a *= 0.04;
             c
         };
+        let cancel_id = tab.id.clone();
         let screen_opacity = entered * (1. - exiting.unwrap_or(0.));
         let stage_opacity = if exiting.is_some() {
             1. - exiting.unwrap_or(0.)
@@ -634,6 +581,23 @@ impl AppState {
                                         .text_color(t.text_secondary)
                                         .child(log_body),
                                 ),
+                        )
+                        .child(
+                            div()
+                                .id("connect-cancel")
+                                .mt(r(1.))
+                                .rounded_lg_tw()
+                                .px(r(0.875))
+                                .py(r(0.5))
+                                .text_sm_tw()
+                                .text_color(t.text_muted)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.bg_card_hover).text_color(t.text))
+                                .when(status == Status::Connected, |d| d.invisible())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_tab(cancel_id.clone(), cx)
+                                }))
+                                .child("Cancel"),
                         ),
                 )
                 .into_any_element(),
@@ -675,14 +639,10 @@ impl AppState {
         }
         let (title, detail) = match info.phase {
             ReconnectPhase::Disconnected => (
-                "Disconnected",
-                "Session dropped. Waiting before the next check…",
+                "Connection lost",
+                "Azalea keeps trying until the server is back.",
             ),
-            ReconnectPhase::Checking => (
-                "Checking if host is up…",
-                "Probing reachability before reconnecting.",
-            ),
-            ReconnectPhase::Reconnecting => ("Reconnecting…", "Opening a new SSH session."),
+            ReconnectPhase::Reconnecting => ("Reconnecting…", "Opening a new session."),
         };
         let remaining_ms = (info.next_retry_at - crate::util::now_ms()).max(0);
         let remaining_sec = (remaining_ms as f64 / 1000.).ceil() as i64;

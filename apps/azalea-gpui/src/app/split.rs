@@ -13,7 +13,7 @@ use crate::app::keys::{
     ZoomPane,
 };
 use crate::app::sessions::{DEFAULT_COLS, DEFAULT_ROWS};
-use crate::app::{AppState, TabSession, TabStatus};
+use crate::app::{AppState, TabSession};
 use crate::bridge;
 use crate::ui::select_host::{select_host_dialog, OpenSessionOption, SelectHostProps};
 
@@ -493,18 +493,8 @@ impl AppState {
                     this.tabs.insert(
                         at,
                         TabSession {
-                            id: session_id.clone(),
-                            host_id: target.id.clone(),
-                            title: target.name.clone(),
-                            hostname: target.hostname.clone(),
-                            port: target.port,
-                            username: target.username.clone(),
-                            status: TabStatus::Connecting,
-                            error: None,
-                            logs: vec!["Starting session...".into()],
-                            had_connected: false,
                             split_group: Some(group),
-                            popped_out: false,
+                            ..TabSession::connecting(&session_id, &target)
                         },
                     );
                     this.split_zoomed = None;
@@ -538,12 +528,7 @@ impl AppState {
             .await;
             if let Err(err) = started {
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == session_id) {
-                        tab.status = TabStatus::Error;
-                        tab.error = Some(err.clone());
-                        tab.logs = vec![format!("Failed to start session: {err}")];
-                    }
-                    this.set_status(format!("Split failed: {err}"), cx);
+                    this.session_failed(&session_id, err, None, cx)
                 });
             }
         })
@@ -615,13 +600,26 @@ impl AppState {
     /// Hosts with no key or password yet are skipped (one question per host
     /// would be a pile of dialogs); open those on their own.
     pub fn open_hosts_in_grid(&mut self, hosts: Vec<Host>, cx: &mut Context<Self>) {
-        let (ready, need_key): (Vec<Host>, Vec<Host>) =
-            hosts.into_iter().partition(|h| !Self::host_needs_key(h));
+        cx.spawn(async move |this, cx| {
+            let (mut ready, mut need_key) = (Vec::new(), 0);
+            for host in hosts {
+                if Self::host_needs_key(host.clone()).await {
+                    need_key += 1;
+                } else {
+                    ready.push(host);
+                }
+            }
+            let _ = this.update(cx, |this, cx| this.open_ready_in_grid(ready, need_key, cx));
+        })
+        .detach();
+    }
+
+    fn open_ready_in_grid(&mut self, ready: Vec<Host>, need_key: usize, cx: &mut Context<Self>) {
         let extra = ready.len().saturating_sub(MAX_SPLIT_PANES);
         let ready: Vec<Host> = ready.into_iter().take(MAX_SPLIT_PANES).collect();
         let mut notes = Vec::new();
-        if !need_key.is_empty() {
-            notes.push(format!("{} need a key or password first", need_key.len()));
+        if need_key > 0 {
+            notes.push(format!("{need_key} need a key or password first"));
         }
         if extra > 0 {
             notes.push(format!("{extra} over the {MAX_SPLIT_PANES}-pane limit"));
@@ -664,18 +662,8 @@ impl AppState {
                         this.tabs.insert(
                             at,
                             TabSession {
-                                id: sid.clone(),
-                                host_id: host.id.clone(),
-                                title: host.name.clone(),
-                                hostname: host.hostname.clone(),
-                                port: host.port,
-                                username: host.username.clone(),
-                                status: TabStatus::Connecting,
-                                error: None,
-                                logs: vec!["Starting session...".into()],
-                                had_connected: false,
                                 split_group: Some(group),
-                                popped_out: false,
+                                ..TabSession::connecting(&sid, &host)
                             },
                         );
                         this.ensure_terminal(&sid, false, cx);
@@ -717,14 +705,8 @@ impl AppState {
                     })
                     .await;
                     if let Err(err) = result {
-                        let _ = this2.update(cx, |this, cx| {
-                            if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == sid) {
-                                tab.status = TabStatus::Error;
-                                tab.error = Some(err.clone());
-                                tab.logs = vec![format!("Failed to start session: {err}")];
-                            }
-                            cx.notify();
-                        });
+                        let _ =
+                            this2.update(cx, |this, cx| this.session_failed(&sid, err, None, cx));
                     }
                 })
                 .detach();

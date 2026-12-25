@@ -170,6 +170,7 @@ impl AppState {
             || options.tmux.is_some()
             || options.telnet
             || options.forward_x11
+            || options.legacy_algorithms
             || options.record_sessions;
         let custom_jump = options.jump_host_id.is_none() && options.proxy_jump.is_some();
         HostDrawerForm {
@@ -1211,6 +1212,19 @@ impl AppState {
                             .label("Keepalive (seconds)")
                             .hint("Keeps idle connections from being dropped by routers and firewalls, and notices a dead one in about 4 intervals. Empty is 30; 0 turns it off."),
                     )
+                    .child({
+                        let v_old = view.clone();
+                        checkbox("drawer-old", "Allow old algorithms", f.options.legacy_algorithms)
+                            .description("For old routers, switches and servers that speak nothing newer (SHA-1, CBC). They are weaker, so leave it off unless the server needs it.")
+                            .on_change(move |on, _, cx| {
+                                let _ = v_old.update(cx, |this, cx| {
+                                    if let Some(f) = this.host_form.as_mut() {
+                                        f.options.legacy_algorithms = on;
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                    })
                     .child(
                         checkbox("drawer-telnet", "Telnet instead of SSH", f.options.telnet)
                             .description("For old switches, routers and console servers. Telnet is not encrypted: passwords and everything you type cross the network in the clear. Keys, jump hosts, SFTP and Mosh don't apply.")

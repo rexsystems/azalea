@@ -127,13 +127,9 @@ pub fn parse_proxy(spec: &str) -> anyhow::Result<ProxySpec> {
 
 /// Opens a TCP stream to `host:port` through the proxy.
 pub async fn connect_via(proxy: &ProxySpec, host: &str, port: u16) -> anyhow::Result<TcpStream> {
-    let mut stream = tokio::time::timeout(
-        Duration::from_secs(15),
-        TcpStream::connect((proxy.host.as_str(), proxy.port)),
-    )
-    .await
-    .map_err(|_| anyhow!("The proxy {} did not answer", proxy.display()))?
-    .with_context(|| format!("Could not reach the proxy {}", proxy.display()))?;
+    let mut stream = super::dial::dial(&proxy.host, proxy.port)
+        .await
+        .with_context(|| format!("Could not reach the proxy {}", proxy.display()))?;
     let handshake = async {
         match proxy.kind {
             ProxyKind::Socks5 => socks5(&mut stream, proxy, host, port).await,

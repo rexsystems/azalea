@@ -51,9 +51,6 @@ pub fn render_dialogs(
     if let Some(el) = render_select_key(state, window, cx) {
         out.push(el);
     }
-    if let Some(el) = render_connection_error(state, cx) {
-        out.push(el);
-    }
     if let Some(el) = render_key_mismatch(state, cx) {
         out.push(el);
     }
@@ -227,6 +224,7 @@ fn render_select_key(
     let t = cx.az().clone();
     let host = picker.host.clone();
     let focus_password = std::mem::take(&mut picker.focus_password);
+    let only_keys = picker.only_keys;
     let password = keyed_input(
         gpui::ElementId::Name(format!("sign-in-password-{}", host.id).into()),
         window,
@@ -293,7 +291,11 @@ fn render_select_key(
                     .text_sm_tw()
                     .medium()
                     .text_color(t.text_secondary)
-                    .child("Or use a key"),
+                    .child(if only_keys {
+                        "Your keys"
+                    } else {
+                        "Or use a key"
+                    }),
             )
             .child(div().max_h(crate::ui::r(16.)).flex().flex_col().child(
                 crate::ui::scroll::vscroll("select-key-scroll", list, window, cx),
@@ -350,7 +352,16 @@ fn render_select_key(
                     host.username
                 )),
         )
-        .child(password_row)
+        .when(!only_keys, |d| d.child(password_row))
+        .when(only_keys && list.is_none(), |d| {
+            d.child(
+                div()
+                    .mt_4()
+                    .text_sm_tw()
+                    .text_color(t.text_secondary)
+                    .child("You have no keys yet. Make one in Keychain, then add its public half to ~/.ssh/authorized_keys on the server."),
+            )
+        })
         .children(list)
         .child(
             div()
@@ -364,12 +375,14 @@ fn render_select_key(
                         .label("Cancel")
                         .on_click(cx.listener(|this, _, _, cx| this.resolve_key_picker(None, cx))),
                 )
-                .child(
-                    button("sign-in-connect")
-                        .primary()
-                        .label("Connect")
-                        .on_click(cx.listener(move |this, _, _, cx| use_password(this, cx))),
-                ),
+                .when(!only_keys, |d| {
+                    d.child(
+                        button("sign-in-connect")
+                            .primary()
+                            .label("Connect")
+                            .on_click(cx.listener(move |this, _, _, cx| use_password(this, cx))),
+                    )
+                }),
         );
     let weak = cx.entity().downgrade();
     Some(backdrop(
@@ -382,300 +395,9 @@ fn render_select_key(
     ))
 }
 
-fn is_auth_failure_message(message: &str) -> bool {
-    let m = message.to_lowercase();
-    m.contains("public key authentication failed")
-        || m.contains("password authentication failed")
-        || m.contains("no credentials configured")
-        || m.contains("could not load ssh key")
-}
-
-impl AppState {
-    /// dismissConnectionError
-    pub fn dismiss_connection_error(&mut self, cx: &mut Context<Self>) {
-        let err = self.connection_error.take();
-        self.wake_busy = false;
-        if let Some(err) = err {
-            if !err.session_id.is_empty() {
-                self.close_tab(err.session_id, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// retryConnection
-    pub fn retry_connection(&mut self, cx: &mut Context<Self>) {
-        let Some(err) = self.connection_error.take() else {
-            return;
-        };
-        let host = self.hosts.iter().find(|h| h.id == err.host_id).cloned();
-        self.wake_busy = false;
-        if !err.session_id.is_empty() {
-            self.close_tab(err.session_id, cx);
-        }
-        if let Some(host) = host {
-            self.connect_host(host, cx);
-        }
-        cx.notify();
-    }
-
-    /// tryPasswordAfterAuthFailure
-    pub fn try_password_after_auth_failure(&mut self, cx: &mut Context<Self>) {
-        let Some(err) = self.connection_error.clone() else {
-            return;
-        };
-        if err.host_id.is_empty() {
-            return;
-        }
-        let Some(host) = self.hosts.iter().find(|h| h.id == err.host_id).cloned() else {
-            return;
-        };
-        let mut prompt = crate::app::state::PendingPrompt::new(
-            format!("Password for {}", host.name),
-            move |password, this, _, cx| {
-                let core = crate::bridge::core(cx);
-                let res = crate::api::update_host(
-                    &core,
-                    host.id.clone(),
-                    crate::api::UpdateHostInput {
-                        password: Some(password),
-                        auth_type: Some("password".into()),
-                        ..Default::default()
-                    },
-                );
-                match res {
-                    Ok(updated) => {
-                        this.connection_error = None;
-                        this.wake_busy = false;
-                        if !err.session_id.is_empty() {
-                            this.close_tab(err.session_id.clone(), cx);
-                        }
-                        this.refresh_hosts(cx);
-                        this.connect_host(updated, cx);
-                    }
-                    Err(e) => this.set_status(crate::bridge::clean_err(e), cx),
-                }
-            },
-        );
-        prompt.message = Some(
-            "Key auth failed or no password is saved. Enter the SSH password to store it and retry. The key stays as a fallback.".into(),
-        );
-        prompt.placeholder = Some("SSH password".into());
-        prompt.confirm_label = Some("Save & connect".into());
-        prompt.password = true;
-        self.prompt(prompt, cx);
-    }
-
-    /// wakeAndRetry
-    pub fn wake_and_retry(&mut self, cx: &mut Context<Self>) {
-        let Some(err) = self.connection_error.clone() else {
-            return;
-        };
-        if self.wake_busy {
-            return;
-        }
-        let Some(host) = self.hosts.iter().find(|h| h.id == err.host_id).cloned() else {
-            return;
-        };
-        let Some(mac) = host.mac_address.clone().filter(|m| !m.is_empty()) else {
-            return;
-        };
-        self.wake_busy = true;
-        self.set_status(format!("Sending wake packet to {}…", host.name), cx);
-        let broadcast = crate::util::wol_broadcast_for_host(&host.hostname);
-        match crate::api::wake_on_lan(mac, broadcast) {
-            Err(e) => {
-                self.set_status(format!("Wake failed: {e}"), cx);
-                self.wake_busy = false;
-            }
-            Ok(()) => {
-                self.set_status(
-                    format!("Wake sent. Waiting for {} to come up…", host.name),
-                    cx,
-                );
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(4500))
-                        .await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.connection_error = None;
-                        if !err.session_id.is_empty() {
-                            this.close_tab(err.session_id.clone(), cx);
-                        }
-                        this.connect_host(host, cx);
-                        this.wake_busy = false;
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-        }
-    }
-
-    fn can_wake_failed_host(&self) -> bool {
-        let Some(err) = &self.connection_error else {
-            return false;
-        };
-        let has_mac = self
-            .hosts
-            .iter()
-            .find(|h| h.id == err.host_id)
-            .and_then(|h| h.mac_address.as_ref())
-            .is_some_and(|m| !m.is_empty());
-        has_mac && crate::util::looks_like_unreachable_error(&err.message)
-    }
-}
-
-/// `<ConnectionErrorDialog>`.
-fn render_connection_error(state: &mut AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
-    let err = state.connection_error.clone()?;
-    let open = state.viewing_terminal
-        && state.active_tab_id.as_deref() == Some(err.session_id.as_str())
-        && !state
-            .tabs
-            .iter()
-            .find(|t| t.id == err.session_id)
-            .is_some_and(|t| t.had_connected);
-    if !open {
-        return None;
-    }
-    let t = cx.az().clone();
-    let can_wake = state.can_wake_failed_host();
-    let wake_busy = state.wake_busy;
-    let mut head = div()
-        .border_b_1()
-        .border_color(t.border_subtle)
-        .px_5()
-        .py_4()
-        .child(
-            div()
-                .text_base_tw()
-                .semibold()
-                .text_color(t.danger)
-                .child("Connection failed"),
-        )
-        .child(
-            div()
-                .mt_1()
-                .text_sm_tw()
-                .medium()
-                .text_color(t.text)
-                .child(err.host_name.clone()),
-        )
-        .child(
-            div()
-                .mt_2()
-                .text_sm_tw()
-                .text_color(t.text_secondary)
-                .child(err.message.clone()),
-        );
-    if can_wake {
-        head = head.child(div().mt_3().text_sm_tw().text_color(t.text_muted).child(
-            "The machine may be offline. Send a Wake-on-LAN packet if WoL is enabled on the NIC.",
-        ));
-    }
-    let mut panel = div()
-        .id("connection-error")
-        .relative()
-        .flex()
-        .flex_col()
-        .max_h(gpui::relative(0.85))
-        .w_full()
-        .max_w(crate::ui::r(28.))
-        .rounded_xl_tw()
-        .border_1()
-        .bg(t.bg_panel)
-        .border_color(t.border)
-        .occlude()
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(head);
-    if !err.logs.is_empty() {
-        panel = panel.child(
-            div()
-                .id("connection-error-logs")
-                .min_h_0()
-                .flex_1()
-                .overflow_y_scroll()
-                .px_5()
-                .py_3()
-                .child(
-                    div()
-                        .mb_2()
-                        .text_xs_tw()
-                        .medium()
-                        .text_color(t.text_muted)
-                        .child("Log"),
-                )
-                .child(
-                    div()
-                        .rounded_lg_tw()
-                        .border_1()
-                        .border_color(t.border_subtle)
-                        .bg(t.bg_base)
-                        .p_3()
-                        .mono()
-                        .text_px(11.)
-                        .line_height(gpui::px(11. * 1.625))
-                        .text_color(t.text_secondary)
-                        .child(err.logs.join("\n")),
-                ),
-        );
-    }
-    let mut actions = div()
-        .flex()
-        .flex_wrap()
-        .justify_end()
-        .gap_2()
-        .border_t_1()
-        .border_color(t.border_subtle)
-        .px_5()
-        .py_3()
-        .child(
-            button("connection-error-close")
-                .secondary()
-                .label("Close")
-                .on_click(cx.listener(|this, _, _, cx| this.dismiss_connection_error(cx))),
-        );
-    if can_wake {
-        actions = actions.child(
-            button("connection-error-wake")
-                .secondary()
-                .disabled(wake_busy)
-                .label(if wake_busy { "Waking…" } else { "Wake up" })
-                .on_click(cx.listener(|this, _, _, cx| this.wake_and_retry(cx))),
-        );
-    }
-    if !err.host_id.is_empty() && is_auth_failure_message(&err.message) {
-        actions = actions.child(
-            button("connection-error-password")
-                .secondary()
-                .label("Try password…")
-                .on_click(cx.listener(|this, _, _, cx| this.try_password_after_auth_failure(cx))),
-        );
-    }
-    if !err.host_id.is_empty() {
-        actions = actions.child(
-            button("connection-error-retry")
-                .primary()
-                .label("Retry")
-                .on_click(cx.listener(|this, _, _, cx| this.retry_connection(cx))),
-        );
-    }
-    panel = panel.child(actions);
-    let weak = cx.entity().downgrade();
-    Some(backdrop(
-        "connection-error-backdrop",
-        0.5,
-        Some(Box::new(move |_, cx| {
-            let _ = weak.update(cx, |this, cx| this.dismiss_connection_error(cx));
-        })),
-        panel,
-    ))
-}
-
 /// The "Server key changed" confirm.
 fn render_key_mismatch(state: &mut AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
-    let m = state.key_mismatch.clone()?;
+    let m = state.key_mismatches.first()?.clone();
     let confirm = crate::ui::overlay::Confirm::new(
         "Server key changed",
         format!(
@@ -687,45 +409,24 @@ fn render_key_mismatch(state: &mut AppState, cx: &mut Context<AppState>) -> Opti
     .danger();
     let weak = cx.entity().downgrade();
     let weak2 = weak.clone();
+    let sid = m.session_id.clone();
     Some(confirm_dialog(
         &confirm,
         move |_, cx| {
             let session_id = m.session_id.clone();
             let _ = weak.update(cx, |this, cx| {
-                this.key_mismatch = None;
+                this.key_mismatches.retain(|k| k.session_id != session_id);
                 let core = crate::bridge::core(cx);
                 if let Err(e) = crate::api::trust_host_key(&core, session_id.clone()) {
                     this.set_status(e, cx);
                     return;
                 }
-                for tab in this.tabs.iter_mut() {
-                    if tab.id == session_id {
-                        tab.status = crate::app::state::TabStatus::Connecting;
-                        tab.error = None;
-                    }
-                }
-                cx.notify();
-                cx.spawn(async move |this, cx| {
-                    let res = crate::bridge::run(async move {
-                        crate::api::reconnect_ssh(
-                            &core,
-                            session_id,
-                            crate::app::sessions::DEFAULT_COLS,
-                            crate::app::sessions::DEFAULT_ROWS,
-                        )
-                        .await
-                    })
-                    .await;
-                    if let Err(e) = res {
-                        let _ = this.update(cx, |this, cx| this.set_status(e, cx));
-                    }
-                })
-                .detach();
+                this.restart_session(&session_id, cx);
             });
         },
         move |_, cx| {
             let _ = weak2.update(cx, |this, cx| {
-                this.key_mismatch = None;
+                this.key_mismatches.retain(|k| k.session_id != sid);
                 cx.notify();
             });
         },
@@ -735,11 +436,11 @@ fn render_key_mismatch(state: &mut AppState, cx: &mut Context<AppState>) -> Opti
 
 /// The "Unknown server key" confirm.
 fn render_unknown_host_key(state: &mut AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
-    let k = state.unknown_host_key.clone()?;
+    let k = state.unknown_host_keys.first()?.clone();
     let confirm = crate::ui::overlay::Confirm::new(
-        "Unknown server key",
+        format!("First time on {}", k.hostname),
         format!(
-            "{}:{} has not been seen before.\n\n{} fingerprint:\n{}\n\nOnly continue if this fingerprint matches the server. Azalea will remember it for future connections.",
+            "This is how {}:{} identifies itself:\n\n{}\n{}\n\nOn a first connection this is normal. If you know the server's fingerprint, check that it is this one. Azalea remembers it and warns you if it ever changes.",
             k.hostname, k.port, k.key_type, k.fingerprint
         ),
     )
@@ -755,7 +456,8 @@ fn render_unknown_host_key(state: &mut AppState, cx: &mut Context<AppState>) -> 
         move |_, cx| {
             answered.set(true);
             let _ = weak.update(cx, |this, cx| {
-                this.unknown_host_key = None;
+                this.unknown_host_keys
+                    .retain(|x| x.session_id != k.session_id);
                 if let Err(e) = crate::api::respond_host_key(k.session_id.clone(), true) {
                     this.set_status(e, cx);
                 }
@@ -767,7 +469,9 @@ fn render_unknown_host_key(state: &mut AppState, cx: &mut Context<AppState>) -> 
                 return;
             }
             let _ = weak2.update(cx, |this, cx| {
-                if this.unknown_host_key.take().is_some() {
+                let before = this.unknown_host_keys.len();
+                this.unknown_host_keys.retain(|x| x.session_id != sid);
+                if this.unknown_host_keys.len() != before {
                     let _ = crate::api::respond_host_key(sid.clone(), false);
                 }
                 cx.notify();
@@ -795,7 +499,7 @@ fn render_auth_prompt(
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> Option<AnyElement> {
-    if state.unknown_host_key.is_some() {
+    if !state.unknown_host_keys.is_empty() {
         return None;
     }
     let prompt = state.auth_prompts.first()?.clone();

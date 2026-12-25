@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use russh::client;
 use russh::keys::{HashAlg, PublicKeyOrCertificate};
-use russh::{cipher, kex, mac, Channel, ChannelMsg, Disconnect, Preferred};
+use russh::{cipher, kex, mac, Channel, Disconnect, Preferred};
 use std::borrow::Cow;
+use std::time::Duration;
 
 /// Returns true when `home` looks like an actual user home directory. Refuses
 /// system directories (`/`, `/etc/*`, `/var/*`, `/usr/*`, ...) that would let
@@ -50,23 +51,26 @@ fn looks_like_user_home(home: &str, username: &str) -> bool {
     lower.starts_with("c:/users/") && lower.len() > "c:/users/".len()
 }
 
-/// Strict set of SSH algorithms Azalea negotiates by default.
+/// The SSH algorithms Azalea negotiates by default.
 ///
 /// russh's `Preferred::DEFAULT` still advertises `hmac-sha1` and
 /// `hmac-sha1-etm@openssh.com`. SHA-1 as a MAC has real practical attacks; we
-/// drop it. Users stuck talking to legacy servers can opt in via the
-/// `AZALEA_ALLOW_LEGACY_SSH=1` environment variable, which falls back to
-/// russh's defaults (still no CBC ciphers, still no DH-group1).
+/// drop it. Hosts that speak nothing newer can turn on "Allow old algorithms"
+/// (see [`ssh_preferences`]), and `AZALEA_ALLOW_LEGACY_SSH=1` does that for
+/// all of them.
 pub(crate) fn strict_ssh_preferences() -> Preferred {
-    if std::env::var("AZALEA_ALLOW_LEGACY_SSH").ok().as_deref() == Some("1") {
-        return Preferred::DEFAULT;
-    }
     Preferred {
         kex: Cow::Borrowed(&[
             kex::CURVE25519,
             kex::CURVE25519_PRE_RFC_8731,
             kex::DH_G16_SHA512,
             kex::DH_G14_SHA256,
+            // For servers held to FIPS, which leave out curve25519.
+            kex::ECDH_SHA2_NISTP256,
+            kex::ECDH_SHA2_NISTP384,
+            kex::ECDH_SHA2_NISTP521,
+            kex::DH_GEX_SHA256,
+            kex::DH_G18_SHA512,
             kex::EXTENSION_SUPPORT_AS_CLIENT,
             kex::EXTENSION_SUPPORT_AS_SERVER,
             kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
@@ -77,6 +81,7 @@ pub(crate) fn strict_ssh_preferences() -> Preferred {
         cipher: Cow::Borrowed(&[
             cipher::CHACHA20_POLY1305,
             cipher::AES_256_GCM,
+            cipher::AES_128_GCM,
             cipher::AES_256_CTR,
             cipher::AES_192_CTR,
             cipher::AES_128_CTR,
@@ -90,20 +95,56 @@ pub(crate) fn strict_ssh_preferences() -> Preferred {
         compression: Preferred::DEFAULT.compression,
     }
 }
+
+/// Algorithms for one server. The kind of key we already trust for it is asked
+/// for first, like OpenSSH does: a server with several keys would otherwise
+/// show a different one and look like an impostor. `legacy` adds the
+/// out-of-date algorithms at the end, for old gear.
+pub(crate) fn ssh_preferences(known_key: Option<&str>, legacy: bool) -> Preferred {
+    use russh::keys::Algorithm;
+    let mut pref = strict_ssh_preferences();
+    if let Some(known) = known_key {
+        let trusted = |algorithm: &Algorithm| match algorithm {
+            Algorithm::Rsa { .. } => known == "ssh-rsa" || known.starts_with("rsa-sha2-"),
+            other => other.as_str() == known,
+        };
+        pref.key
+            .to_mut()
+            .sort_by_key(|algorithm| !trusted(algorithm));
+    }
+    if legacy || std::env::var("AZALEA_ALLOW_LEGACY_SSH").as_deref() == Ok("1") {
+        pref.kex
+            .to_mut()
+            .extend([kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1]);
+        pref.cipher.to_mut().extend([
+            cipher::AES_256_CBC,
+            cipher::AES_192_CBC,
+            cipher::AES_128_CBC,
+        ]);
+        pref.mac
+            .to_mut()
+            .extend([mac::HMAC_SHA1_ETM, mac::HMAC_SHA1]);
+    }
+    pref
+}
 use crate::host::AppHandle;
 use russh_sftp::client::SftpSession;
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::keys::public_key_identity;
 use crate::models::{
-    ConnectionLogEvent, FileEntry, ForwardKind, Host, HostKeyMismatchEvent, HostKeyUnknownEvent,
-    HostOsUpdatedEvent, InstallPublicKeyResult, KnownHostRecord, PortForward, PortForwardStatus,
-    SftpListResult, SftpTransferProgress, TerminalOutputEvent, TerminalStatusEvent,
+    FileEntry, ForwardKind, Host, HostKeyMismatchEvent, HostKeyUnknownEvent, HostOsUpdatedEvent,
+    InstallPublicKeyResult, KnownHostRecord, PortForward, PortForwardStatus, SftpListResult,
+    SftpTransferProgress,
 };
 use crate::store::SharedDatabase;
+
+use super::connect::Prompting;
+use super::events::{emit_error, emit_log, emit_output, emit_status, stale, CURRENT};
+use super::trouble::trouble_of;
 
 pub struct SshClientHandler {
     db: SharedDatabase,
@@ -114,6 +155,37 @@ pub struct SshClientHandler {
     key_mismatch: Arc<parking_lot::Mutex<bool>>,
     /// Only the target of a chain with ForwardAgent on may open agent channels.
     forward_agent: bool,
+    /// Stops the connection's clock while the user looks at a server key.
+    prompting: Prompting,
+    /// Cleared when the attempt this belongs to is closed or replaced. russh
+    /// runs handlers in a task of its own, out of reach of [`CURRENT`].
+    wanted: Arc<AtomicBool>,
+}
+
+impl SshClientHandler {
+    /// The handler for one hop of a connection that shows as `session_id`.
+    pub(super) fn new(
+        db: &SharedDatabase,
+        app: &AppHandle,
+        session_id: &str,
+        hop: &Host,
+        key_mismatch: &Arc<parking_lot::Mutex<bool>>,
+        prompting: &Prompting,
+    ) -> Self {
+        Self {
+            db: db.clone(),
+            app: app.clone(),
+            session_id: session_id.to_string(),
+            hostname: hop.hostname.clone(),
+            port: hop.port,
+            key_mismatch: key_mismatch.clone(),
+            forward_agent: false,
+            prompting: prompting.clone(),
+            wanted: CURRENT
+                .try_with(Arc::clone)
+                .unwrap_or_else(|_| Arc::new(AtomicBool::new(true))),
+        }
+    }
 }
 
 /// Bridges a server-opened agent channel to local keys: the Azalea Keychain
@@ -141,19 +213,68 @@ async fn bridge_agent_channel(app: AppHandle, channel: Channel<client::Msg>) {
     }
 }
 
-type AuthPromptAnswers = parking_lot::Mutex<HashMap<String, oneshot::Sender<Option<Vec<String>>>>>;
+/// Questions put to the user, by session. One is open until it is answered or
+/// nobody waits for the answer anymore, whichever comes first.
+struct Questions<T: 'static>(parking_lot::Mutex<HashMap<String, (u64, oneshot::Sender<T>)>>);
 
-fn auth_prompt_answers() -> &'static AuthPromptAnswers {
-    static ANSWERS: std::sync::OnceLock<AuthPromptAnswers> = std::sync::OnceLock::new();
-    ANSWERS.get_or_init(Default::default)
+impl<T> Questions<T> {
+    fn new() -> Self {
+        Self(Default::default())
+    }
+
+    fn ask(&'static self, session_id: &str) -> (OpenQuestion<T>, oneshot::Receiver<T>) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let (tx, rx) = oneshot::channel();
+        let question = OpenQuestion {
+            all: self,
+            session_id: session_id.to_string(),
+            number: NEXT.fetch_add(1, Ordering::Relaxed),
+        };
+        self.0
+            .lock()
+            .insert(question.session_id.clone(), (question.number, tx));
+        (question, rx)
+    }
+
+    /// False when nothing was asked, so answers can't be given out of band.
+    fn answer(&self, session_id: &str, answer: T) -> bool {
+        let asked = self.0.lock().remove(session_id);
+        asked.is_some_and(|(_, tx)| tx.send(answer).is_ok())
+    }
+
+    /// Whoever waits for this session's answer gets none.
+    fn withdraw(&self, session_id: &str) {
+        self.0.lock().remove(session_id);
+    }
+}
+
+struct OpenQuestion<T: 'static> {
+    all: &'static Questions<T>,
+    session_id: String,
+    number: u64,
+}
+
+impl<T> Drop for OpenQuestion<T> {
+    fn drop(&mut self) {
+        // The session may have started over and asked again since.
+        let mut all = self.all.0.lock();
+        if all
+            .get(&self.session_id)
+            .is_some_and(|(number, _)| *number == self.number)
+        {
+            all.remove(&self.session_id);
+        }
+    }
+}
+
+fn auth_questions() -> &'static Questions<Option<Vec<String>>> {
+    static ALL: std::sync::OnceLock<Questions<Option<Vec<String>>>> = std::sync::OnceLock::new();
+    ALL.get_or_init(Questions::new)
 }
 
 /// Delivers the user's answers to a waiting keyboard-interactive prompt.
 pub fn resolve_auth_prompt(session_id: &str, answers: Option<Vec<String>>) -> bool {
-    match auth_prompt_answers().lock().remove(session_id) {
-        Some(tx) => tx.send(answers).is_ok(),
-        None => false,
-    }
+    auth_questions().answer(session_id, answers)
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -168,9 +289,25 @@ struct AuthPromptEvent {
 /// How long a 2FA prompt waits for the user before the sign-in fails.
 const AUTH_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
-struct TerminalPrompter {
+pub(super) struct TerminalPrompter {
     app: AppHandle,
     session_id: String,
+    answered: AtomicBool,
+}
+
+impl TerminalPrompter {
+    pub fn new(app: &AppHandle, session_id: &str) -> Self {
+        Self {
+            app: app.clone(),
+            session_id: session_id.to_string(),
+            answered: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether the user had to type something to get in.
+    pub fn was_answered(&self) -> bool {
+        self.answered.load(Ordering::SeqCst)
+    }
 }
 
 impl super::connect::AuthPrompter for TerminalPrompter {
@@ -179,10 +316,7 @@ impl super::connect::AuthPrompter for TerminalPrompter {
         request: super::connect::AuthPromptRequest,
     ) -> futures_util::future::BoxFuture<'_, Option<Vec<String>>> {
         Box::pin(async move {
-            let (tx, rx) = oneshot::channel();
-            auth_prompt_answers()
-                .lock()
-                .insert(self.session_id.clone(), tx);
+            let (_question, rx) = auth_questions().ask(&self.session_id);
             let sent = self.app.emit(
                 "auth-prompt",
                 AuthPromptEvent {
@@ -194,13 +328,13 @@ impl super::connect::AuthPrompter for TerminalPrompter {
                 },
             );
             if sent.is_err() {
-                auth_prompt_answers().lock().remove(&self.session_id);
                 return None;
             }
-            let answer = tokio::time::timeout(AUTH_PROMPT_TIMEOUT, rx).await;
-            auth_prompt_answers().lock().remove(&self.session_id);
-            match answer {
-                Ok(Ok(answers)) => answers,
+            match tokio::time::timeout(AUTH_PROMPT_TIMEOUT, rx).await {
+                Ok(Ok(answers)) => {
+                    self.answered.store(answers.is_some(), Ordering::SeqCst);
+                    answers
+                }
                 _ => None,
             }
         })
@@ -210,13 +344,12 @@ impl super::connect::AuthPrompter for TerminalPrompter {
 /// How long the handshake waits for the user to accept an unknown host key.
 const HOST_KEY_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-type HostKeyDecisions = parking_lot::Mutex<HashMap<String, oneshot::Sender<bool>>>;
-type PendingMismatches = parking_lot::Mutex<HashMap<String, KnownHostRecord>>;
-
-fn host_key_decisions() -> &'static HostKeyDecisions {
-    static DECISIONS: std::sync::OnceLock<HostKeyDecisions> = std::sync::OnceLock::new();
-    DECISIONS.get_or_init(Default::default)
+fn key_questions() -> &'static Questions<bool> {
+    static ALL: std::sync::OnceLock<Questions<bool>> = std::sync::OnceLock::new();
+    ALL.get_or_init(Questions::new)
 }
+
+type PendingMismatches = parking_lot::Mutex<HashMap<String, KnownHostRecord>>;
 
 fn pending_mismatches() -> &'static PendingMismatches {
     static PENDING: std::sync::OnceLock<PendingMismatches> = std::sync::OnceLock::new();
@@ -226,22 +359,13 @@ fn pending_mismatches() -> &'static PendingMismatches {
 /// Answers a pending "unknown host key" prompt. Returns false when no prompt
 /// is waiting, so the frontend cannot approve keys out of band.
 pub fn resolve_host_key_prompt(session_id: &str, accept: bool) -> bool {
-    let sender = host_key_decisions().lock().remove(session_id);
-    match sender {
-        Some(tx) => tx.send(accept).is_ok(),
-        None => false,
-    }
+    key_questions().answer(session_id, accept)
 }
 
 /// Consumes the host key recorded when a mismatch was reported, so trusting a
 /// key is only possible for a mismatch this session actually saw.
 pub fn take_pending_mismatch(session_id: &str) -> Option<KnownHostRecord> {
     pending_mismatches().lock().remove(session_id)
-}
-
-fn clear_host_key_state(session_id: &str) {
-    host_key_decisions().lock().remove(session_id);
-    pending_mismatches().lock().remove(session_id);
 }
 
 type TransferCancels = parking_lot::Mutex<HashMap<String, Arc<AtomicBool>>>;
@@ -286,6 +410,9 @@ impl client::Handler for SshClientHandler {
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        if !self.wanted.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         let server_public_key = server_public_key.public_key();
         let key_type = server_public_key.algorithm().to_string();
         let public_key = server_public_key.to_openssh().unwrap_or_default();
@@ -307,11 +434,7 @@ impl client::Handler for SshClientHandler {
                     created_at: chrono::Utc::now().timestamp(),
                 };
 
-                let (tx, rx) = oneshot::channel();
-                host_key_decisions()
-                    .lock()
-                    .insert(self.session_id.clone(), tx);
-
+                let (_question, rx) = key_questions().ask(&self.session_id);
                 let emitted = self.app.emit(
                     "host-key-unknown",
                     HostKeyUnknownEvent {
@@ -324,16 +447,14 @@ impl client::Handler for SshClientHandler {
                     },
                 );
                 if emitted.is_err() {
-                    clear_host_key_state(&self.session_id);
                     return Ok(false);
                 }
 
+                let _open = self.prompting.pause();
                 let accepted = match tokio::time::timeout(HOST_KEY_PROMPT_TIMEOUT, rx).await {
                     Ok(Ok(accepted)) => accepted,
                     _ => false,
                 };
-                clear_host_key_state(&self.session_id);
-
                 if !accepted {
                     return Ok(false);
                 }
@@ -443,16 +564,49 @@ impl client::Handler for SshClientHandler {
 }
 
 /// Columns, rows, then width and height in pixels (0 when unknown).
-type TermSize = (u32, u32, u32, u32);
+pub(super) type TermSize = (u32, u32, u32, u32);
+
+/// A signed-in SSH connection with the jump sessions that carry it.
+#[derive(Clone)]
+pub(super) struct Connection {
+    pub session: Arc<client::Handle<SshClientHandler>>,
+    pub jumps: Vec<Arc<client::Handle<SshClientHandler>>>,
+    /// Signing in took an answer from the user (a one-time code).
+    #[allow(dead_code)]
+    pub asked_user: bool,
+}
+
+impl Connection {
+    /// Says goodbye. A server that doesn't listen anymore isn't waited for.
+    pub async fn close(&self) {
+        let goodbye = self
+            .session
+            .disconnect(Disconnect::ByApplication, "Session closed", "en");
+        let _ = tokio::time::timeout(Duration::from_secs(2), goodbye).await;
+    }
+}
 
 struct ActiveSession {
     generation: u64,
-    input_tx: mpsc::Sender<Vec<u8>>,
-    resize_tx: mpsc::Sender<TermSize>,
+    /// Cleared when the session is closed or replaced by a reconnect, so what
+    /// is left of the old connection stays quiet.
+    current: Arc<AtomicBool>,
+    // Neither of these can fill up: whoever types or resizes holds the lock on
+    // all sessions, and one stuck server must not freeze the others.
+    input_tx: mpsc::UnboundedSender<Vec<u8>>,
+    resize_tx: watch::Sender<TermSize>,
     cancel_tx: Option<oneshot::Sender<()>>,
-    handle: Option<Arc<client::Handle<SshClientHandler>>>,
+    connection: Option<Connection>,
     sftp: Option<Arc<SftpSession>>,
     forwards: HashMap<String, ForwardRuntime>,
+}
+
+impl ActiveSession {
+    fn stop_forwards(&mut self) {
+        for (_, runtime) in self.forwards.drain() {
+            runtime.shutdown();
+        }
+    }
 }
 
 /// Counters and state a running forward shares with its connection tasks.
@@ -583,6 +737,8 @@ pub struct SshSessionManager {
     pending_hosts: HashMap<String, Host>,
     session_hosts: HashMap<String, Host>,
     sessions: HashMap<String, ActiveSession>,
+    /// How big each terminal is on screen, also while it isn't connected.
+    sizes: HashMap<String, TermSize>,
     next_generation: u64,
 }
 
@@ -592,6 +748,7 @@ impl SshSessionManager {
             pending_hosts: HashMap::new(),
             session_hosts: HashMap::new(),
             sessions: HashMap::new(),
+            sizes: HashMap::new(),
             next_generation: 0,
         }
     }
@@ -643,11 +800,19 @@ impl SshSessionManager {
     ) -> anyhow::Result<()> {
         self.remove_session(&session_id);
 
-        let host = self
+        let known = self
             .session_hosts
             .get(&session_id)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+        // The host as it is now: its address or key may have been fixed since.
+        let host = db
+            .lock()
+            .get_host(&known.id)
+            .ok()
+            .flatten()
+            .unwrap_or(known);
+        self.session_hosts.insert(session_id.clone(), host.clone());
 
         self.spawn_session(app, db, manager, session_id, host, (cols, rows))
     }
@@ -661,11 +826,19 @@ impl SshSessionManager {
         host: Host,
         (cols, rows): (u32, u32),
     ) -> anyhow::Result<()> {
-        emit_status(&app, &session_id, "connecting", None);
+        emit_status(&app, &session_id, "connecting");
+        // The terminal may have measured itself before it had a session, and
+        // after a drop it is still as big as it was.
+        let size = *self
+            .sizes
+            .entry(session_id.clone())
+            .or_insert((cols, rows, 0, 0));
+        let (cols, rows, ..) = size;
 
-        let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>(256);
-        let (resize_tx, resize_rx) = mpsc::channel::<TermSize>(16);
+        let (input_tx, input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (resize_tx, resize_rx) = watch::channel::<TermSize>(size);
         let (cancel_tx, cancel_rx) = oneshot::channel();
+        let current = Arc::new(AtomicBool::new(true));
 
         self.next_generation += 1;
         let generation = self.next_generation;
@@ -674,10 +847,11 @@ impl SshSessionManager {
             session_id.clone(),
             ActiveSession {
                 generation,
+                current: current.clone(),
                 input_tx,
                 resize_tx,
                 cancel_tx: Some(cancel_tx),
-                handle: None,
+                connection: None,
                 sftp: None,
                 forwards: HashMap::new(),
             },
@@ -685,7 +859,7 @@ impl SshSessionManager {
 
         let sid = session_id.clone();
         let app_handle = app.clone();
-        tokio::spawn(async move {
+        let attempt = async move {
             let key_mismatch = Arc::new(parking_lot::Mutex::new(false));
             let connected_at = Arc::new(std::sync::atomic::AtomicI64::new(0));
             let log_host = host.clone();
@@ -698,8 +872,7 @@ impl SshSessionManager {
                 sid.clone(),
                 generation,
                 host,
-                cols,
-                rows,
+                (cols, rows),
                 input_rx,
                 resize_rx,
                 cancel_rx,
@@ -707,8 +880,13 @@ impl SshSessionManager {
             )
             .await;
 
-            manager.lock().await.on_session_ended(&sid, generation);
-            crate::recording::stop_and_notify(&app_handle, &sid);
+            if manager.lock().await.on_session_ended(&sid, generation) {
+                crate::recording::stop_and_notify(&app_handle, &sid);
+            }
+            // Closed or started over before it got anywhere.
+            if stale() && connected_at.load(Ordering::SeqCst) == 0 {
+                return;
+            }
 
             let started = connected_at.load(Ordering::SeqCst);
             let entry = match (&result, started) {
@@ -729,6 +907,7 @@ impl SshSessionManager {
                         &sid,
                         match result {
                             Ok(()) => "Session ended".to_string(),
+                            Err(err) if trouble_of(err).is_some() => err.to_string(),
                             Err(err) => format!("Connection lost: {err}"),
                         },
                     );
@@ -745,56 +924,56 @@ impl SshSessionManager {
                 } else {
                     err.to_string()
                 };
-                let _ = app_handle.emit(
-                    "terminal-status",
-                    TerminalStatusEvent {
-                        session_id: sid.clone(),
-                        status: "error".to_string(),
-                        error: Some(message),
-                    },
-                );
+                emit_error(&app_handle, &sid, message, trouble_of(&err));
             }
-        });
+        };
+        tokio::spawn(CURRENT.scope(current, attempt));
 
         Ok(())
     }
 
-    pub fn set_session_handle(
+    pub(super) fn set_connection(
         &mut self,
         session_id: &str,
         generation: u64,
-        handle: Arc<client::Handle<SshClientHandler>>,
+        connection: Connection,
     ) {
         if let Some(session) = self.sessions.get_mut(session_id) {
             if session.generation == generation {
-                session.handle = Some(handle);
+                session.connection = Some(connection);
             }
         }
     }
 
-    pub fn on_session_ended(&mut self, session_id: &str, generation: u64) {
-        let matches = self
-            .sessions
-            .get(session_id)
-            .map(|s| s.generation == generation)
-            .unwrap_or(false);
-        if matches {
-            self.remove_session(session_id);
+    /// Cleans up after an attempt that ended by itself. False when a newer one
+    /// took its place.
+    fn on_session_ended(&mut self, session_id: &str, generation: u64) -> bool {
+        match self.sessions.get(session_id).map(|s| s.generation) {
+            Some(running) if running != generation => return false,
+            Some(_) => {
+                if let Some(mut session) = self.sessions.remove(session_id) {
+                    session.stop_forwards();
+                }
+            }
+            None => {}
         }
+        true
     }
 
+    /// Closes a session: whatever is left of it stays quiet from here on.
     fn remove_session(&mut self, session_id: &str) {
         if let Some(mut session) = self.sessions.remove(session_id) {
-            for (_, runtime) in session.forwards.drain() {
-                runtime.shutdown();
-            }
+            session.current.store(false, Ordering::SeqCst);
+            auth_questions().withdraw(session_id);
+            key_questions().withdraw(session_id);
+            session.stop_forwards();
             if let Some(cancel_tx) = session.cancel_tx.take() {
                 let _ = cancel_tx.send(());
             }
         }
     }
 
-    pub async fn write(&self, session_id: &str, data: Vec<u8>) -> anyhow::Result<()> {
+    pub fn write(&self, session_id: &str, data: Vec<u8>) -> anyhow::Result<()> {
         let session = self
             .sessions
             .get(session_id)
@@ -802,30 +981,28 @@ impl SshSessionManager {
         session
             .input_tx
             .send(data)
-            .await
             .map_err(|_| anyhow::anyhow!("Failed to send input to session"))?;
         Ok(())
     }
 
     /// `px_w` / `px_h`: the terminal's size in pixels, 0 when unknown. Programs
     /// that size pictures from the window (`kitty icat`) read it from the PTY.
-    pub async fn resize(
-        &self,
+    pub fn resize(
+        &mut self,
         session_id: &str,
         cols: u32,
         rows: u32,
         px_w: u32,
         px_h: u32,
     ) -> anyhow::Result<()> {
-        let session = self
-            .sessions
-            .get(session_id)
-            .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
-        session
-            .resize_tx
-            .send((cols, rows, px_w, px_h))
-            .await
-            .map_err(|_| anyhow::anyhow!("Failed to resize session"))?;
+        if !self.session_hosts.contains_key(session_id) {
+            anyhow::bail!("Session not found");
+        }
+        let size = (cols, rows, px_w, px_h);
+        self.sizes.insert(session_id.to_string(), size);
+        if let Some(session) = self.sessions.get(session_id) {
+            let _ = session.resize_tx.send(size);
+        }
         Ok(())
     }
 
@@ -833,6 +1010,8 @@ impl SshSessionManager {
         self.remove_session(session_id);
         self.pending_hosts.remove(session_id);
         self.session_hosts.remove(session_id);
+        self.sizes.remove(session_id);
+        pending_mismatches().lock().remove(session_id);
     }
 
     pub fn disconnect_all(&mut self) {
@@ -857,7 +1036,7 @@ impl SshSessionManager {
     ) -> anyhow::Result<Arc<client::Handle<SshClientHandler>>> {
         self.sessions
             .get(session_id)
-            .and_then(|s| s.handle.clone())
+            .and_then(|s| Some(s.connection.as_ref()?.session.clone()))
             .ok_or_else(|| anyhow::anyhow!("Session not connected"))
     }
 
@@ -1578,10 +1757,9 @@ async fn run_session(
     session_id: String,
     generation: u64,
     host: Host,
-    mut cols: u32,
-    mut rows: u32,
-    mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<TermSize>,
+    (cols, rows): (u32, u32),
+    input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut resize_rx: watch::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
     key_mismatch: Arc<parking_lot::Mutex<bool>>,
 ) -> anyhow::Result<()> {
@@ -1615,46 +1793,36 @@ async fn run_session(
         )
         .await;
     }
-    let config = Arc::new(ssh_session_config(&host));
-
+    let prompting = Prompting::default();
     let target_id = host.id.clone();
     let make_handler = |hop: &Host, is_target: bool| {
-        Ok(SshClientHandler {
-            db: db.clone(),
-            app: app.clone(),
-            session_id: session_id.clone(),
-            hostname: hop.hostname.clone(),
-            port: hop.port,
-            key_mismatch: key_mismatch.clone(),
-            forward_agent: is_target && hop.id == target_id && hop.options.forward_agent,
-        })
+        let mut handler =
+            SshClientHandler::new(&db, &app, &session_id, hop, &key_mismatch, &prompting);
+        handler.forward_agent = is_target && hop.id == target_id && hop.options.forward_agent;
+        Ok(handler)
     };
-    let prompter = TerminalPrompter {
-        app: app.clone(),
-        session_id: session_id.clone(),
-    };
-    let log_app = app.clone();
-    let log_session = session_id.clone();
-    let log = move |line: String| emit_log(&log_app, &log_session, &line);
-    let chain = match super::connect::connect_chain(
+    let prompter = TerminalPrompter::new(&app, &session_id);
+    let log = |line: String| emit_log(&app, &session_id, &line);
+    let config = || ssh_session_config(&host);
+    let connecting = super::connect::connect_chain(
         &db,
         &host,
-        config,
+        &config,
         make_handler,
         Some(&prompter),
+        &prompting,
         &log,
-    )
-    .await
-    {
-        Ok(chain) => chain,
-        Err(err) => {
-            emit_log(&app, &session_id, &format!("Connection failed: {err}"));
-            return Err(err);
-        }
+    );
+    let chain = tokio::select! {
+        _ = &mut cancel_rx => return Ok(()),
+        chain = connecting => chain,
     };
+    let chain = chain.inspect_err(|err| {
+        emit_log(&app, &session_id, &format!("Connection failed: {err}"));
+    })?;
     // Jump sessions carry the tunnel; keep them until this session ends.
     let jumps = chain.jumps;
-    let session = chain.session;
+    let session = Arc::new(chain.session);
     emit_log(&app, &session_id, "Authentication successful");
     connected_at.store(chrono::Utc::now().timestamp(), Ordering::SeqCst);
     crate::activity::record(
@@ -1669,44 +1837,35 @@ async fn run_session(
             },
         ),
     );
-
-    let session = Arc::new(session);
-
-    let mut reported_os = host.os_id.clone().unwrap_or_default();
-    if let Some(os_id) = detect_remote_os(&session).await {
-        if host.os_id.as_deref() != Some(os_id.as_str()) {
-            if db.lock().set_host_os_id(&host.id, &os_id).is_ok() {
-                reported_os = os_id;
-            }
-        } else {
-            reported_os = os_id;
-        }
-    }
-
     let _ = db.lock().touch_host_connected(&host.id);
     let _ = app.emit(
         "host-os-updated",
         HostOsUpdatedEvent {
             host_id: host.id.clone(),
-            os_id: reported_os,
+            os_id: host.os_id.clone().unwrap_or_default(),
         },
     );
 
+    let shell = super::shell::Shell::new(&app, &db, &session_id, &host, &session);
+    let connection = Connection {
+        session: session.clone(),
+        jumps,
+        asked_user: prompter.was_answered(),
+    };
+
     #[cfg(desktop)]
     if host.options.mosh {
-        match prepare_mosh(&session, &host, jumps.is_empty(), cols, rows, &|line| {
-            emit_log(&app, &session_id, &line)
-        })
-        .await
-        {
+        let direct = connection.jumps.is_empty();
+        let (cols, rows, ..) = *resize_rx.borrow();
+        match prepare_mosh(&session, &host, direct, cols, rows, &log).await {
             Ok(client) => {
                 manager
                     .lock()
                     .await
-                    .set_session_handle(&session_id, generation, session.clone());
+                    .set_connection(&session_id, generation, connection.clone());
                 maybe_record(&app, &session_id, &host, cols, rows);
-                emit_status(&app, &session_id, "connected", None);
-                let result = run_mosh(
+                emit_status(&app, &session_id, "connected");
+                let running = run_mosh(
                     &app,
                     &db,
                     &session_id,
@@ -1715,149 +1874,49 @@ async fn run_session(
                     input_rx,
                     resize_rx,
                     cancel_rx,
-                )
-                .await;
-                let _ = session
-                    .disconnect(Disconnect::ByApplication, "Session closed", "en")
-                    .await;
-                drop(jumps);
+                );
+                let learning = async {
+                    shell.learn_os().await;
+                    std::future::pending::<()>().await
+                };
+                let result = tokio::select! {
+                    result = running => result,
+                    _ = learning => unreachable!("learning never ends"),
+                };
+                connection.close().await;
                 return result;
             }
             Err(reason) => emit_log(&app, &session_id, &format!("{reason}. Using SSH instead.")),
         }
     }
 
-    emit_log(&app, &session_id, "Opening shell...");
-    let mut channel = session.channel_open_session().await?;
-    request_pty(&mut channel, cols, rows).await?;
-    if host.options.forward_x11 {
-        match super::x11::prepare(&session_id) {
-            Ok((cookie, screen)) => {
-                match channel
-                    .request_x11(true, false, super::x11::AUTH_PROTO, cookie, screen)
-                    .await
-                {
-                    Ok(()) => emit_log(&app, &session_id, "X11 forwarding on"),
-                    Err(err) => {
-                        super::x11::forget(&session_id);
-                        emit_log(&app, &session_id, &format!("X11 forwarding refused: {err}"))
-                    }
-                }
-            }
-            Err(why) => emit_log(&app, &session_id, &format!("X11 forwarding off: {why}")),
+    let size = *resize_rx.borrow_and_update();
+    let opened = tokio::select! {
+        _ = &mut cancel_rx => {
+            connection.close().await;
+            return Ok(());
         }
-    }
-    if host.options.forward_agent {
-        match channel.agent_forward(true).await {
-            Ok(()) => emit_log(&app, &session_id, "Agent forwarding on"),
-            Err(err) => emit_log(
-                &app,
-                &session_id,
-                &format!("Agent forwarding refused: {err}"),
-            ),
-        }
-    }
-    if !host.options.env.is_empty() {
-        for var in &host.options.env {
-            channel
-                .set_env(false, var.name.as_str(), var.value.as_str())
-                .await?;
-        }
-        emit_log(
-            &app,
-            &session_id,
-            &format!(
-                "Sent {} environment variable(s); the server keeps those its AcceptEnv allows",
-                host.options.env.len()
-            ),
-        );
-    }
-    channel.request_shell(false).await?;
-    emit_log(&app, &session_id, "Shell ready");
-    if let Some(command) = host.options.startup_command.as_deref() {
-        let line = format!("{}\n", command.trim_end());
-        channel.data(line.as_bytes()).await?;
-        crate::activity::record(&db, {
-            let mut entry =
-                crate::activity::entry("command", &host, &session_id, command.to_string());
-            entry.source = Some("startup".into());
-            entry
-        });
-    }
-    if let Some(name) = host.options.tmux.as_deref() {
-        emit_log(&app, &session_id, "Attaching tmux session");
-        let line = format!("{}\n", super::tmux::attach_line(name));
-        channel.data(line.as_bytes()).await?;
-    }
-
+        opened = shell.open(size) => opened?,
+    };
     manager
         .lock()
         .await
-        .set_session_handle(&session_id, generation, session.clone());
-
-    maybe_record(&app, &session_id, &host, cols, rows);
-
-    emit_status(&app, &session_id, "connected", None);
+        .set_connection(&session_id, generation, connection.clone());
+    maybe_record(&app, &session_id, &host, size.0, size.1);
+    emit_status(&app, &session_id, "connected");
 
     // Clean shell logout (Ctrl+D / exit) → "exited" (close tab, no reconnect).
-    // Cancel / dropped channel → "disconnected" (may reconnect).
-    let mut shell_exited = false;
-    loop {
-        tokio::select! {
-            _ = &mut cancel_rx => {
-                break;
-            }
-            maybe_msg = channel.wait() => {
-                match maybe_msg {
-                    Some(ChannelMsg::Data { data }) => {
-                        emit_output(&app, &session_id, data.as_ref());
-                    }
-                    Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        emit_output(&app, &session_id, data.as_ref());
-                    }
-                    Some(ChannelMsg::Eof) | Some(ChannelMsg::ExitStatus { .. }) => {
-                        shell_exited = true;
-                        break;
-                    }
-                    Some(ChannelMsg::Close) | None => {
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            maybe_input = input_rx.recv() => {
-                match maybe_input {
-                    Some(data) => {
-                        channel.data(&data[..]).await?;
-                    }
-                    None => break,
-                }
-            }
-            maybe_resize = resize_rx.recv() => {
-                if let Some((new_cols, new_rows, px_w, px_h)) = maybe_resize {
-                    cols = new_cols;
-                    rows = new_rows;
-                    crate::recording::on_resize(&session_id, cols, rows);
-                    channel.window_change(cols, rows, px_w, px_h).await?;
-                }
-            }
-        }
-    }
-
+    // Cancel / dropped connection → "disconnected" (may reconnect).
+    let ended = shell.run(opened, input_rx, resize_rx, &mut cancel_rx).await;
     super::x11::forget(&session_id);
-    let _ = session
-        .disconnect(Disconnect::ByApplication, "Session closed", "en")
-        .await;
-
+    connection.close().await;
     emit_status(
         &app,
         &session_id,
-        if shell_exited {
-            "exited"
-        } else {
-            "disconnected"
+        match ended? {
+            super::shell::Ended::Exited => "exited",
+            super::shell::Ended::Disconnected => "disconnected",
         },
-        None,
     );
     Ok(())
 }
@@ -1872,8 +1931,8 @@ async fn run_serial(
     session_id: &str,
     host: &Host,
     (cols, rows): (u32, u32),
-    mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<TermSize>,
+    mut input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut resize_rx: watch::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -1949,7 +2008,7 @@ async fn run_serial(
         );
         maybe_record(app, session_id, host, cols, rows);
         emit_log(app, session_id, "Connected");
-        emit_status(app, session_id, "connected", None);
+        emit_status(app, session_id, "connected");
         let mut unplugged = false;
         loop {
             tokio::select! {
@@ -1971,10 +2030,9 @@ async fn run_serial(
                     }
                     None => break,
                 },
-                resized = resize_rx.recv() => {
-                    if let Some((c, r, _, _)) = resized {
-                        crate::recording::on_resize(session_id, c, r);
-                    }
+                Ok(()) = resize_rx.changed() => {
+                    let (c, r, _, _) = *resize_rx.borrow_and_update();
+                    crate::recording::on_resize(session_id, c, r);
                 }
             }
         }
@@ -1982,7 +2040,7 @@ async fn run_serial(
         if unplugged {
             emit_log(app, session_id, &format!("{device} went away (unplugged?)"));
         }
-        emit_status(app, session_id, "disconnected", None);
+        emit_status(app, session_id, "disconnected");
         Ok(())
     }
 }
@@ -1997,8 +2055,8 @@ async fn run_telnet(
     session_id: &str,
     host: &Host,
     (cols, rows): (u32, u32),
-    mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<TermSize>,
+    mut input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut resize_rx: watch::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -2015,24 +2073,13 @@ async fn run_telnet(
         emit_log(app, session_id, "Jump hosts are not used for Telnet");
     }
     let port = u16::try_from(host.port).unwrap_or(23);
-    let addr = (host.hostname.as_str(), port);
-    let stream = match tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        tokio::net::TcpStream::connect(addr),
-    )
-    .await
-    {
-        Ok(Ok(s)) => s,
-        Ok(Err(err)) => {
-            emit_log(app, session_id, &format!("Connection failed: {err}"));
-            return Err(err.into());
-        }
-        Err(_) => {
-            emit_log(app, session_id, "Connection failed: timed out");
-            anyhow::bail!("Connection timed out");
-        }
+    let dialed = tokio::select! {
+        _ = &mut cancel_rx => return Ok(()),
+        dialed = super::dial::dial(&host.hostname, port) => dialed,
     };
-    let _ = stream.set_nodelay(true);
+    let stream = dialed.inspect_err(|err| {
+        emit_log(app, session_id, &format!("Connection failed: {err}"));
+    })?;
     let (mut reader, mut writer) = stream.into_split();
     let mut telnet = super::telnet::Telnet::new(size(cols), size(rows));
     writer.write_all(&telnet.hello()).await?;
@@ -2050,7 +2097,7 @@ async fn run_telnet(
     );
     maybe_record(app, session_id, host, cols, rows);
     emit_log(app, session_id, "Connected");
-    emit_status(app, session_id, "connected", None);
+    emit_status(app, session_id, "connected");
     if let Some(command) = host.options.startup_command.as_deref() {
         let line = format!("{}\r", command.trim_end());
         writer
@@ -2083,13 +2130,12 @@ async fn run_telnet(
                 Some(data) => writer.write_all(&telnet.encode_input(&data)).await?,
                 None => break,
             },
-            resized = resize_rx.recv() => {
-                if let Some((c, r, _, _)) = resized {
-                    crate::recording::on_resize(session_id, c, r);
-                    let msg = telnet.resize(size(c), size(r));
-                    if !msg.is_empty() {
-                        writer.write_all(&msg).await?;
-                    }
+            Ok(()) = resize_rx.changed() => {
+                let (c, r, _, _) = *resize_rx.borrow_and_update();
+                crate::recording::on_resize(session_id, c, r);
+                let msg = telnet.resize(size(c), size(r));
+                if !msg.is_empty() {
+                    writer.write_all(&msg).await?;
                 }
             }
         }
@@ -2105,36 +2151,39 @@ async fn run_telnet(
         } else {
             "disconnected"
         },
-        None,
     );
     Ok(())
 }
 
 /// Default seconds between keepalives (OpenSSH's ServerAliveInterval).
 pub const DEFAULT_KEEPALIVE_SECS: u32 = 30;
-/// Unanswered keepalives before the connection counts as dead.
-const KEEPALIVE_MAX: usize = 4;
 
-/// Client settings for an interactive session. Keepalives keep NAT and
-/// firewalls from dropping an idle connection, and notice a dead one in
-/// about two minutes (then the tab reconnects) instead of hanging.
-pub(crate) fn ssh_session_config(host: &Host) -> client::Config {
+/// How often `host` gets a sign of life when nothing else is sent; None when
+/// the user turned that off.
+pub(super) fn keepalive(host: &Host) -> Option<Duration> {
     let secs = host
         .options
         .keepalive_secs
         .unwrap_or(DEFAULT_KEEPALIVE_SECS);
-    let keepalive = (secs > 0).then(|| std::time::Duration::from_secs(secs as u64));
+    (secs > 0).then(|| Duration::from_secs(secs as u64))
+}
+
+/// Client settings for an interactive session. Keepalives keep NAT and
+/// firewalls from dropping an idle connection; [`super::pulse`] uses the same
+/// interval to notice a dead one (then the tab reconnects instead of hanging).
+pub(crate) fn ssh_session_config(host: &Host) -> client::Config {
+    let keepalive = keepalive(host);
     client::Config {
         // With keepalives the connection is never idle; without, an hour of
         // silence still closes it as before.
         inactivity_timeout: if keepalive.is_some() {
             None
         } else {
-            Some(std::time::Duration::from_secs(3600))
+            Some(Duration::from_secs(3600))
         },
         keepalive_interval: keepalive,
-        keepalive_max: KEEPALIVE_MAX,
-        preferred: strict_ssh_preferences(),
+        // Never give up here: some servers don't answer keepalives at all.
+        keepalive_max: 0,
         ..Default::default()
     }
 }
@@ -2185,8 +2234,8 @@ async fn run_mosh(
     session_id: &str,
     host: &Host,
     client: super::mosh::MoshClient,
-    mut input_rx: mpsc::Receiver<Vec<u8>>,
-    mut resize_rx: mpsc::Receiver<TermSize>,
+    mut input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut resize_rx: watch::Receiver<TermSize>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     use std::io::{Read, Write};
@@ -2243,16 +2292,15 @@ async fn run_mosh(
                 }
                 None => break,
             },
-            size = resize_rx.recv() => {
-                if let Some((cols, rows, px_w, px_h)) = size {
-                    crate::recording::on_resize(session_id, cols, rows);
-                    let _ = master.resize(portable_pty::PtySize {
-                        rows: rows.clamp(1, u16::MAX as u32) as u16,
-                        cols: cols.clamp(1, u16::MAX as u32) as u16,
-                        pixel_width: px_w.min(u16::MAX as u32) as u16,
-                        pixel_height: px_h.min(u16::MAX as u32) as u16,
-                    });
-                }
+            Ok(()) = resize_rx.changed() => {
+                let (cols, rows, px_w, px_h) = *resize_rx.borrow_and_update();
+                crate::recording::on_resize(session_id, cols, rows);
+                let _ = master.resize(portable_pty::PtySize {
+                    rows: rows.clamp(1, u16::MAX as u32) as u16,
+                    cols: cols.clamp(1, u16::MAX as u32) as u16,
+                    pixel_width: px_w.min(u16::MAX as u32) as u16,
+                    pixel_height: px_h.min(u16::MAX as u32) as u16,
+                });
             }
         }
     }
@@ -2263,169 +2311,8 @@ async fn run_mosh(
         app,
         session_id,
         if clean { "exited" } else { "disconnected" },
-        None,
     );
     Ok(())
-}
-
-fn emit_output(app: &AppHandle, session_id: &str, data: &[u8]) {
-    crate::recording::on_output(session_id, data);
-    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data);
-    let _ = app.emit(
-        "terminal-output",
-        TerminalOutputEvent {
-            session_id: session_id.to_string(),
-            data: encoded,
-        },
-    );
-}
-
-async fn request_pty(
-    channel: &mut Channel<client::Msg>,
-    cols: u32,
-    rows: u32,
-) -> anyhow::Result<()> {
-    channel
-        .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
-        .await?;
-    Ok(())
-}
-
-async fn detect_remote_os(session: &client::Handle<SshClientHandler>) -> Option<String> {
-    let mut channel = session.channel_open_session().await.ok()?;
-    channel
-        .exec(
-            true,
-            "if [ -d /etc/pve ] || command -v pveversion >/dev/null 2>&1; then echo 'ID=proxmox'; fi; cat /etc/os-release 2>/dev/null; sw_vers -productName 2>/dev/null; uname -s",
-        )
-        .await
-        .ok()?;
-
-    let mut buf = Vec::new();
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        match tokio::time::timeout(remaining, channel.wait()).await {
-            Ok(Some(ChannelMsg::Data { ref data })) => buf.extend_from_slice(data),
-            Ok(Some(ChannelMsg::ExtendedData { ref data, .. })) => buf.extend_from_slice(data),
-            Ok(Some(ChannelMsg::Eof))
-            | Ok(Some(ChannelMsg::Close))
-            | Ok(Some(ChannelMsg::ExitStatus { .. }))
-            | Ok(None) => break,
-            Ok(Some(_)) => {}
-            Err(_) => break,
-        }
-    }
-
-    if buf.is_empty() {
-        return None;
-    }
-    parse_os_id(&String::from_utf8_lossy(&buf))
-}
-
-fn parse_os_id(raw: &str) -> Option<String> {
-    let lower = raw.to_ascii_lowercase();
-    // Proxmox VE is Debian-based; detect before falling through to ID=debian.
-    if lower.contains("id=proxmox")
-        || lower.lines().any(|l| {
-            let t = l.trim_start();
-            t.starts_with("pretty_name=") && t.contains("proxmox")
-        })
-    {
-        return Some("proxmox".into());
-    }
-
-    let mut id: Option<String> = None;
-    let mut id_like: Option<String> = None;
-
-    for line in raw.lines() {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("ID=") {
-            id = Some(value.trim_matches('"').trim().to_ascii_lowercase());
-        } else if let Some(value) = line.strip_prefix("ID_LIKE=") {
-            id_like = Some(value.trim_matches('"').trim().to_ascii_lowercase());
-        }
-    }
-
-    if let Some(id) = id {
-        return Some(normalize_os_id(&id));
-    }
-    if let Some(id_like) = id_like {
-        for token in id_like.split_whitespace() {
-            let normalized = normalize_os_id(token);
-            if normalized != "linux" {
-                return Some(normalized);
-            }
-        }
-    }
-
-    if lower.contains("mac os") || lower.contains("macos") || lower.contains("darwin") {
-        return Some("macos".into());
-    }
-    if lower.contains("freebsd") {
-        return Some("freebsd".into());
-    }
-    if lower.contains("openbsd") {
-        return Some("openbsd".into());
-    }
-    if lower.contains("windows") || lower.contains("mingw") || lower.contains("msys") {
-        return Some("windows".into());
-    }
-    if lower.contains("linux") {
-        return Some("linux".into());
-    }
-    None
-}
-
-fn normalize_os_id(id: &str) -> String {
-    match id {
-        "ubuntu" => "ubuntu",
-        "debian" => "debian",
-        "fedora" => "fedora",
-        "arch" | "archarm" | "endeavouros" | "manjaro" | "garuda" => "arch",
-        "centos" => "centos",
-        "rhel" | "redhat" => "rhel",
-        "rocky" => "rocky",
-        "almalinux" | "alma" => "alma",
-        "opensuse" | "opensuse-leap" | "opensuse-tumbleweed" | "sles" | "suse" => "opensuse",
-        "alpine" => "alpine",
-        "pop" | "pop-os" => "pop",
-        "linuxmint" | "mint" => "mint",
-        "kali" => "kali",
-        "amzn" | "amazon" | "amazonlinux" => "amazon",
-        "raspbian" | "raspberrypi" | "raspios" => "raspberry",
-        "gentoo" => "gentoo",
-        "void" => "void",
-        "nixos" => "nixos",
-        "nobara" => "nobara",
-        "proxmox" | "pve" => "proxmox",
-        other => other,
-    }
-    .to_string()
-}
-
-fn emit_log(app: &AppHandle, session_id: &str, message: &str) {
-    let _ = app.emit(
-        "connection-log",
-        ConnectionLogEvent {
-            session_id: session_id.to_string(),
-            message: message.to_string(),
-        },
-    );
-}
-
-fn emit_status(app: &AppHandle, session_id: &str, status: &str, error: Option<String>) {
-    let _ = app.emit(
-        "terminal-status",
-        TerminalStatusEvent {
-            session_id: session_id.to_string(),
-            status: status.to_string(),
-            error,
-        },
-    );
 }
 
 /// One-shot SSH + SFTP install of a public key into `~/.ssh/authorized_keys`.
@@ -2451,37 +2338,36 @@ pub async fn install_authorized_key(
         );
     }
 
-    let config = Arc::new(client::Config {
+    let config = || client::Config {
         inactivity_timeout: Some(std::time::Duration::from_secs(60)),
-        preferred: strict_ssh_preferences(),
         ..Default::default()
-    });
+    };
 
     let session_id = format!("install-key-{}", Uuid::new_v4());
     let key_mismatch = Arc::new(parking_lot::Mutex::new(false));
-
+    let prompting = Prompting::default();
     let make_handler = |hop: &Host, _is_target: bool| {
-        Ok(SshClientHandler {
-            db: db.clone(),
-            app: app.clone(),
-            session_id: session_id.clone(),
-            hostname: hop.hostname.clone(),
-            port: hop.port,
-            key_mismatch: key_mismatch.clone(),
-            forward_agent: false,
-        })
+        Ok(SshClientHandler::new(
+            &db,
+            &app,
+            &session_id,
+            hop,
+            &key_mismatch,
+            &prompting,
+        ))
     };
-    let chain = super::connect::connect_chain(&db, &host, config, make_handler, None, &|_| {})
-        .await
-        .map_err(|err| {
-            if *key_mismatch.lock() {
-                anyhow::anyhow!(
-                    "Host key mismatch - trust the new key from a normal connection first."
-                )
-            } else {
-                err
-            }
-        })?;
+    let chain =
+        super::connect::connect_chain(&db, &host, &config, make_handler, None, &prompting, &|_| {})
+            .await
+            .map_err(|err| {
+                if *key_mismatch.lock() {
+                    anyhow::anyhow!(
+                        "Host key mismatch - trust the new key from a normal connection first."
+                    )
+                } else {
+                    err
+                }
+            })?;
     let _jumps = chain.jumps;
     let session = chain.session;
 

@@ -168,6 +168,10 @@ pub struct HostOptions {
     /// that matter (see `risky`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protect: bool,
+    /// Also offer algorithms that are out of date (SHA-1, CBC), for old
+    /// routers and servers that speak nothing newer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_algorithms: bool,
 }
 
 impl HostOptions {
@@ -380,6 +384,9 @@ pub struct TerminalStatusEvent {
     pub session_id: String,
     pub status: String,
     pub error: Option<String>,
+    /// The kind of `error`, when there is a way out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<crate::sessions::trouble::Trouble>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

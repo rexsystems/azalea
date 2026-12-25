@@ -96,9 +96,7 @@ pub fn update_host(
         }
     }
 
-    let has_password = crate::keys::get_host_password(&id)
-        .map(|p| p.is_some())
-        .unwrap_or(false);
+    let has_password = has_saved_password(&id);
     let preferred = input.auth_type.unwrap_or_else(|| host.auth_type.clone());
     host.auth_type = resolve_auth_type(&preferred, host.key_id.is_some(), has_password);
 
@@ -169,10 +167,14 @@ fn normalize_mac(mac: Option<String>) -> Option<String> {
     })
 }
 
+/// A password that is saved but can't be read right now (locked keychain)
+/// counts as saved.
+pub(crate) fn has_saved_password(host_id: &str) -> bool {
+    crate::keys::get_host_password(host_id).map_or(true, |password| password.is_some())
+}
+
 pub fn host_has_password(id: String) -> Result<bool, String> {
-    crate::keys::get_host_password(&id)
-        .map(|p| p.is_some())
-        .map_err(|err| err.to_string())
+    Ok(has_saved_password(&id))
 }
 
 pub fn delete_host(db: crate::host::State<'_, SharedDatabase>, id: String) -> Result<(), String> {

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use azalea_core::sessions::trouble::Trouble;
 use gpui::{Context, Window};
 use serde_json::Value;
 
@@ -12,12 +13,15 @@ use crate::ui::overlay::Confirm;
 
 pub const DEFAULT_COLS: u32 = 120;
 pub const DEFAULT_ROWS: u32 = 30;
-const RECONNECT_DELAYS_MS: [u64; 5] = [2500, 5000, 10000, 20000, 30000];
+/// The first try comes at once: most drops are a blip.
+const RECONNECT_DELAYS_MS: [u64; 6] = [600, 2500, 5000, 10000, 20000, 30000];
 
 impl AppState {
     // ---------- connecting ----------
 
-    pub(crate) fn host_needs_key(host: &Host) -> bool {
+    /// Whether the host has nothing to sign in with yet. Reads the system
+    /// keychain, which can take its time, so never call it on the UI thread.
+    fn needs_key(host: &Host) -> bool {
         // Telnet and serial consoles log in on the line itself.
         if host.options.telnet || host.options.serial.is_some() {
             return false;
@@ -31,10 +35,15 @@ impl AppState {
         }
         if let Some(key_id) = &host.key_id {
             // Ghost key_id after a Keychain delete: the host still points at
-            // the old id until the user picks again.
-            return !api::private_key_present(key_id.clone()).unwrap_or(false);
+            // the old id until the user picks again. A keychain that can't be
+            // read is not a missing key.
+            return !api::private_key_present(key_id.clone()).unwrap_or(true);
         }
         true
+    }
+
+    pub(crate) async fn host_needs_key(host: Host) -> bool {
+        bridge::blocking(move || Self::needs_key(&host)).await
     }
 
     /// connectToHost. Resolves to the new session id, or None.
@@ -59,7 +68,6 @@ impl AppState {
 
             let _ = this.update(cx, |this, cx| {
                 this.connecting_host_id = Some(target.id.clone());
-                this.connection_error = None;
                 this.set_status(format!("Connecting to {}...", target.name), cx);
             });
 
@@ -71,26 +79,14 @@ impl AppState {
                 Ok(id) => id,
                 Err(err) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.connect_failed(&target, String::new(), err, cx)
+                        this.connecting_host_id = None;
+                        this.set_status(format!("Connection failed: {err}"), cx);
                     });
                     return None;
                 }
             };
             let _ = this.update(cx, |this, cx| {
-                this.tabs.push(TabSession {
-                    id: session_id.clone(),
-                    host_id: target.id.clone(),
-                    title: target.name.clone(),
-                    hostname: target.hostname.clone(),
-                    port: target.port,
-                    username: target.username.clone(),
-                    status: TabStatus::Connecting,
-                    error: None,
-                    logs: vec!["Starting session...".into()],
-                    had_connected: false,
-                    split_group: None,
-                    popped_out: false,
-                });
+                this.tabs.push(TabSession::connecting(&session_id, &target));
                 this.ensure_terminal(&session_id, false, cx);
                 if let Some(text) = &text {
                     crate::terminal::keep::restore(&session_id, text);
@@ -108,42 +104,13 @@ impl AppState {
             .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(err) = &started {
-                    this.connect_failed(&target, session_id.clone(), err.clone(), cx);
+                    this.session_failed(&session_id, err.clone(), None, cx);
                 }
                 this.connecting_host_id = None;
                 cx.notify();
             });
             started.ok().map(|_| session_id)
         })
-    }
-
-    fn connect_failed(
-        &mut self,
-        target: &Host,
-        session_id: String,
-        err: String,
-        cx: &mut Context<Self>,
-    ) {
-        let msg = err;
-        self.status_message = format!("Connection failed: {msg}").into();
-        let logs = vec![format!("Failed to start session: {msg}")];
-        if !session_id.is_empty() {
-            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
-                tab.status = TabStatus::Error;
-                tab.error = Some(msg.clone());
-                tab.logs = logs.clone();
-            }
-        }
-        self.connection_error = Some(ConnectionErrorState {
-            session_id,
-            host_id: target.id.clone(),
-            host_name: target.name.clone(),
-            message: msg,
-            logs,
-        });
-        self.connecting_host_id = None;
-        self.pending_confirm = None;
-        cx.notify();
     }
 
     /// Asks how to sign in when the host has neither a key nor a password,
@@ -154,15 +121,27 @@ impl AppState {
         host: Host,
         cx: &mut gpui::AsyncApp,
     ) -> Option<Host> {
-        if !Self::host_needs_key(&host) {
+        if !Self::host_needs_key(host.clone()).await {
             return Some(host);
         }
+        Self::ask_sign_in(this, core, host, false, cx).await
+    }
+
+    /// Asks for a password or a key and saves the answer on the host.
+    pub(super) async fn ask_sign_in(
+        this: &gpui::WeakEntity<Self>,
+        core: &azalea_core::host::AppHandle,
+        host: Host,
+        only_keys: bool,
+        cx: &mut gpui::AsyncApp,
+    ) -> Option<Host> {
         let (tx, rx) = futures::channel::oneshot::channel();
         let asked = host.clone();
         this.update(cx, |this, cx| {
             this.key_picker = Some(KeyPicker {
                 host: asked,
-                focus_password: true,
+                focus_password: !only_keys,
+                only_keys,
                 resolve: tx,
             });
             cx.notify();
@@ -226,6 +205,7 @@ impl AppState {
             username: String::new(),
             status: TabStatus::Connecting,
             error: None,
+            trouble: None,
             logs: Vec::new(),
             had_connected: true,
             split_group: None,
@@ -246,7 +226,6 @@ impl AppState {
     // ---------- tabs ----------
 
     pub fn select_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.connection_error = None;
         self.active_tab_id = Some(tab_id.to_string());
         self.viewing_terminal = true;
         self.after_view_change(cx);
@@ -299,6 +278,8 @@ impl AppState {
         self.pending_cd.remove(tab_id);
         self.pending_line.remove(tab_id);
         self.live_stop_session(tab_id);
+        self.drop_questions(tab_id);
+        self.failure_log_open.remove(tab_id);
         self.stop_agent(tab_id, cx);
         if self.live_shares.contains_key(tab_id) {
             self.stop_share(tab_id, cx);
@@ -500,20 +481,12 @@ impl AppState {
             },
         );
         if attempt == 0 {
-            self.status_message = "Disconnected - checking host…".into();
+            self.status_message = "Connection lost, reconnecting…".into();
         }
-        let check_at = 900u64.min((delay as f64 * 0.35).floor() as u64);
         let id = session_id.to_string();
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(check_at))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.set_reconnect_phase(&id, ReconnectPhase::Checking, None);
-                cx.notify();
-            });
-            cx.background_executor()
-                .timer(Duration::from_millis(delay - check_at))
+                .timer(Duration::from_millis(delay))
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // Detach this task's slot before starting the next attempt.
@@ -543,7 +516,7 @@ impl AppState {
             .await;
             if let Err(err) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.schedule_reconnect(&session_id, Some(bridge::clean_err(err)), cx)
+                    this.session_failed(&session_id, bridge::clean_err(err), None, cx)
                 });
             }
         })
@@ -597,13 +570,15 @@ impl AppState {
         }));
         self.listeners.push(on("terminal-status", |this, p, cx| {
             this.on_terminal_status(p, cx);
-            // The terminal's own listener (handleTerminalStatusChange) runs after App's.
-            if let Some(id) = p["session_id"].as_str() {
-                if this.terminal_views.contains_key(id) {
-                    let status = p["status"].as_str().unwrap_or("").to_string();
-                    let error = p["error"].as_str().map(str::to_string);
-                    this.on_terminal_view_status(id, &status, error, cx);
-                }
+            // What happens to an SSH tab after a drop is decided above.
+            let (Some(id), Some(status)) = (p["session_id"].as_str(), p["status"].as_str()) else {
+                return;
+            };
+            if this.terminal_views.contains_key(id)
+                && (status == "connected" || api::is_local_session(id))
+            {
+                let error = p["error"].as_str().map(str::to_string);
+                this.on_terminal_view_status(id, status, error, cx);
             }
         }));
         self.listeners.push(on("connection-log", |this, p, cx| {
@@ -617,13 +592,17 @@ impl AppState {
         }));
         self.listeners.push(on("host-key-mismatch", |this, p, cx| {
             if let Ok(ev) = serde_json::from_value::<HostKeyMismatchEvent>(p.clone()) {
-                this.key_mismatch = Some(ev);
+                this.key_mismatches
+                    .retain(|x| x.session_id != ev.session_id);
+                this.key_mismatches.push(ev);
                 cx.notify();
             }
         }));
         self.listeners.push(on("host-key-unknown", |this, p, cx| {
             if let Ok(ev) = serde_json::from_value::<HostKeyUnknownEvent>(p.clone()) {
-                this.unknown_host_key = Some(ev);
+                this.unknown_host_keys
+                    .retain(|x| x.session_id != ev.session_id);
+                this.unknown_host_keys.push(ev);
                 cx.notify();
             }
         }));
@@ -675,6 +654,9 @@ impl AppState {
         };
         let status = p["status"].as_str().unwrap_or("").to_string();
         let error = p["error"].as_str().map(str::to_string);
+        let trouble: Option<Trouble> = serde_json::from_value(p["trouble"].clone()).ok().flatten();
+        // The attempt that asked is over, one way or the other.
+        self.drop_questions(&session_id);
 
         // Shell ended cleanly (exit / Ctrl+D): close the tab, no confirm, no reconnect.
         if status == "exited" && crate::terminal::agent::is_agent(&session_id) {
@@ -702,49 +684,29 @@ impl AppState {
         if status == "error" {
             let msg = error.unwrap_or_else(|| "Connection failed".into());
             if msg == "HOST_KEY_CHANGED" {
-                // The mismatch dialog comes from host-key-mismatch; never
-                // auto-reconnect into the same failure.
-                self.clear_reconnect_state(&session_id, cx);
-                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
-                    tab.status = TabStatus::Error;
-                    tab.error = Some("Server key changed".into());
-                }
-                self.set_status("Server host key changed", cx);
+                // The dialog comes from host-key-mismatch; never reconnect by
+                // itself into the same failure.
+                let msg =
+                    "The server's key is not the one Azalea knows, so nothing was sent to it."
+                        .to_string();
+                self.session_failed(&session_id, msg, Some(Trouble::ServerKey), cx);
                 return;
             }
-            let Some(index) = self.tabs.iter().position(|t| t.id == session_id) else {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) else {
                 return;
             };
-            let mut logs = self.tabs[index].logs.clone();
-            logs.push(format!("Error: {msg}"));
-            let had = self.tabs[index].had_connected;
-            if !had {
-                let tab = &self.tabs[index];
-                self.connection_error = Some(ConnectionErrorState {
-                    session_id: session_id.clone(),
-                    host_id: tab.host_id.clone(),
-                    host_name: tab.title.clone(),
-                    message: msg.clone(),
-                    logs: logs.clone(),
-                });
-                self.pending_confirm = None;
-                self.status_message = msg.clone().into();
-            }
-            {
-                let tab = &mut self.tabs[index];
-                tab.status = if had {
-                    TabStatus::Reconnecting
-                } else {
-                    TabStatus::Error
-                };
+            // Mid-session drop: stay in the terminal and try again, unless the
+            // server gave an answer that won't change.
+            let retry = tab.had_connected && trouble.is_none_or(Trouble::may_pass);
+            tab.logs.push(format!("Error: {msg}"));
+            if retry {
+                tab.status = TabStatus::Reconnecting;
                 tab.error = Some(msg.clone());
-                tab.logs = logs;
-            }
-            if had {
-                // Mid-session drop: stay in the terminal with the reconnect UI.
                 self.schedule_reconnect(&session_id, Some(msg), cx);
+                cx.notify();
+            } else {
+                self.session_failed(&session_id, msg, trouble, cx);
             }
-            cx.notify();
             return;
         }
 
@@ -753,6 +715,7 @@ impl AppState {
             if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
                 tab.status = TabStatus::Connected;
                 tab.error = None;
+                tab.trouble = None;
                 tab.had_connected = true;
             }
             self.after_tabs_changed(cx);
@@ -777,6 +740,17 @@ impl AppState {
                 tab.error = error;
             }
             cx.notify();
+        }
+    }
+
+    /// Closes the dialogs of a session that nobody waits on anymore.
+    fn drop_questions(&mut self, session_id: &str) {
+        self.unknown_host_keys
+            .retain(|k| k.session_id != session_id);
+        let before = self.auth_prompts.len();
+        self.auth_prompts.retain(|p| p.session_id != session_id);
+        if self.auth_prompts.len() != before {
+            self.pages.auth_prompt_changed = true;
         }
     }
 

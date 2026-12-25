@@ -2,6 +2,25 @@
 
 What changed in each stable release. Nightly builds list their commits on the [releases page](https://github.com/rexsystems/azalea/releases).
 
+## Unreleased
+
+### Changed
+
+- When a host can't be reached, its tab says why in plain words and offers what helps: try again, sign in another way, wake the machine, allow old algorithms, or edit the host. It used to be one dialog for all tabs.
+- Old routers and servers that speak only outdated SSH can be allowed one by one (Advanced in the host). Servers limited to NIST curves work without that.
+- After a dropped connection the first try to reconnect comes at once.
+
+### Fixed
+
+- Connecting works the first time in cases where it failed now and then: names with both an IPv6 and an IPv4 address, busy servers that hang up at first, servers that allow few sign-in tries, agents with many keys (the one that worked is tried first), and servers with several host keys.
+- A connection lost during sign-in was shown as a wrong password. A locked system keychain was taken for "no password saved", and a backup or sync made at that moment left the passwords out.
+- Closing or retrying a tab that was still connecting left the old attempt running, and its late failure could end the new one.
+- One stuck server no longer holds up typing in the other terminals, and big pastes no longer hang.
+- After the laptop slept, dead sessions are noticed and reconnected within seconds.
+- The server always gets the terminal's real size, also after a reconnect.
+- A changed host address or user is used on the next reconnect.
+- When the server signs you in but gives no shell, the tab says so instead of closing.
+
 ## 0.4.0
 
 ### New

@@ -378,28 +378,6 @@ pub fn validate_host_form(values: &HostFormValues) -> Option<String> {
     None
 }
 
-pub fn looks_like_unreachable_error(message: &str) -> bool {
-    let m = message.to_lowercase();
-    [
-        "timed out",
-        "timeout",
-        "connection refused",
-        "network unreachable",
-        "no route to host",
-        "host is down",
-        "failed to connect",
-        "could not connect",
-        "unreachable",
-        "connection reset",
-        "os error 101",
-        "os error 110",
-        "os error 111",
-        "os error 113",
-    ]
-    .iter()
-    .any(|needle| m.contains(needle))
-}
-
 pub fn wol_broadcast_for_host(hostname: &str) -> Option<String> {
     let value = hostname.trim();
     if !is_dotted_quad(value) {

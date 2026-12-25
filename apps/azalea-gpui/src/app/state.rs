@@ -6,6 +6,7 @@ use azalea_core::models::{
     Host, HostGroup, HostKeyMismatchEvent, HostKeyUnknownEvent, PortForwardStatus, Snippet,
     SshKeyRecord,
 };
+use azalea_core::sessions::trouble::Trouble;
 use azalea_core::store::accounts::AccountRecord;
 use gpui::{
     div, prelude::*, AnyElement, App, Context, FocusHandle, Focusable, IntoElement, Render,
@@ -111,6 +112,8 @@ pub struct TabSession {
     pub username: String,
     pub status: TabStatus,
     pub error: Option<String>,
+    /// The kind of `error`, when there is a way out of it.
+    pub trouble: Option<Trouble>,
     pub logs: Vec<String>,
     pub had_connected: bool,
     /// Tabs with the same group are tiled together in split view.
@@ -118,13 +121,25 @@ pub struct TabSession {
     pub popped_out: bool,
 }
 
-#[derive(Clone, Debug)]
-pub struct ConnectionErrorState {
-    pub session_id: String,
-    pub host_id: String,
-    pub host_name: String,
-    pub message: String,
-    pub logs: Vec<String>,
+impl TabSession {
+    /// A tab that is about to connect to `host`.
+    pub fn connecting(id: &str, host: &Host) -> Self {
+        Self {
+            id: id.to_string(),
+            host_id: host.id.clone(),
+            title: host.name.clone(),
+            hostname: host.hostname.clone(),
+            port: host.port,
+            username: host.username.clone(),
+            status: TabStatus::Connecting,
+            error: None,
+            trouble: None,
+            logs: vec!["Starting session...".into()],
+            had_connected: false,
+            split_group: None,
+            popped_out: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -148,7 +163,6 @@ pub struct AuthPromptEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReconnectPhase {
     Disconnected,
-    Checking,
     Reconnecting,
 }
 
@@ -170,6 +184,8 @@ pub enum SignIn {
 pub struct KeyPicker {
     pub host: Host,
     pub focus_password: bool,
+    /// The server doesn't take passwords.
+    pub only_keys: bool,
     pub resolve: futures::channel::oneshot::Sender<Option<SignIn>>,
 }
 
@@ -242,8 +258,9 @@ pub struct AppState {
     pub ai_panel_session_id: Option<String>,
     pub forwards_open: bool,
     pub forward_statuses: HashMap<String, HashMap<String, PortForwardStatus>>,
-    pub key_mismatch: Option<HostKeyMismatchEvent>,
-    pub unknown_host_key: Option<HostKeyUnknownEvent>,
+    /// Server keys the user has to look at, one dialog at a time.
+    pub key_mismatches: Vec<HostKeyMismatchEvent>,
+    pub unknown_host_keys: Vec<HostKeyUnknownEvent>,
     pub auth_prompts: Vec<AuthPromptEvent>,
     pub connect_overlay_tab_id: Option<String>,
     pub connect_anim: Option<crate::app::connect_screen::ConnectAnim>,
@@ -261,9 +278,13 @@ pub struct AppState {
     /// The blanks of a snippet being filled in, and what was typed before.
     pub vars_dialog: Option<crate::app::snippet_vars::VarsDialog>,
     pub snippet_values: HashMap<String, String>,
-    pub connection_error: Option<ConnectionErrorState>,
+    /// Failed tabs whose log is unfolded.
+    pub failure_log_open: HashSet<String>,
+    /// The tab to try again once the host being edited is saved.
+    pub retry_after_edit: Option<String>,
     pub update_toast: Option<crate::app::update_toast::UpdateToast>,
-    pub wake_busy: bool,
+    /// The tab whose machine was just sent a wake-up packet.
+    pub waking: Option<String>,
     pub key_picker: Option<KeyPicker>,
     pub focus_settings_sync: bool,
     pub focus_settings_import: bool,
@@ -338,8 +359,8 @@ impl AppState {
             ai_panel_session_id: None,
             forwards_open: false,
             forward_statuses: HashMap::new(),
-            key_mismatch: None,
-            unknown_host_key: None,
+            key_mismatches: Vec::new(),
+            unknown_host_keys: Vec::new(),
             auth_prompts: Vec::new(),
             connect_overlay_tab_id: None,
             connect_anim: None,
@@ -354,9 +375,10 @@ impl AppState {
             pending_prompt: None,
             vars_dialog: None,
             snippet_values: HashMap::new(),
-            connection_error: None,
+            failure_log_open: Default::default(),
+            retry_after_edit: None,
             update_toast: None,
-            wake_busy: false,
+            waking: None,
             key_picker: None,
             focus_settings_sync: false,
             focus_settings_import: false,

@@ -33,6 +33,7 @@ impl AppState {
         self.editing_host = None;
         self.drawer_initial = None;
         self.default_group_id = None;
+        self.retry_after_edit = None;
         cx.notify();
     }
 
@@ -104,7 +105,10 @@ impl AppState {
             created
         };
         self.refresh_hosts(cx);
-        if connect_after {
+        if let Some(failed) = self.retry_after_edit.take() {
+            self.select_tab(&failed, cx);
+            self.restart_session(&failed, cx);
+        } else if connect_after {
             self.connect_host(host, cx);
         }
         Ok(())

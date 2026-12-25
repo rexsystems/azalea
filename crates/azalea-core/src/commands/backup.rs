@@ -98,16 +98,28 @@ pub fn export_backup(
 }
 
 pub fn build_backup(db: &SharedDatabase, settings: Option<Value>) -> Result<AzaleaBackup, String> {
-    let db = db.lock();
-    let groups = db.list_groups().map_err(|err| err.to_string())?;
-    let hosts = db.list_hosts().map_err(|err| err.to_string())?;
-    let keys = db.list_keys().map_err(|err| err.to_string())?;
+    // Only the lists are read under the lock: the keychain can take its time,
+    // and may even ask the user to unlock it.
+    let (groups, hosts, keys) = {
+        let db = db.lock();
+        (
+            db.list_groups().map_err(|err| err.to_string())?,
+            db.list_hosts().map_err(|err| err.to_string())?,
+            db.list_keys().map_err(|err| err.to_string())?,
+        )
+    };
+    // A copy without the passwords it should have is worse than none: syncing
+    // it would take them from the other computers too.
+    let unreadable = |what: &str, err: anyhow::Error| {
+        format!("Nothing was copied, because the secret of {what} can't be read: {err}")
+    };
 
-    let backup_hosts: Vec<BackupHost> = hosts
+    let backup_hosts = hosts
         .into_iter()
         .map(|host| {
-            let password = get_host_password(&host.id).ok().flatten();
-            BackupHost {
+            let password =
+                get_host_password(&host.id).map_err(|err| unreadable(&host.name, err))?;
+            Ok(BackupHost {
                 id: host.id,
                 name: host.name,
                 hostname: host.hostname,
@@ -123,15 +135,16 @@ pub fn build_backup(db: &SharedDatabase, settings: Option<Value>) -> Result<Azal
                 updated_at: host.updated_at,
                 password,
                 options: host.options,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
 
-    let backup_keys: Vec<BackupKey> = keys
+    let backup_keys = keys
         .into_iter()
         .map(|key| {
-            let private_key_pem = get_private_key(&key.id).ok().flatten();
-            BackupKey {
+            let private_key_pem =
+                get_private_key(&key.id).map_err(|err| unreadable(&key.name, err))?;
+            Ok(BackupKey {
                 id: key.id,
                 name: key.name,
                 public_key: key.public_key,
@@ -139,9 +152,9 @@ pub fn build_backup(db: &SharedDatabase, settings: Option<Value>) -> Result<Azal
                 fingerprint: key.fingerprint,
                 created_at: key.created_at,
                 private_key_pem,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
 
     Ok(AzaleaBackup {
         format: BACKUP_FORMAT.to_string(),

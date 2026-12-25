@@ -1,4 +1,4 @@
-use super::connect::{connect_chain, Chain};
+use super::connect::{connect_chain, Chain, Prompting};
 use super::manager::strict_ssh_preferences;
 use crate::host::ipc::Channel as IpcChannel;
 use crate::{models::Host, store::SharedDatabase};
@@ -6,7 +6,7 @@ use futures_util::{stream, StreamExt};
 use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh::{client, ChannelMsg};
 use serde::Serialize;
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 use tokio::sync::watch;
 
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -223,7 +223,6 @@ pub(crate) async fn connect_trusted(
     db: &SharedDatabase,
     host: &Host,
 ) -> anyhow::Result<Chain<BatchHandler>> {
-    let config = Arc::new(batch_ssh_config());
     let make_handler = |hop: &Host, _is_target: bool| {
         let fingerprint = db
             .lock()
@@ -237,8 +236,16 @@ pub(crate) async fn connect_trusted(
             })?;
         Ok(BatchHandler { fingerprint })
     };
-    connect_chain(db, host, config, make_handler, None, &|_| {})
-        .await
+    connect_chain(
+        db,
+        host,
+        &batch_ssh_config,
+        make_handler,
+        None,
+        &Prompting::default(),
+        &|_| {},
+    )
+    .await
         .map_err(|err| {
             anyhow::anyhow!("SSH connection failed: {err}. If the server key changed, connect normally first to verify it.")
         })
@@ -337,6 +344,7 @@ fn forward_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn event_sink() -> (
         IpcChannel<BatchEvent>,

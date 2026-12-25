@@ -146,6 +146,7 @@ function isAuthFailureMessage(message: string): boolean {
     /public key authentication failed/i.test(message) ||
     /password authentication failed/i.test(message) ||
     /no credentials configured/i.test(message) ||
+    /didn't accept|saved to sign in|doesn't take (passwords|keys)/i.test(message) ||
     /could not load ssh key/i.test(message)
   );
 }

@@ -3,22 +3,28 @@
 //! passwords and keyboard-interactive (2FA) prompts.
 
 use std::collections::HashSet;
+use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use russh::client::{self, KeyboardInteractiveAuthResponse};
+use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::client::{AgentClient, AgentStream};
+use russh::keys::agent::AgentIdentity;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg};
+use russh::{MethodKind, MethodSet};
+use tokio::io::{AsyncRead, AsyncWrite};
 
+use super::dial::{Heard, Listening, Trial};
+use super::manager::ssh_preferences;
+use super::trouble::{Failed, Trouble};
 use crate::keys::{get_host_password, load_key_pair};
 use crate::models::Host;
 use crate::store::SharedDatabase;
 
 /// Longest jump chain followed, counting every hop before the target.
 pub const MAX_JUMPS: usize = 4;
-/// Agent keys offered before moving on, so servers with MaxAuthTries 6
-/// still leave room for a password.
-const MAX_AGENT_KEYS: usize = 5;
 /// Servers may send any number of info requests; stop a runaway exchange.
 const MAX_PROMPT_ROUNDS: usize = 8;
 
@@ -229,106 +235,355 @@ pub fn resolve_route(db: &SharedDatabase, host: &Host) -> anyhow::Result<Vec<Hos
     Ok(route)
 }
 
+/// Longest wait for the server to finish the SSH handshake once it took the
+/// connection.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest wait during sign-in. Servers that look up names or delay after a
+/// wrong password need more than a moment.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(75);
+/// Pauses before trying again when a server hangs up before sign-in, which
+/// busy servers do on purpose (sshd's MaxStartups).
+const HANDSHAKE_RETRIES: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1800)];
+/// Connections used up on one sign-in. Servers hang up after a few failed
+/// tries (MaxAuthTries); the next connection goes on where the last stopped.
+const SIGN_IN_CONNECTIONS: usize = 4;
+
+/// Counts the questions the user is looking at right now. While one is open,
+/// the clock on the server stands still.
+#[derive(Clone, Default)]
+pub struct Prompting(Arc<AtomicUsize>);
+
+pub struct PromptOpen(Arc<AtomicUsize>);
+
+impl Prompting {
+    /// Stops the clock until the guard is dropped.
+    pub fn pause(&self) -> PromptOpen {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        PromptOpen(self.0.clone())
+    }
+
+    fn open(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+impl Drop for PromptOpen {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `work`'s result, or None when it took longer than `limit`, not counting
+/// the time the user spent answering.
+async fn within<T>(
+    limit: Duration,
+    prompting: &Prompting,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    const TICK: Duration = Duration::from_millis(250);
+    tokio::pin!(work);
+    let mut waited = Duration::ZERO;
+    loop {
+        match tokio::time::timeout(TICK, &mut work).await {
+            Ok(done) => return Some(done),
+            Err(_) if prompting.open() => {}
+            Err(_) => {
+                waited += TICK;
+                if waited >= limit {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// Whether the connection went away, as opposed to the server saying no.
+fn hung_up(err: &russh::Error) -> bool {
+    use std::io::ErrorKind as K;
+    match err {
+        russh::Error::HUP
+        | russh::Error::Disconnect
+        | russh::Error::SendError
+        | russh::Error::RecvError => true,
+        russh::Error::IO(e) => matches!(
+            e.kind(),
+            K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof
+        ),
+        _ => false,
+    }
+}
+
+/// Algorithms that "Allow old algorithms" adds.
+const OLD_ALGORITHMS: [&str; 8] = [
+    "diffie-hellman-group14-sha1",
+    "diffie-hellman-group-exchange-sha1",
+    "diffie-hellman-group1-sha1",
+    "aes256-cbc",
+    "aes192-cbc",
+    "aes128-cbc",
+    "hmac-sha1",
+    "hmac-sha1-etm@openssh.com",
+];
+
+/// Why the handshake with `hop` failed, in a sentence.
+fn explain_handshake(hop: &Host, err: &russh::Error, heard: &Heard) -> anyhow::Error {
+    let name = &hop.name;
+    if let Some(line) = heard.not_ssh() {
+        let lower = line.to_lowercase();
+        return if lower.contains("not allowed") || lower.contains("maxstartups") {
+            anyhow::anyhow!("{name} turns connections away right now (\"{line}\"). That passes; try again in a minute.")
+        } else {
+            anyhow::anyhow!(
+                "What answers on port {} of {name} is not SSH: \"{line}\"",
+                hop.port
+            )
+        };
+    }
+    match err {
+        russh::Error::NoCommonAlgo { theirs, .. } => {
+            // Their list also carries extension markers (ext-info-s, kex-strict-…).
+            let list = theirs
+                .iter()
+                .filter(|name| !name.starts_with("ext-info") && !name.starts_with("kex-strict"))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if theirs.iter().any(|t| OLD_ALGORITHMS.contains(&t.as_str())) {
+                Failed::new(
+                    Trouble::OldAlgorithms,
+                    format!("{name} only speaks an old kind of SSH that is off by default because it is weak ({list})."),
+                )
+            } else {
+                anyhow::anyhow!("{name} only speaks SSH algorithms Azalea doesn't have ({list}).")
+            }
+        }
+        russh::Error::UnknownKey => Failed::new(
+            Trouble::ServerKey,
+            format!("The server key of {name} was not accepted, so nothing was sent to it."),
+        ),
+        err if hung_up(err) => anyhow::anyhow!(
+            "{name} closed the connection before sign-in. It may be restarting or busy, or it blocks your address for a while (fail2ban)."
+        ),
+        err => anyhow::anyhow!("The SSH handshake with {name} failed: {err}"),
+    }
+}
+
+/// A connected socket or tunnel to one hop.
+enum Line {
+    Tcp(tokio::net::TcpStream),
+    Tunnel(russh::ChannelStream<client::Msg>),
+}
+
+/// Everything about a connection that stays the same for all of its hops.
+struct Route<'a, H: client::Handler> {
+    db: &'a SharedDatabase,
+    target: &'a Host,
+    config: &'a (dyn Fn() -> client::Config + Send + Sync),
+    make_handler: &'a (dyn Fn(&Host, bool) -> anyhow::Result<H> + Send + Sync),
+    prompting: &'a Prompting,
+    log: &'a (dyn Fn(String) + Send + Sync),
+}
+
+impl<H: client::Handler<Error = russh::Error> + Send + 'static> Route<'_, H> {
+    async fn line(
+        &self,
+        hop: &Host,
+        through: Option<(&client::Handle<H>, &Host)>,
+    ) -> anyhow::Result<Line> {
+        let Some((previous, via)) = through else {
+            (self.log)(format!(
+                "Connecting to {}:{} as {}...",
+                hop.hostname, hop.port, hop.username
+            ));
+            // The first hop's own proxy, else the one set on the target.
+            let proxy = hop.options.proxy.as_deref();
+            return Ok(Line::Tcp(
+                match proxy.or(self.target.options.proxy.as_deref()) {
+                    Some(spec) => {
+                        let proxy = super::proxy::parse_proxy(spec)?;
+                        (self.log)(format!("Through the proxy {}...", proxy.display()));
+                        super::proxy::connect_via(&proxy, &hop.hostname, hop.port as u16)
+                            .await
+                            .map_err(|err| {
+                                Failed::new(Trouble::Unreachable, format!("{}: {err:#}", hop.name))
+                            })?
+                    }
+                    None => super::dial::dial(&hop.hostname, hop.port as u16).await?,
+                },
+            ));
+        };
+        (self.log)(format!(
+            "Tunneling to {}:{} through {}...",
+            hop.hostname, hop.port, via.name
+        ));
+        let opening = previous.channel_open_direct_tcpip(
+            hop.hostname.clone(),
+            hop.port as u32,
+            "127.0.0.1",
+            0,
+        );
+        match within(HANDSHAKE_TIMEOUT, self.prompting, opening).await {
+            Some(Ok(channel)) => Ok(Line::Tunnel(channel.into_stream())),
+            Some(Err(err)) => Err(Failed::new(
+                Trouble::Unreachable,
+                format!(
+                    "{} can't reach {} at {}:{} ({err}). Check that address as seen from {}.",
+                    via.name, hop.name, hop.hostname, hop.port, via.name
+                ),
+            )),
+            None => Err(Failed::new(
+                Trouble::Unreachable,
+                format!(
+                    "{} didn't answer through {} (timed out). It may be off, or a firewall blocks the port.",
+                    hop.name, via.name
+                ),
+            )),
+        }
+    }
+
+    async fn shake<S>(
+        &self,
+        config: Arc<client::Config>,
+        stream: S,
+        handler: H,
+    ) -> (
+        Option<Result<client::Handle<H>, russh::Error>>,
+        Heard,
+        Trial,
+    )
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (stream, heard, trial) = Listening::new(stream);
+        let shaking = client::connect_stream(config, stream, handler);
+        let shaken = within(HANDSHAKE_TIMEOUT, self.prompting, shaking).await;
+        (shaken, heard, trial)
+    }
+
+    /// Connects to one hop and finishes the SSH handshake with it.
+    async fn open(
+        &self,
+        hop: &Host,
+        is_target: bool,
+        through: Option<(&client::Handle<H>, &Host)>,
+    ) -> anyhow::Result<client::Handle<H>> {
+        let mut pauses = HANDSHAKE_RETRIES.iter();
+        loop {
+            let line = self.line(hop, through).await?;
+            let handler = (self.make_handler)(hop, is_target)?;
+            let mut config = (self.config)();
+            config.preferred = ssh_preferences(
+                self.db
+                    .lock()
+                    .get_known_host(&hop.hostname, hop.port)
+                    .ok()
+                    .flatten()
+                    .map(|known| known.key_type)
+                    .as_deref(),
+                hop.options.legacy_algorithms,
+            );
+            let config = Arc::new(config);
+            let (shaken, heard, trial) = match line {
+                Line::Tcp(stream) => self.shake(config, stream, handler).await,
+                Line::Tunnel(stream) => self.shake(config, stream, handler).await,
+            };
+            match shaken {
+                Some(Ok(session)) => {
+                    trial.keep();
+                    return Ok(session);
+                }
+                Some(Err(err)) => {
+                    // "Exceeded MaxStartups" is a busy server; other words
+                    // before SSH mean it won't talk to us.
+                    let busy = heard
+                        .not_ssh()
+                        .is_none_or(|line| line.to_lowercase().contains("maxstartups"));
+                    match pauses.next().filter(|_| busy && hung_up(&err)) {
+                        Some(pause) => {
+                            (self.log)(format!("{} hung up. Trying again...", hop.name));
+                            tokio::time::sleep(*pause).await;
+                        }
+                        None => return Err(explain_handshake(hop, &err, &heard)),
+                    }
+                }
+                None => anyhow::bail!(match heard.not_ssh() {
+                    Some(line) => format!(
+                        "What answers on port {} of {} is not SSH: \"{line}\"",
+                        hop.port, hop.name
+                    ),
+                    None => format!(
+                        "{} took the connection but never answered (timed out). Is port {} really SSH?",
+                        hop.name, hop.port
+                    ),
+                }),
+            }
+        }
+    }
+}
+
 /// Connects to `host`, hopping through its jump hosts. `make_handler` builds
 /// the server-key checker for each hop; `log` receives progress lines.
+///
+/// A server that hangs up during the handshake gets another try, and a
+/// sign-in that a server cuts short goes on over a new connection.
 pub async fn connect_chain<H, F>(
     db: &SharedDatabase,
     host: &Host,
-    config: Arc<client::Config>,
+    config: &(dyn Fn() -> client::Config + Send + Sync),
     make_handler: F,
     prompter: Option<&dyn AuthPrompter>,
+    prompting: &Prompting,
     log: &(dyn Fn(String) + Send + Sync),
 ) -> anyhow::Result<Chain<H>>
 where
     H: client::Handler<Error = russh::Error> + Send + 'static,
-    F: Fn(&Host, bool) -> anyhow::Result<H>,
+    F: Fn(&Host, bool) -> anyhow::Result<H> + Send + Sync,
 {
-    let route = resolve_route(db, host)?;
-    let last = route.len() - 1;
+    let hops = resolve_route(db, host)?;
+    let last = hops.len() - 1;
     let mut jumps: Vec<Arc<client::Handle<H>>> = Vec::new();
+    let route = Route {
+        db,
+        target: host,
+        config,
+        make_handler: &make_handler,
+        prompting,
+        log,
+    };
 
-    for (index, hop) in route.iter().enumerate() {
+    for (index, hop) in hops.iter().enumerate() {
         let is_target = index == last;
-        let handler = make_handler(hop, is_target)?;
-        let mut session = match jumps.last() {
-            None => {
-                log(format!(
-                    "Connecting to {}:{} as {}...",
-                    hop.hostname, hop.port, hop.username
-                ));
-                // The first hop's own proxy, else the one set on the target.
-                let proxy = hop
-                    .options
-                    .proxy
-                    .as_deref()
-                    .or(host.options.proxy.as_deref());
-                match proxy {
-                    Some(spec) => {
-                        let proxy = super::proxy::parse_proxy(spec)?;
-                        log(format!("Through the proxy {}...", proxy.display()));
-                        let stream =
-                            super::proxy::connect_via(&proxy, &hop.hostname, hop.port as u16)
-                                .await
-                                .map_err(|err| anyhow::anyhow!("{}: {err}", hop.name))?;
-                        client::connect_stream(config.clone(), stream, handler)
-                            .await
-                            .map_err(|err| anyhow::anyhow!("Could not reach {}: {err}", hop.name))?
-                    }
-                    None => client::connect(
-                        config.clone(),
-                        (hop.hostname.as_str(), hop.port as u16),
-                        handler,
-                    )
-                    .await
-                    .map_err(|err| anyhow::anyhow!("Could not reach {}: {err}", hop.name))?,
+        let mut sign_in = SignIn::new(db, hop, prompting, log).await;
+        let mut connections = 0;
+        let session = loop {
+            let through = jumps
+                .last()
+                .map(|previous| (previous.as_ref(), &hops[index - 1]));
+            let mut session = route.open(hop, is_target, through).await?;
+            connections += 1;
+            log(format!("Authenticating to {}...", hop.name));
+            let signing = sign_in.run(&mut session, prompter);
+            match within(SIGN_IN_TIMEOUT, prompting, signing).await {
+                Some(Ok(Signed::In)) => break session,
+                Some(Ok(Signed::HungUp))
+                    if connections < SIGN_IN_CONNECTIONS && sign_in.has_more() =>
+                {
+                    log(format!(
+                        "{} hung up. Going on where it stopped...",
+                        hop.name
+                    ));
                 }
-            }
-            Some(previous) => {
-                log(format!(
-                    "Tunneling to {}:{} through {}...",
-                    hop.hostname,
-                    hop.port,
-                    route[index - 1].name
-                ));
-                let channel = previous
-                    .channel_open_direct_tcpip(
-                        hop.hostname.clone(),
-                        hop.port as u32,
-                        "127.0.0.1",
-                        0,
-                    )
-                    .await
-                    .map_err(|err| {
-                        anyhow::anyhow!(
-                            "{} could not open a tunnel to {}: {err}",
-                            route[index - 1].name,
-                            hop.name
-                        )
-                    })?;
-                client::connect_stream(config.clone(), channel.into_stream(), handler)
-                    .await
-                    .map_err(|err| anyhow::anyhow!("Could not reach {}: {err}", hop.name))?
+                Some(Ok(_)) => return Err(sign_in.failed(!is_target)),
+                Some(Err(err)) => return Err(err),
+                None => anyhow::bail!("{} stopped answering during sign-in (timed out).", hop.name),
             }
         };
-        log(format!("Authenticating to {}...", hop.name));
-        authenticate(&mut session, hop, prompter, log)
-            .await
-            .map_err(|err| anyhow::anyhow!("{}: {err}", hop.name))?;
         if is_target {
             return Ok(Chain { session, jumps });
         }
         jumps.push(Arc::new(session));
     }
     unreachable!("route always ends with the target host")
-}
-
-async fn rsa_hash<H: client::Handler>(session: &client::Handle<H>) -> Option<HashAlg> {
-    // Prefer rsa-sha2-* (RFC 8332); without EXT_INFO still try sha2-512,
-    // which modern OpenSSH accepts.
-    match session.best_supported_rsa_hash().await {
-        Ok(Some(alg)) => alg,
-        _ => Some(HashAlg::Sha512),
-    }
 }
 
 /// A FIDO/U2F hardware-backed key (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256).
@@ -385,234 +640,746 @@ pub fn certificate_for(
     Ok(Some(cert))
 }
 
-/// Tries, in order: the host's Azalea key, the system agent, the saved
-/// password, then keyboard-interactive (one-time codes, PAM prompts).
-pub async fn authenticate<H: client::Handler>(
-    session: &mut client::Handle<H>,
-    host: &Host,
-    prompter: Option<&dyn AuthPrompter>,
-    log: &(dyn Fn(String) + Send + Sync),
-) -> anyhow::Result<()> {
-    let mut errors: Vec<String> = Vec::new();
-    let password = if is_adhoc_hop(host) {
-        None
-    } else {
-        get_host_password(&host.id)?
-    };
+/// One way to sign in. Each is offered once, over however many connections.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Way {
+    /// No credentials at all. Some servers allow it (Tailscale SSH), and all
+    /// of them answer with the ways they do allow.
+    Open,
+    Certificate,
+    Key,
+    /// A key in the system agent, by fingerprint.
+    Agent(String),
+    Password,
+    Questions,
+}
 
-    if let Some(key_id) = host.key_id.as_ref() {
-        match load_key_pair(key_id) {
-            Ok(key_pair) => {
-                let hash = rsa_hash(session).await;
-                // A certificate for this key goes first: servers that trust
-                // a CA often don't list the key itself.
-                match certificate_for(host, key_pair.public_key()) {
-                    Ok(Some(cert)) => {
-                        let auth = session
-                            .authenticate_openssh_cert(
-                                &host.username,
-                                PrivateKeyWithHashAlg::new(Arc::new(key_pair.clone()), hash),
-                                cert,
-                            )
-                            .await?;
-                        if auth.success() {
-                            log("Signed in with an SSH certificate".to_string());
-                            return Ok(());
-                        }
-                        errors.push("The server didn't accept the certificate".to_string());
-                    }
-                    Ok(None) => {}
-                    Err(why) => {
-                        log(why.clone());
-                        errors.push(why);
-                    }
+impl Way {
+    fn name(&self) -> &'static str {
+        match self {
+            Way::Open => "",
+            Way::Certificate => "the certificate",
+            Way::Key => "the key",
+            Way::Agent(_) => "the keys in the SSH agent",
+            Way::Password => "the saved password",
+            Way::Questions => "the answer",
+        }
+    }
+}
+
+/// How a round of sign-in ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Signed {
+    In,
+    HungUp,
+    No,
+}
+
+/// The server's word on one way to sign in.
+#[derive(PartialEq, Eq)]
+enum Answer {
+    Yes,
+    No,
+    HungUp,
+}
+
+/// Which agent key got into a host last time, in its [host facts].
+///
+/// [host facts]: crate::store::db::Database::host_fact
+const AGENT_KEY_FACT: &str = "agent-key";
+/// Agent keys offered in total. Each connection only takes a few.
+const MAX_AGENT_KEYS: usize = 12;
+/// Longest wait for one agent key: password managers ask the user, hardware
+/// keys want a touch.
+const AGENT_TIMEOUT: Duration = Duration::from_secs(120);
+/// Times the user may mistype a code before the connection fails.
+const QUESTION_ROUNDS: usize = 3;
+
+/// Signing in to one hop: the server is asked what it allows, then gets, in
+/// order, the host's certificate and key, the system agent's keys, the saved
+/// password, and answers to its questions (one-time codes, PAM prompts).
+struct SignIn<'a> {
+    db: &'a SharedDatabase,
+    host: &'a Host,
+    prompting: &'a Prompting,
+    log: &'a (dyn Fn(String) + Send + Sync),
+    password: Option<String>,
+    /// What the server said no to.
+    refused: Vec<&'static str>,
+    /// What couldn't even be offered, in sentences.
+    problems: Vec<String>,
+    tried: HashSet<Way>,
+    /// Steps passed on this connection, when the server wants several. The
+    /// next connection starts over with them.
+    passed: Vec<Way>,
+    /// Ways the connection broke on, so it isn't clear what the server thinks
+    /// of them. They get one more go.
+    again: HashSet<Way>,
+    /// What the server last said it takes; None before it was asked.
+    allowed: Option<MethodSet>,
+    /// What it said the first time. Some servers strike off what was tried.
+    takes: Option<MethodSet>,
+    /// The agent has keys that weren't offered yet.
+    agent_left: bool,
+}
+
+impl<'a> SignIn<'a> {
+    async fn new(
+        db: &'a SharedDatabase,
+        host: &'a Host,
+        prompting: &'a Prompting,
+        log: &'a (dyn Fn(String) + Send + Sync),
+    ) -> Self {
+        let mut problems = Vec::new();
+        let password = if is_adhoc_hop(host) {
+            None
+        } else {
+            // The system keychain may ask the user to unlock it first.
+            let _open = prompting.pause();
+            let id = host.id.clone();
+            match tokio::task::spawn_blocking(move || get_host_password(&id)).await {
+                Ok(Ok(password)) => password,
+                Ok(Err(err)) => {
+                    problems.push(format!("The saved password can't be read: {err}."));
+                    None
                 }
-                let auth = session
-                    .authenticate_publickey(
-                        &host.username,
-                        PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash),
-                    )
-                    .await?;
-                if auth.success() {
-                    return Ok(());
-                }
-                errors.push("Public key authentication failed".to_string());
+                Err(_) => None,
             }
-            Err(err) => errors.push(format!("Could not load SSH key: {err}")),
+        };
+        Self {
+            db,
+            host,
+            prompting,
+            log,
+            password,
+            refused: Vec::new(),
+            problems,
+            tried: HashSet::new(),
+            passed: Vec::new(),
+            again: HashSet::new(),
+            allowed: None,
+            takes: None,
+            agent_left: false,
         }
     }
 
-    let agent_wanted = host.options.use_agent || (host.key_id.is_none() && password.is_none());
-    if agent_wanted {
-        match connect_system_agent().await {
-            Some(mut agent) => {
-                let identities = agent.request_identities().await.unwrap_or_default();
-                if identities.is_empty() {
-                    errors.push("The SSH agent has no keys".to_string());
+    fn allows(&self, kind: MethodKind) -> bool {
+        self.allowed.as_ref().is_none_or(|set| set.contains(&kind))
+    }
+
+    fn due(&self, way: &Way) -> bool {
+        !self.tried.contains(way)
+    }
+
+    fn wants_agent(&self) -> bool {
+        self.host.options.use_agent || (self.host.key_id.is_none() && self.password.is_none())
+    }
+
+    fn problem(&mut self, what: String) {
+        if !self.problems.contains(&what) {
+            (self.log)(what.clone());
+            self.problems.push(what);
+        }
+    }
+
+    /// Whether another connection has anything left to offer.
+    fn has_more(&self) -> bool {
+        if !self.passed.is_empty() {
+            return true;
+        }
+        let key = self.host.key_id.is_some() && self.allows(MethodKind::PublicKey);
+        (key && self.due(&Way::Key))
+            || (self.agent_left && self.allows(MethodKind::PublicKey))
+            || (self.password.is_some()
+                && self.due(&Way::Password)
+                && self.allows(MethodKind::Password))
+            || (self.due(&Way::Questions) && self.allows(MethodKind::KeyboardInteractive))
+    }
+
+    /// Why nobody got in.
+    fn failed(&self, is_jump: bool) -> anyhow::Error {
+        let host = self.host;
+        let name = if is_jump {
+            format!("The jump host {}", host.name)
+        } else {
+            host.name.clone()
+        };
+        if self.refused.is_empty() && self.problems.is_empty() && !self.again.is_empty() {
+            return anyhow::anyhow!(
+                "{name} closed the connection during sign-in. It may be busy, or it blocks your address for a while (fail2ban)."
+            );
+        }
+        let mut said = Vec::new();
+        if !self.refused.is_empty() {
+            said.push(format!(
+                "{name} didn't accept {} for {}.",
+                either(&self.refused),
+                host.username
+            ));
+        }
+        said.extend(self.problems.iter().cloned());
+
+        let took = |kind| self.takes.as_ref().is_none_or(|set| set.contains(&kind));
+        let takes = self.takes.as_ref().and_then(taken);
+        let by_typing = took(MethodKind::Password) || took(MethodKind::KeyboardInteractive);
+        let idle_password = self.password.is_some() && !by_typing;
+        let idle_key = host.key_id.is_some() && !took(MethodKind::PublicKey);
+        match takes {
+            Some(takes) if idle_password || idle_key => {
+                let it = if said.is_empty() { name.as_str() } else { "It" };
+                let what = if idle_password { "passwords" } else { "keys" };
+                said.push(format!("{it} doesn't take {what}, only {takes}."));
+            }
+            Some(takes) if said.is_empty() => said.push(format!(
+                "Nothing is saved to sign in to {name} with. It takes {takes}."
+            )),
+            _ if said.is_empty() => {
+                said.push(format!("Nothing is saved to sign in to {name} with."))
+            }
+            _ => {}
+        }
+        if host.username == "root" && self.refused.contains(&Way::Password.name()) {
+            said.push(
+                "Many servers turn root away with a password even when it is right; try another user, or a key."
+                    .into(),
+            );
+        }
+        let only_keys = self.takes.is_some() && !by_typing;
+        let trouble = if only_keys {
+            Trouble::NeedsKey
+        } else {
+            Trouble::SignIn
+        };
+        Failed::new(trouble, said.join(" "))
+    }
+
+    /// Takes down what the server said about `way`.
+    async fn heard<H: client::Handler>(
+        &mut self,
+        session: &client::Handle<H>,
+        way: Way,
+        result: Result<AuthResult, russh::Error>,
+    ) -> Answer {
+        let gone = match &result {
+            Ok(AuthResult::Success) => return Answer::Yes,
+            // russh reports a lost connection as a refusal that names no
+            // ways to go on.
+            Ok(AuthResult::Failure {
+                remaining_methods, ..
+            }) if remaining_methods.is_empty() => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                session.is_closed()
+            }
+            Ok(_) => false,
+            Err(err) => hung_up(err) || session.is_closed(),
+        };
+        if gone && self.again.insert(way.clone()) {
+            // The line broke, or the server ran out of patience with what came
+            // before. This way deserves a proper try, first in line.
+            return Answer::HungUp;
+        }
+        self.tried.insert(way.clone());
+        if let Ok(AuthResult::Failure {
+            remaining_methods,
+            partial_success,
+        }) = &result
+        {
+            if !remaining_methods.is_empty() {
+                self.takes.get_or_insert_with(|| remaining_methods.clone());
+                self.allowed = Some(remaining_methods.clone());
+            }
+            if *partial_success {
+                (self.log)("That was right; the server wants one more step...".to_string());
+                self.passed.push(way);
+                return Answer::No;
+            }
+        }
+        if way == Way::Open {
+            // Asking is free: servers don't count it as a failed try.
+            return if gone { Answer::HungUp } else { Answer::No };
+        }
+        match &result {
+            Err(err) if !gone => self.problem(format!("Offering {} failed: {err}.", way.name())),
+            _ => {
+                if !self.refused.contains(&way.name()) {
+                    self.refused.push(way.name());
+                    (self.log)(format!("The server didn't accept {}", way.name()));
                 }
-                for identity in identities.into_iter().take(MAX_AGENT_KEYS) {
-                    let key = identity.public_key().into_owned();
-                    let hash = if key.algorithm().is_rsa() {
-                        rsa_hash(session).await
+            }
+        }
+        if gone {
+            Answer::HungUp
+        } else {
+            Answer::No
+        }
+    }
+
+    async fn run<H: client::Handler>(
+        &mut self,
+        session: &mut client::Handle<H>,
+        prompter: Option<&dyn AuthPrompter>,
+    ) -> anyhow::Result<Signed> {
+        if !self.passed.is_empty() {
+            // A new connection knows nothing of the steps already taken.
+            for way in std::mem::take(&mut self.passed) {
+                self.tried.remove(&way);
+            }
+            self.tried.remove(&Way::Open);
+            self.allowed = None;
+        }
+        macro_rules! take {
+            ($answer:expr) => {
+                match $answer {
+                    Answer::Yes => return Ok(Signed::In),
+                    Answer::HungUp => return Ok(Signed::HungUp),
+                    Answer::No => {}
+                }
+            };
+        }
+
+        if self.allowed.is_none() && self.due(&Way::Open) {
+            let result = session.authenticate_none(&self.host.username).await;
+            let answer = self.heard(session, Way::Open, result).await;
+            if answer == Answer::Yes {
+                (self.log)("The server let us in without credentials".to_string());
+            }
+            take!(answer);
+        }
+        // What the user chose goes first; the rest is there as a fallback.
+        if self.host.auth_type == "password" {
+            take!(self.offer_password(session).await);
+        }
+        take!(self.offer_key(session).await);
+        take!(self.offer_agent(session).await);
+        take!(self.offer_password(session).await);
+        take!(self.answer_questions(session, prompter).await?);
+        Ok(Signed::No)
+    }
+
+    async fn offer_password<H: client::Handler>(
+        &mut self,
+        session: &mut client::Handle<H>,
+    ) -> Answer {
+        if !self.due(&Way::Password) || !self.allows(MethodKind::Password) {
+            return Answer::No;
+        }
+        let Some(password) = self.password.clone() else {
+            return Answer::No;
+        };
+        let result = session
+            .authenticate_password(&self.host.username, password)
+            .await;
+        self.heard(session, Way::Password, result).await
+    }
+
+    /// One-time codes, and passwords on servers that ask for them this way.
+    async fn answer_questions<H: client::Handler>(
+        &mut self,
+        session: &mut client::Handle<H>,
+        prompter: Option<&dyn AuthPrompter>,
+    ) -> anyhow::Result<Answer> {
+        for round in 0..QUESTION_ROUNDS {
+            // A password that was just turned down is not worth repeating.
+            let password = self.password.clone().filter(|_| self.due(&Way::Password));
+            if !self.due(&Way::Questions)
+                || !self.allows(MethodKind::KeyboardInteractive)
+                || (prompter.is_none() && password.is_none())
+            {
+                break;
+            }
+            let quiz = Quiz {
+                host: self.host,
+                password: password.as_deref(),
+                prompter,
+                prompting: self.prompting,
+                again: round > 0,
+            };
+            match quiz.run(session).await {
+                Ok(Quizzed::In) => return Ok(Answer::Yes),
+                Ok(Quizzed::OneMore(allowed)) => {
+                    (self.log)("That was right; the server wants one more step...".to_string());
+                    self.tried.insert(Way::Questions);
+                    self.passed.push(Way::Questions);
+                    self.allowed = Some(allowed);
+                    // Such as the key after the code.
+                    let key = self.offer_key(session).await;
+                    return Ok(if key == Answer::No {
+                        self.offer_password(session).await
                     } else {
-                        None
-                    };
-                    // Hardware keys (FIDO/U2F, `ssh-keygen -t ed25519-sk`)
-                    // live in the agent and wait for a touch.
-                    if is_security_key(&key) {
-                        log("Touch your security key to sign in…".to_string());
+                        key
+                    });
+                }
+                Ok(Quizzed::Wrong { by_user }) => {
+                    if by_user {
+                        (self.log)("The server didn't accept the answer".to_string());
+                    } else {
+                        // The saved password; from here on the user is asked.
+                        self.tried.insert(Way::Password);
+                        self.refused.push(Way::Password.name());
+                        (self.log)("The server didn't accept the saved password".to_string());
                     }
-                    let attempt = match identity {
-                        russh::keys::agent::AgentIdentity::Certificate { certificate, .. } => {
-                            if let Some(why) = certificate_problem(&certificate) {
-                                log(why);
-                                continue;
+                    if by_user && round + 1 == QUESTION_ROUNDS {
+                        self.tried.insert(Way::Questions);
+                        self.refused.push(Way::Questions.name());
+                    }
+                }
+                Ok(Quizzed::NotAsked) => {
+                    self.tried.insert(Way::Questions);
+                }
+                Err(err) if err.downcast_ref::<russh::Error>().is_some_and(hung_up) => {
+                    if self.again.insert(Way::Questions) {
+                        return Ok(Answer::HungUp);
+                    }
+                    self.tried.insert(Way::Questions);
+                    self.problem("The server closed the connection during sign-in.".into());
+                    return Ok(Answer::HungUp);
+                }
+                Err(err) => {
+                    self.tried.insert(Way::Questions);
+                    self.problem(format!("{err}."));
+                }
+            }
+        }
+        Ok(Answer::No)
+    }
+
+    /// The host's own key, its certificate first: servers that trust a CA
+    /// often don't list the key itself.
+    async fn offer_key<H: client::Handler>(&mut self, session: &mut client::Handle<H>) -> Answer {
+        if !self.due(&Way::Key) || !self.allows(MethodKind::PublicKey) {
+            return Answer::No;
+        }
+        let Some(key_id) = self.host.key_id.clone() else {
+            return Answer::No;
+        };
+        let loaded = {
+            let _open = self.prompting.pause();
+            tokio::task::spawn_blocking(move || load_key_pair(&key_id)).await
+        };
+        let key = match loaded {
+            Ok(Ok(key)) => Arc::new(key),
+            Ok(Err(err)) => {
+                self.tried.insert(Way::Key);
+                self.problem(format!("The key can't be loaded: {err}."));
+                return Answer::No;
+            }
+            Err(_) => return Answer::No,
+        };
+        let hashes = self.hashes(session, key.algorithm().is_rsa()).await;
+        if self.due(&Way::Certificate) {
+            match certificate_for(self.host, key.public_key()) {
+                Ok(Some(cert)) => {
+                    let result = session
+                        .authenticate_openssh_cert(
+                            &self.host.username,
+                            PrivateKeyWithHashAlg::new(key.clone(), hashes[0]),
+                            cert,
+                        )
+                        .await;
+                    match self.heard(session, Way::Certificate, result).await {
+                        Answer::No if self.allows(MethodKind::PublicKey) => {}
+                        answer => {
+                            if answer == Answer::Yes {
+                                (self.log)("Signed in with an SSH certificate".to_string());
                             }
-                            session
-                                .authenticate_certificate_with(
-                                    &host.username,
-                                    certificate,
-                                    hash,
-                                    &mut agent,
-                                )
-                                .await
+                            return answer;
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    self.tried.insert(Way::Certificate);
+                    self.problem(format!("{why}."));
+                }
+            }
+        }
+        let mut answer = Answer::No;
+        for hash in hashes {
+            let result = session
+                .authenticate_publickey(
+                    &self.host.username,
+                    PrivateKeyWithHashAlg::new(key.clone(), hash),
+                )
+                .await;
+            answer = self.heard(session, Way::Key, result).await;
+            if answer != Answer::No || !self.allows(MethodKind::PublicKey) {
+                break;
+            }
+        }
+        answer
+    }
+
+    /// Signature hashes to try with a key, best first.
+    async fn hashes<H: client::Handler>(
+        &self,
+        session: &client::Handle<H>,
+        rsa: bool,
+    ) -> Vec<Option<HashAlg>> {
+        if !rsa {
+            return vec![None];
+        }
+        // Prefer rsa-sha2-* (RFC 8332). A server that doesn't say what it
+        // takes is modern and shy, or so old that it only knows SHA-1.
+        match session.best_supported_rsa_hash().await {
+            Ok(Some(hash)) => vec![hash],
+            _ if self.host.options.legacy_algorithms => vec![Some(HashAlg::Sha512), None],
+            _ => vec![Some(HashAlg::Sha512)],
+        }
+    }
+
+    async fn offer_agent<H: client::Handler>(&mut self, session: &mut client::Handle<H>) -> Answer {
+        self.agent_left = false;
+        if !self.wants_agent() || !self.allows(MethodKind::PublicKey) {
+            return Answer::No;
+        }
+        let asked_for = self.host.options.use_agent;
+        let Some(mut agent) = connect_system_agent().await else {
+            if asked_for {
+                self.problem("No SSH agent is running on this computer.".into());
+            }
+            return Answer::No;
+        };
+        let mut identities = {
+            // Password managers ask the user before they list their keys.
+            let _open = self.prompting.pause();
+            let listing = tokio::time::timeout(AGENT_TIMEOUT, agent.request_identities());
+            listing.await.ok().and_then(Result::ok).unwrap_or_default()
+        };
+        if identities.is_empty() {
+            if asked_for {
+                self.problem("The SSH agent has no keys.".into());
+            }
+            return Answer::No;
+        }
+        let print = |identity: &AgentIdentity| {
+            identity
+                .public_key()
+                .fingerprint(HashAlg::Sha256)
+                .to_string()
+        };
+        // The key that worked last time goes first.
+        let favorite = self.db.lock().host_fact(&self.host.id, AGENT_KEY_FACT);
+        identities.sort_by_key(|identity| Some(print(identity)) != favorite);
+        let mut left: Vec<AgentIdentity> = identities
+            .into_iter()
+            .take(MAX_AGENT_KEYS)
+            .filter(|identity| self.due(&Way::Agent(print(identity))))
+            .collect();
+        left.reverse();
+        while let Some(identity) = left.pop() {
+            self.agent_left = !left.is_empty();
+            let print = print(&identity);
+            let way = Way::Agent(print.clone());
+            let key = identity.public_key().into_owned();
+            let hash = self.hashes(session, key.algorithm().is_rsa()).await[0];
+            // Hardware keys (FIDO/U2F, `ssh-keygen -t ed25519-sk`) live in
+            // the agent and wait for a touch.
+            if is_security_key(&key) {
+                (self.log)("Touch your security key to sign in…".to_string());
+            }
+            let user = &self.host.username;
+            let signing = async {
+                match identity {
+                    AgentIdentity::Certificate { certificate, .. } => {
+                        session
+                            .authenticate_certificate_with(user, certificate, hash, &mut agent)
+                            .await
+                    }
+                    _ => {
+                        session
+                            .authenticate_publickey_with(user, key, hash, &mut agent)
+                            .await
+                    }
+                }
+            };
+            let result = {
+                let _open = self.prompting.pause();
+                tokio::time::timeout(AGENT_TIMEOUT, signing).await
+            };
+            let result = match result {
+                Ok(Ok(result)) => Ok(result),
+                Ok(Err(_)) if session.is_closed() => Err(russh::Error::HUP),
+                Ok(Err(err)) => {
+                    // Usually the user said no to the password manager.
+                    self.agent_left = false;
+                    self.problem(format!("The SSH agent didn't sign: {err}."));
+                    return Answer::No;
+                }
+                Err(_) => {
+                    self.agent_left = false;
+                    self.problem("The SSH agent didn't answer.".into());
+                    return Answer::HungUp;
+                }
+            };
+            match self.heard(session, way, result).await {
+                Answer::Yes => {
+                    (self.log)("Signed in with a key from the SSH agent".to_string());
+                    let _ = self
+                        .db
+                        .lock()
+                        .set_host_fact(&self.host.id, AGENT_KEY_FACT, &print);
+                    return Answer::Yes;
+                }
+                Answer::HungUp => return Answer::HungUp,
+                // The key was right, and the server wants something else too.
+                Answer::No if !self.allows(MethodKind::PublicKey) => return Answer::No,
+                Answer::No => {}
+            }
+        }
+        Answer::No
+    }
+}
+
+/// "a, b or c".
+fn either(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.to_string(),
+        [first @ .., last] => format!("{} or {last}", first.join(", ")),
+    }
+}
+
+/// What a server takes, in words.
+fn taken(set: &MethodSet) -> Option<String> {
+    let mut words: Vec<&str> = Vec::new();
+    for kind in set.iter() {
+        let word = match kind {
+            MethodKind::PublicKey => "a key",
+            MethodKind::Password => "a password",
+            MethodKind::KeyboardInteractive if set.contains(&MethodKind::Password) => "a code",
+            MethodKind::KeyboardInteractive => "a password or a code",
+            _ => continue,
+        };
+        words.push(word);
+    }
+    (!words.is_empty()).then(|| either(&words))
+}
+
+/// The server's questions during sign-in (keyboard-interactive).
+struct Quiz<'a> {
+    host: &'a Host,
+    /// Answers a question that is plainly about the password.
+    password: Option<&'a str>,
+    prompter: Option<&'a dyn AuthPrompter>,
+    prompting: &'a Prompting,
+    /// The last answer was wrong.
+    again: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Quizzed {
+    In,
+    /// Right, and the server wants another way too.
+    OneMore(MethodSet),
+    /// `by_user`: the user typed it; otherwise the saved password was sent.
+    Wrong {
+        by_user: bool,
+    },
+    /// The server doesn't ask questions after all.
+    NotAsked,
+}
+
+impl Quiz<'_> {
+    async fn run<H: client::Handler>(
+        &self,
+        session: &mut client::Handle<H>,
+    ) -> anyhow::Result<Quizzed> {
+        let mut reply = session
+            .authenticate_keyboard_interactive_start(&self.host.username, None)
+            .await?;
+        let mut password_sent = false;
+        let mut asked = false;
+
+        for _ in 0..MAX_PROMPT_ROUNDS {
+            match reply {
+                KeyboardInteractiveAuthResponse::Success => return Ok(Quizzed::In),
+                KeyboardInteractiveAuthResponse::Failure {
+                    remaining_methods,
+                    partial_success,
+                } => {
+                    if partial_success {
+                        return Ok(Quizzed::OneMore(remaining_methods));
+                    }
+                    if remaining_methods.is_empty() {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        if session.is_closed() {
+                            return Err(russh::Error::HUP.into());
+                        }
+                    }
+                    return Ok(if asked || password_sent {
+                        Quizzed::Wrong { by_user: asked }
+                    } else {
+                        Quizzed::NotAsked
+                    });
+                }
+                KeyboardInteractiveAuthResponse::InfoRequest {
+                    name,
+                    instructions,
+                    prompts,
+                } => {
+                    let about_password = |prompt: &russh::client::Prompt| {
+                        !prompt.echo && prompt.prompt.to_ascii_lowercase().contains("password")
+                    };
+                    let responses = match (self.password, prompts.as_slice()) {
+                        (_, []) => Vec::new(),
+                        (Some(password), [only]) if !password_sent && about_password(only) => {
+                            password_sent = true;
+                            vec![password.to_string()]
                         }
                         _ => {
-                            session
-                                .authenticate_publickey_with(&host.username, key, hash, &mut agent)
-                                .await
+                            asked = true;
+                            let _open = self.prompting.pause();
+                            self.ask(name, instructions, &prompts).await?
                         }
                     };
-                    match attempt {
-                        Ok(auth) if auth.success() => {
-                            log("Signed in with a key from the SSH agent".to_string());
-                            return Ok(());
-                        }
-                        Ok(_) => {}
-                        Err(err) => {
-                            errors.push(format!("SSH agent declined to sign: {err}"));
-                            break;
-                        }
-                    }
+                    reply = session
+                        .authenticate_keyboard_interactive_respond(responses)
+                        .await?;
                 }
-                errors.push("No SSH agent key was accepted".to_string());
             }
-            None if host.options.use_agent => {
-                errors.push("No SSH agent is running".to_string());
-            }
-            None => {}
         }
+        anyhow::bail!("The server kept asking questions")
     }
 
-    if let Some(password) = password.as_ref() {
-        let auth = session
-            .authenticate_password(&host.username, password)
-            .await?;
-        if auth.success() {
-            return Ok(());
-        }
-        errors.push("Password authentication failed".to_string());
-    }
-
-    if prompter.is_some() || password.is_some() {
-        match keyboard_interactive(session, host, password.as_deref(), prompter).await {
-            Ok(true) => return Ok(()),
-            Ok(false) => {}
-            Err(err) => errors.push(err.to_string()),
-        }
-    }
-
-    if errors.is_empty() {
-        anyhow::bail!("No credentials configured for host");
-    }
-    anyhow::bail!(errors.join("; "));
-}
-
-/// Ok(false) when the server does not offer keyboard-interactive at all.
-async fn keyboard_interactive<H: client::Handler>(
-    session: &mut client::Handle<H>,
-    host: &Host,
-    password: Option<&str>,
-    prompter: Option<&dyn AuthPrompter>,
-) -> anyhow::Result<bool> {
-    let mut reply = session
-        .authenticate_keyboard_interactive_start(&host.username, None)
-        .await?;
-    let mut password_sent = false;
-    let mut asked = false;
-
-    for _ in 0..MAX_PROMPT_ROUNDS {
-        match reply {
-            KeyboardInteractiveAuthResponse::Success => return Ok(true),
-            KeyboardInteractiveAuthResponse::Failure { .. } => {
-                if asked || password_sent {
-                    anyhow::bail!("The server rejected the answers");
-                }
-                return Ok(false);
-            }
-            KeyboardInteractiveAuthResponse::InfoRequest {
+    async fn ask(
+        &self,
+        name: String,
+        instructions: String,
+        prompts: &[russh::client::Prompt],
+    ) -> anyhow::Result<Vec<String>> {
+        let prompter = self.prompter.ok_or_else(|| {
+            anyhow::anyhow!("The server asks for a code; connect from a terminal tab")
+        })?;
+        let instructions = if self.again {
+            format!("That wasn't accepted. Try again. {instructions}")
+        } else {
+            instructions
+        };
+        let answers = prompter
+            .ask(AuthPromptRequest {
+                host_name: self.host.name.clone(),
                 name,
-                instructions,
-                prompts,
-            } => {
-                let responses = if prompts.is_empty() {
-                    Vec::new()
-                } else if let (Some(password), false, [only]) =
-                    (password, password_sent, prompts.as_slice())
-                {
-                    if !only.echo && only.prompt.to_ascii_lowercase().contains("password") {
-                        password_sent = true;
-                        vec![password.to_string()]
-                    } else {
-                        ask(prompter, host, name, instructions, &prompts, &mut asked).await?
-                    }
-                } else {
-                    ask(prompter, host, name, instructions, &prompts, &mut asked).await?
-                };
-                reply = session
-                    .authenticate_keyboard_interactive_respond(responses)
-                    .await?;
-            }
+                instructions: instructions.trim().to_string(),
+                prompts: prompts
+                    .iter()
+                    .map(|p| AuthPromptField {
+                        prompt: p.prompt.clone(),
+                        echo: p.echo,
+                    })
+                    .collect(),
+            })
+            .await
+            .ok_or_else(|| anyhow::anyhow!("Sign-in cancelled"))?;
+        if answers.len() != prompts.len() {
+            anyhow::bail!("Wrong number of answers");
         }
+        Ok(answers)
     }
-    anyhow::bail!("The server kept asking questions; gave up")
-}
-
-async fn ask(
-    prompter: Option<&dyn AuthPrompter>,
-    host: &Host,
-    name: String,
-    instructions: String,
-    prompts: &[russh::client::Prompt],
-    asked: &mut bool,
-) -> anyhow::Result<Vec<String>> {
-    let prompter = prompter.ok_or_else(|| {
-        anyhow::anyhow!("The server asks for a code; connect from a terminal tab")
-    })?;
-    *asked = true;
-    let answers = prompter
-        .ask(AuthPromptRequest {
-            host_name: host.name.clone(),
-            name,
-            instructions,
-            prompts: prompts
-                .iter()
-                .map(|p| AuthPromptField {
-                    prompt: p.prompt.clone(),
-                    echo: p.echo,
-                })
-                .collect(),
-        })
-        .await
-        .ok_or_else(|| anyhow::anyhow!("Sign-in cancelled"))?;
-    if answers.len() != prompts.len() {
-        anyhow::bail!("Wrong number of answers");
-    }
-    Ok(answers)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::trouble::trouble_of;
     use super::*;
     use crate::models::HostOptions;
 
@@ -878,34 +1645,138 @@ mod tests {
         .unwrap()
     }
 
+    async fn quiz(answer: Option<&'static str>) -> (anyhow::Result<Quizzed>, usize) {
+        let mut session = otp_session().await;
+        let host = host("otp", None);
+        let prompter = answer.map(|answer| FixedPrompter(answer, Default::default()));
+        let result = Quiz {
+            host: &host,
+            password: None,
+            prompter: prompter.as_ref().map(|p| p as &dyn AuthPrompter),
+            prompting: &Prompting::default(),
+            again: false,
+        }
+        .run(&mut session)
+        .await;
+        let asked = prompter.map(|p| p.1.into_inner()).unwrap_or_default();
+        for request in &asked {
+            assert_eq!(request.prompts[0].prompt, "Verification code: ");
+            assert!(!request.prompts[0].echo);
+        }
+        (result, asked.len())
+    }
+
     #[tokio::test]
     async fn one_time_codes_are_asked_for_and_sent() {
-        let mut session = otp_session().await;
-        let prompter = FixedPrompter("123456", Default::default());
-        let ok = keyboard_interactive(&mut session, &host("otp", None), None, Some(&prompter))
-            .await
-            .unwrap();
-        assert!(ok);
-        let asked = prompter.1.lock();
-        assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].prompts[0].prompt, "Verification code: ");
-        assert!(!asked[0].prompts[0].echo);
+        let (result, asked) = quiz(Some("123456")).await;
+        assert_eq!(result.unwrap(), Quizzed::In);
+        assert_eq!(asked, 1);
     }
 
     #[tokio::test]
     async fn a_wrong_code_fails_and_no_prompter_means_no_guessing() {
-        let mut session = otp_session().await;
-        let prompter = FixedPrompter("000000", Default::default());
-        assert!(
-            keyboard_interactive(&mut session, &host("otp", None), None, Some(&prompter))
-                .await
-                .is_err()
-        );
+        let (result, _) = quiz(Some("000000")).await;
+        assert_eq!(result.unwrap(), Quizzed::Wrong { by_user: true });
+        let (result, _) = quiz(None).await;
+        assert!(result.unwrap_err().to_string().contains("asks for a code"));
+    }
 
-        let mut session = otp_session().await;
-        let err = keyboard_interactive(&mut session, &host("otp", None), None, None)
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("asks for a code"));
+    #[test]
+    fn a_failed_sign_in_says_what_was_tried_and_what_would_work() {
+        let db = db_with(&[]);
+        let web = host("web", None);
+        let deploy = Host {
+            username: "deploy".into(),
+            ..web.clone()
+        };
+        let prompting = Prompting::default();
+        let state = |host, refused: &[&'static str], takes: &[MethodKind]| SignIn {
+            db: &db,
+            host,
+            prompting: &prompting,
+            log: &|_| {},
+            password: Some("secret".into()),
+            refused: refused.to_vec(),
+            problems: Vec::new(),
+            tried: refused
+                .iter()
+                .map(|name| match *name {
+                    "the key" => Way::Key,
+                    _ => Way::Password,
+                })
+                .collect(),
+            passed: Vec::new(),
+            again: HashSet::new(),
+            allowed: Some(MethodSet::from(takes)),
+            takes: Some(MethodSet::from(takes)),
+            agent_left: false,
+        };
+        let only_keys = state(&web, &[], &[MethodKind::PublicKey]).failed(false);
+        assert_eq!(trouble_of(&only_keys), Some(Trouble::NeedsKey));
+        assert_eq!(
+            only_keys.to_string(),
+            "web doesn't take passwords, only a key."
+        );
+        let both = [MethodKind::PublicKey, MethodKind::Password];
+        let root = state(&web, &["the key", "the saved password"], &both).failed(false);
+        assert_eq!(trouble_of(&root), Some(Trouble::SignIn));
+        assert!(root
+            .to_string()
+            .starts_with("web didn't accept the key or the saved password for root. Many servers"));
+        let jump = state(&deploy, &["the saved password"], &both).failed(true);
+        assert_eq!(
+            jump.to_string(),
+            "The jump host web didn't accept the saved password for deploy."
+        );
+        let mut empty = state(&web, &[], &both);
+        empty.password = None;
+        assert_eq!(
+            empty.failed(false).to_string(),
+            "Nothing is saved to sign in to web with. It takes a key or a password."
+        );
+    }
+
+    #[test]
+    fn the_known_key_type_is_asked_for_first() {
+        let first = |known, legacy| ssh_preferences(known, legacy).key[0].as_str().to_string();
+        assert_eq!(first(None, false), "ssh-ed25519");
+        assert_eq!(
+            first(Some("ecdsa-sha2-nistp256"), false),
+            "ecdsa-sha2-nistp256"
+        );
+        assert_eq!(first(Some("ssh-rsa"), false), "rsa-sha2-512");
+        assert_eq!(first(Some("rsa-sha2-256"), true), "rsa-sha2-512");
+        let offers = |legacy, name: &str| {
+            let pref = ssh_preferences(None, legacy);
+            pref.kex.iter().any(|kex| kex.as_ref() == name)
+        };
+        assert!(!offers(false, "diffie-hellman-group14-sha1"));
+        assert!(offers(true, "diffie-hellman-group14-sha1"));
+        for old in OLD_ALGORITHMS {
+            let pref = ssh_preferences(None, true);
+            let all: Vec<&str> = (pref.kex.iter().map(|x| x.as_ref()))
+                .chain(pref.cipher.iter().map(|x| x.as_ref()))
+                .chain(pref.mac.iter().map(|x| x.as_ref()))
+                .collect();
+            assert!(all.contains(&old), "{old}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_clock_stands_still_while_the_user_reads() {
+        let prompting = Prompting::default();
+        let limit = Duration::from_secs(10);
+        let slow = |secs| tokio::time::sleep(Duration::from_secs(secs));
+        assert!(within(limit, &prompting, slow(9)).await.is_some());
+        assert!(within(limit, &prompting, slow(11)).await.is_none());
+        let asking = async {
+            let open = prompting.pause();
+            slow(60).await;
+            drop(open);
+            slow(9).await;
+        };
+        assert!(within(limit, &prompting, asking).await.is_some());
+        let _left_open = prompting.pause();
+        assert!(within(limit, &prompting, slow(600)).await.is_some());
     }
 }

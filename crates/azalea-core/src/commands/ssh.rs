@@ -71,7 +71,6 @@ pub async fn write_terminal(
         .lock()
         .await
         .write(&input.session_id, data)
-        .await
         .map_err(|err| err.to_string())
 }
 
@@ -89,7 +88,6 @@ pub async fn resize_terminal(
             input.width_px,
             input.height_px,
         )
-        .await
         .map_err(|err| err.to_string())
 }
 

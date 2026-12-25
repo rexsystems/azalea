@@ -75,6 +75,13 @@ CREATE TABLE IF NOT EXISTS sync_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS host_facts (
+    host_id TEXT NOT NULL,
+    fact TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (host_id, fact)
+);
 ";
 
 fn read_options(raw: Option<String>) -> HostOptions {
@@ -368,6 +375,13 @@ impl Database {
     }
 
     pub fn update_host(&self, host: &Host) -> anyhow::Result<()> {
+        // At another address there may be another machine: what was learned
+        // about the old one doesn't hold.
+        self.conn.execute(
+            "DELETE FROM host_facts WHERE host_id = ?1 AND EXISTS (
+                SELECT 1 FROM hosts WHERE id = ?1 AND (hostname, port) IS NOT (?2, ?3))",
+            params![host.id, host.hostname, host.port],
+        )?;
         self.conn.execute(
             "UPDATE hosts SET name = ?2, hostname = ?3, port = ?4, username = ?5, auth_type = ?6,
              key_id = ?7, group_id = ?8, mac_address = ?9, os_id = ?10, last_connected_at = ?11,
@@ -407,7 +421,30 @@ impl Database {
         Ok(())
     }
 
+    /// Something this computer learned about a host by itself (which agent
+    /// key gets in, for example). Never synced or backed up.
+    pub fn host_fact(&self, host_id: &str, fact: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT value FROM host_facts WHERE host_id = ?1 AND fact = ?2",
+                params![host_id, fact],
+                |row| row.get(0),
+            )
+            .ok()
+    }
+
+    pub fn set_host_fact(&self, host_id: &str, fact: &str, value: &str) -> anyhow::Result<()> {
+        self.conn.execute(
+            "INSERT INTO host_facts (host_id, fact, value) VALUES (?1, ?2, ?3)
+             ON CONFLICT(host_id, fact) DO UPDATE SET value = excluded.value",
+            params![host_id, fact, value],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_host(&self, id: &str) -> anyhow::Result<()> {
+        self.conn
+            .execute("DELETE FROM host_facts WHERE host_id = ?1", params![id])?;
         self.conn
             .execute("DELETE FROM hosts WHERE id = ?1", params![id])?;
         Ok(())

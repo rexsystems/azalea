@@ -1,17 +1,22 @@
 pub mod batch;
 pub mod connect;
 pub mod containers;
+pub mod dial;
+mod events;
 pub mod live_folder;
 pub mod local;
 pub mod manager;
 pub mod mosh;
 pub mod proxy;
+mod pulse;
 pub mod serial;
 pub mod services;
 pub mod sftp_ops;
+mod shell;
 pub mod socks;
 pub mod telnet;
 pub mod tmux;
+pub mod trouble;
 pub mod x11;
 
 pub use local::{init_local_terminal_manager, SharedLocalTerminalManager};

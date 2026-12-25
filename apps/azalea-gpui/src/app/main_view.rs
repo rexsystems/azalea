@@ -33,7 +33,7 @@ impl AppState {
             fancy
                 && self.viewing_terminal
                 && !api::is_local_session(&t.id)
-                && matches!(t.status, TabStatus::Connecting | TabStatus::Error)
+                && t.status == TabStatus::Connecting
                 && !t.had_connected
         })
     }
@@ -45,11 +45,13 @@ impl AppState {
         if needs {
             self.connect_overlay_tab_id = self.active_tab_id.clone();
         }
-        if !fancy {
-            self.connect_overlay_tab_id = None;
-        }
         let overlay_id = self.connect_overlay_tab_id.clone()?;
-        let overlay = self.tabs.iter().find(|t| t.id == overlay_id)?;
+        let overlay = self.tabs.iter().find(|t| t.id == overlay_id);
+        // A failure has its own screen, with the ways out of it.
+        let Some(overlay) = overlay.filter(|t| fancy && t.status != TabStatus::Error) else {
+            self.connect_overlay_tab_id = None;
+            return None;
+        };
         let show = self.viewing_terminal
             && fancy
             && !api::is_local_session(&overlay.id)
@@ -104,7 +106,10 @@ impl AppState {
                 );
             let status_allows_view = matches!(
                 tab.status,
-                TabStatus::Connected | TabStatus::Reconnecting | TabStatus::Disconnected
+                TabStatus::Connected
+                    | TabStatus::Reconnecting
+                    | TabStatus::Disconnected
+                    | TabStatus::Error
             ) || mid_session_reconnect
                 || local_connecting
                 || (instant && tab.status == TabStatus::Connecting)
@@ -140,7 +145,9 @@ impl AppState {
                 .min_w_0()
                 .flex_1()
                 .child(view.clone());
-            if mid_session_reconnect {
+            if let Some(failure) = self.render_failure(&tab.id, tab.had_connected, cx) {
+                inner = inner.child(failure);
+            } else if mid_session_reconnect {
                 if let Some(overlay) = self.render_reconnect_overlay(&tab.id, window, cx) {
                     inner = inner.child(overlay);
                 }

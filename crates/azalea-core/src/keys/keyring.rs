@@ -1,5 +1,7 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::sync::crypto::{decrypt, encrypt, VaultKey, KEY_LEN};
 
@@ -133,11 +135,18 @@ fn keyring_entry(account: &str) -> anyhow::Result<keyring::Entry> {
 /// Android/iOS (and other unsupported targets) use keyring's in-memory mock
 /// store. `set_password` succeeds but the secret dies with the Entry, so we
 /// must never treat that as success or we skip writing the encrypted file.
+///
+/// `AZALEA_NO_KEYCHAIN=1` keeps to the encrypted files, for desktops whose
+/// keychain is broken (and for tests).
 fn keyring_persists() -> bool {
-    matches!(
-        keyring::default::default_credential_builder().persistence(),
-        keyring::credential::CredentialPersistence::UntilDelete
-    )
+    static PERSISTS: OnceLock<bool> = OnceLock::new();
+    *PERSISTS.get_or_init(|| {
+        std::env::var("AZALEA_NO_KEYCHAIN").as_deref() != Ok("1")
+            && matches!(
+                keyring::default::default_credential_builder().persistence(),
+                keyring::credential::CredentialPersistence::UntilDelete
+            )
+    })
 }
 
 fn keyring_set(account: &str, secret: &str) -> anyhow::Result<()> {
@@ -145,12 +154,88 @@ fn keyring_set(account: &str, secret: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn keyring_get(account: &str) -> anyhow::Result<Option<String>> {
-    match keyring_entry(account)?.get_password() {
-        Ok(secret) => Ok(Some(secret)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(err) => Err(err.into()),
+/// Pauses before asking a keychain that didn't answer again. Its service
+/// starts with the desktop session, sometimes after the apps.
+const KEYRING_RETRIES: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(1200)];
+
+/// Reads a secret from the OS keychain, waiting for the user to unlock it if
+/// the system asks. `patient` when the secret is known to be there.
+fn keyring_get(account: &str, patient: bool) -> Result<Option<String>, keyring::Error> {
+    let mut pauses = KEYRING_RETRIES.iter().filter(|_| patient);
+    loop {
+        match keyring::Entry::new(SERVICE_NAME, account).and_then(|entry| entry.get_password()) {
+            Ok(secret) => return Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(err @ keyring::Error::PlatformFailure(_)) => match pauses.next() {
+                Some(pause) => std::thread::sleep(*pause),
+                None => return Err(err),
+            },
+            Err(err) => return Err(err),
+        }
     }
+}
+
+/// Why a secret that is in the keychain can't be read, for people.
+fn explain_keyring(err: &keyring::Error) -> String {
+    match err {
+        keyring::Error::NoStorageAccess(_) => {
+            "the system keychain is locked. Unlock it and try again".into()
+        }
+        err => format!("the system keychain doesn't answer ({err})"),
+    }
+}
+
+/// Names of the secrets that are in the OS keychain (never their values).
+/// Tells "nothing is saved" from "the keychain can't be reached right now",
+/// which look the same from outside and must not: one asks for a password,
+/// the other already has it.
+#[derive(Default)]
+struct Ledger {
+    path: Option<PathBuf>,
+    accounts: BTreeSet<String>,
+}
+
+impl Ledger {
+    fn open(path: PathBuf) -> Self {
+        let accounts = std::fs::read_to_string(&path)
+            .map(|text| text.lines().map(str::to_string).collect())
+            .unwrap_or_default();
+        Self {
+            path: Some(path),
+            accounts,
+        }
+    }
+
+    fn has(&self, account: &str) -> bool {
+        self.accounts.contains(account)
+    }
+
+    fn set(&mut self, account: &str, there: bool) {
+        let changed = if there {
+            self.accounts.insert(account.to_string())
+        } else {
+            self.accounts.remove(account)
+        };
+        let Some(path) = self.path.as_ref().filter(|_| changed) else {
+            return;
+        };
+        let text: String = self.accounts.iter().map(|a| format!("{a}\n")).collect();
+        if std::fs::write(path, text).is_ok() {
+            let _ = restrict_private_file(path);
+        }
+    }
+}
+
+fn ledger() -> parking_lot::MutexGuard<'static, Ledger> {
+    static LEDGER: OnceLock<parking_lot::Mutex<Ledger>> = OnceLock::new();
+    LEDGER
+        .get_or_init(|| {
+            parking_lot::Mutex::new(match passwords_dir() {
+                Ok(dir) => Ledger::open(dir.join("in-keychain.txt")),
+                Err(_) => Ledger::default(),
+            })
+        })
+        .lock()
 }
 
 fn keyring_delete(account: &str) -> anyhow::Result<()> {
@@ -175,37 +260,51 @@ fn store_secret(
     secret: &str,
 ) -> anyhow::Result<()> {
     if keyring_persists() && keyring_set(account, secret).is_ok() {
+        ledger().set(account, true);
         remove_if_present(encrypted_path);
         remove_if_present(legacy_path);
         return Ok(());
     }
 
+    // The file wins over whatever the keychain still has once it's back.
     write_encrypted(encrypted_path, secret)?;
+    ledger().set(account, false);
     remove_if_present(legacy_path);
     Ok(())
 }
 
 /// Reads a secret, preferring a persistent OS keychain. Secrets found in the
 /// legacy plaintext files are migrated into secure storage and removed.
+///
+/// Fails when the secret is in the keychain and the keychain can't be read,
+/// so callers don't take "locked" for "nothing saved".
 fn load_secret(
     account: &str,
     encrypted_path: &Path,
     legacy_path: &Path,
 ) -> anyhow::Result<Option<String>> {
-    if keyring_persists() {
-        if let Ok(Some(secret)) = keyring_get(account) {
-            remove_if_present(encrypted_path);
-            remove_if_present(legacy_path);
-            return Ok(Some(secret));
-        }
-    }
-
+    // Written while the keychain was away, so newer than what is in there.
     if encrypted_path.exists() {
         let secret = read_encrypted(encrypted_path)?;
         if keyring_persists() && keyring_set(account, &secret).is_ok() {
+            ledger().set(account, true);
             remove_if_present(encrypted_path);
         }
         return Ok(Some(secret));
+    }
+
+    if keyring_persists() {
+        let expected = ledger().has(account);
+        match keyring_get(account, expected) {
+            Ok(Some(secret)) => {
+                ledger().set(account, true);
+                remove_if_present(legacy_path);
+                return Ok(Some(secret));
+            }
+            Ok(None) => ledger().set(account, false),
+            Err(err) if expected => anyhow::bail!(explain_keyring(&err)),
+            Err(_) => {}
+        }
     }
 
     if legacy_path.exists() {
@@ -222,6 +321,7 @@ fn delete_secret(account: &str, encrypted_path: &Path, legacy_path: &Path) -> an
     remove_if_present(legacy_path);
     if keyring_persists() {
         keyring_delete(account)?;
+        ledger().set(account, false);
     }
     Ok(())
 }
