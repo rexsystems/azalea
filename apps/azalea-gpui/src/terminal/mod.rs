@@ -643,6 +643,7 @@ impl AppState {
                     this.on_terminal_view_status(&id_owned, status, error.clone(), cx)
                 }
                 view::TerminalEvent::Shell => this.on_shell_event(&id_owned, cx),
+                view::TerminalEvent::Link(url) => this.open_terminal_link(&id_owned, url, cx),
                 view::TerminalEvent::Activate => {
                     if agent::is_agent(&id_owned) {
                         return;

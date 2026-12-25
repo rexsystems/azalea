@@ -1,13 +1,17 @@
 pub mod batch;
+pub mod checkup;
 pub mod config_check;
 pub mod connect;
 pub mod containers;
 pub mod dial;
 mod events;
 pub mod files;
+pub mod listening;
 pub mod live_folder;
 pub mod local;
+pub mod logs;
 pub mod manager;
+pub mod monitor;
 pub mod mosh;
 pub mod proxy;
 mod pulse;

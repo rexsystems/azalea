@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use azalea_core::sessions::containers::{
-    action_command, list_command, logs_line, parse_list, shell_line, Action, Engine, Listing,
+    action_command, list_command, parse_list, shell_line, Action, Engine, Listing,
 };
 use russh::client;
 use russh::ChannelMsg;
@@ -108,10 +108,6 @@ async fn lists_opens_and_restarts_a_container() {
     )
     .await;
     assert!(out.contains("in-42"), "{out}");
-
-    let logs = logs_line(Engine::Docker, &name).replace(" -f ", " ");
-    let (_, out) = run(&s, &logs, None).await;
-    assert!(out.contains("first line"), "{out}");
 
     for (action, running) in [
         (Action::Stop, false),

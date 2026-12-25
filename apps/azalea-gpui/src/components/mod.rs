@@ -9,5 +9,6 @@ pub mod file_browser;
 pub mod first_run;
 pub mod gravatar;
 pub mod host_status;
+pub mod server_panel;
 pub mod sync_resolution;
 pub mod tab_bar;

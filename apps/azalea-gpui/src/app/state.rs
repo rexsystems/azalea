@@ -264,6 +264,7 @@ pub struct AppState {
     pub live_shares: HashMap<String, crate::app::share_ui::LiveShare>,
     pub share_ui: crate::app::share_ui::ShareUi,
     pub ai_panel_session_id: Option<String>,
+    pub server_panel: crate::components::server_panel::ServerPanel,
     pub forwards_open: bool,
     pub forward_statuses: HashMap<String, HashMap<String, PortForwardStatus>>,
     /// Server keys the user has to look at, one dialog at a time.
@@ -365,6 +366,7 @@ impl AppState {
             live_shares: HashMap::new(),
             share_ui: Default::default(),
             ai_panel_session_id: None,
+            server_panel: Default::default(),
             forwards_open: false,
             forward_statuses: HashMap::new(),
             key_mismatches: Vec::new(),

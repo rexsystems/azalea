@@ -277,21 +277,11 @@ impl AppState {
                                         )
                                     }))
                             })
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(13.))
-                                    .when(color.is_some(), |d| {
-                                        d.rounded(px(3.)).border_1().border_color(t.text_muted)
-                                    })
-                                    .when(goes, |d| {
-                                        d.border_color(t.accent)
-                                            .child(icon(IconName::Tick).size(9.).color(t.accent))
-                                    }),
-                            )
+                            .child(if color.is_some() {
+                                crate::ui::controls::tick_box(goes, true, cx)
+                            } else {
+                                div().flex_none().size_3p5()
+                            })
                             .child(
                                 div()
                                     .min_w_0()

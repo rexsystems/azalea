@@ -142,6 +142,31 @@ impl AppState {
         self.navigate(crate::pages::NavPage::Files, window, cx);
     }
 
+    /// Opens a file of tab `tab_id`'s server in the editor.
+    pub fn edit_server_file(
+        &mut self,
+        tab_id: &str,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host_id) = self.fm_host_of_tab(tab_id) else {
+            return;
+        };
+        let loc = Loc::Remote(api::files_session(&host_id, false));
+        let folder = loc.parent(&path);
+        self.open_files_for(Some(tab_id.to_string()), folder, window, cx);
+        let core = bridge::core(cx);
+        cx.spawn(async move |this, cx| {
+            let open = bridge::run(async move { api::files_open(&core, host_id).await }).await;
+            // When it failed, the page says why.
+            if open.is_ok() {
+                let _ = this.update(cx, |this, cx| this.doc_open(loc, path, None, cx));
+            }
+        })
+        .detach();
+    }
+
     /// Shows a server in `side`, in `folder` or where it was left last time.
     pub(super) fn fm_open_server(
         &mut self,

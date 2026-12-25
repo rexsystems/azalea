@@ -222,6 +222,32 @@ pub struct Checkbox {
     on_change: Option<Box<dyn Fn(bool, &mut Window, &mut App)>>,
 }
 
+/// The square of a checkbox alone, for rows that are ticked as a whole.
+pub fn tick_box(checked: bool, compact: bool, cx: &App) -> gpui::Div {
+    let t = cx.az().clone();
+    let boxed = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .bg(if checked { t.accent } else { t.bg_input })
+        .border_color(if checked { t.accent } else { t.border })
+        .text_color(t.accent_fg);
+    let boxed = if compact {
+        boxed.size_3p5().rounded(crate::ui::r(0.25))
+    } else {
+        boxed.mt_0p5().size_5().rounded_md_tw()
+    };
+    boxed.when(checked, |d| {
+        d.child(
+            icon(IconName::Tick)
+                .size(if compact { 9. } else { 12. })
+                .stroke(2.5),
+        )
+    })
+}
+
 pub fn checkbox(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -283,27 +309,7 @@ impl RenderOnce for Checkbox {
         } else {
             row.items_start().gap_3()
         };
-        let mut boxed = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .border_1()
-            .bg(if checked { t.accent } else { t.bg_input })
-            .border_color(if checked { t.accent } else { t.border })
-            .text_color(t.accent_fg);
-        boxed = if compact {
-            boxed.size_3p5().rounded(crate::ui::r(0.25))
-        } else {
-            boxed.mt_0p5().size_5().rounded_md_tw()
-        };
-        if checked {
-            boxed = boxed.child(
-                icon(IconName::Tick)
-                    .size(if compact { 9. } else { 12. })
-                    .stroke(2.5),
-            );
-        }
+        let boxed = tick_box(checked, compact, cx);
         let mut text = div().min_w_0().child(
             div()
                 .medium()

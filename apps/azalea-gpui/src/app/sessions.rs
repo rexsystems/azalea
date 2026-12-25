@@ -268,6 +268,7 @@ impl AppState {
         if self.files_panel_session_id.as_deref() == Some(tab_id) {
             self.files_panel_session_id = None;
         }
+        self.forget_server(tab_id);
         if self.ai_panel_session_id.as_deref() == Some(tab_id) {
             self.ai_panel_session_id = None;
         }

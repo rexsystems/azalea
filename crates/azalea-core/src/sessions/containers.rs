@@ -1,10 +1,10 @@
-//! Docker and Podman containers on the server: what is there, a shell or
-//! the logs in a terminal, and start, stop and restart over a side channel.
+//! Docker and Podman containers on the server: what is there, a shell in a
+//! terminal, and start, stop and restart over a side channel.
 
 use super::manager::SharedSshSessionManager;
 use super::sftp_ops::{exec, sh_quote};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Engine {
     Docker,
     Podman,
@@ -214,14 +214,6 @@ pub fn shell_line(engine: Engine, name: &str) -> String {
     )
 }
 
-pub fn logs_line(engine: Engine, name: &str) -> String {
-    format!(
-        " {} logs --tail 200 -f {}",
-        engine.command(),
-        sh_quote(name)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,10 +288,6 @@ mod tests {
         assert_eq!(
             run(&action_command(Engine::Docker, "it's", Action::Restart)),
             "restart|it's|"
-        );
-        assert_eq!(
-            run(&logs_line(Engine::Docker, "web")),
-            "logs|--tail|200|-f|web|"
         );
         assert!(run(&shell_line(Engine::Docker, "a b")).starts_with("exec|-it|a b|sh|-c|if "));
     }

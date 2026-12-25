@@ -116,6 +116,8 @@ const FONT_FAMILIES: &[&str] = &[
 ];
 
 pub enum TerminalEvent {
+    /// A link was clicked.
+    Link(String),
     /// onStatusChange from the terminal itself (a local shell that failed to start).
     Status(String, Option<String>),
     /// The pane was pressed (onMouseDownCapture: make it the active tab).
@@ -1631,7 +1633,7 @@ impl TerminalView {
                     .and_then(|(p, _)| self.link_at(p))
                 {
                     if link.cells.contains(&press.point) && is_link_safe(&link.uri) {
-                        cx.open_url(link.uri.trim());
+                        cx.emit(TerminalEvent::Link(link.uri.trim().to_string()));
                     }
                 }
                 return;

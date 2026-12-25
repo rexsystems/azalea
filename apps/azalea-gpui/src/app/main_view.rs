@@ -488,6 +488,7 @@ impl AppState {
     ) -> Vec<AnyElement> {
         let mut panels = Vec::new();
         panels.extend(self.render_file_browser(window, cx));
+        panels.extend(self.render_server_panel(window, cx));
         panels.extend(self.render_ai_side_panel(window, cx));
         panels
     }

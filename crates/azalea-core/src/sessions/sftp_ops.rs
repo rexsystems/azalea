@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::stream::{self, StreamExt, TryStreamExt};
-use russh::client;
+use russh::{client, ChannelMsg};
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
@@ -842,6 +842,76 @@ pub async fn exec_with(
     }
     let handle = manager.lock().await.session_handle(sid)?;
     files::run(&handle, &command, input).await
+}
+
+/// The connection behind a session, of a terminal or of Files.
+pub(super) async fn connection(
+    manager: &SharedSshSessionManager,
+    sid: &str,
+) -> anyhow::Result<std::sync::Arc<client::Handle<SshClientHandler>>> {
+    match files::parse(sid) {
+        Some((host_id, _)) => Ok(files::prepare(manager, host_id, false, "").await?.0),
+        None => manager.lock().await.session_handle(sid),
+    }
+}
+
+/// Runs a script that goes on until `stopped`, handing over what it prints.
+/// It has to end with `exec`, so that what runs is the one that gets stopped.
+/// Returns its exit status and what it said on the side.
+pub async fn follow(
+    manager: &SharedSshSessionManager,
+    sid: &str,
+    script: &str,
+    mut on_out: impl FnMut(&[u8]),
+    stopped: impl std::future::Future<Output = ()>,
+) -> anyhow::Result<(u32, String)> {
+    // Closing the channel tells a program nothing until it prints again. So
+    // it ends with its input, which closes along.
+    let script = format!(
+        "exec 3<&0; ({script}) </dev/null & p=$!; (cat <&3; kill $p) >/dev/null 2>&1 & wait $p"
+    );
+    let command = format!("sh -c {}", sh_quote(&script));
+    let (handle, command, input, _kept) = match files::parse(sid) {
+        Some((host_id, root)) => files::prepare(manager, host_id, root, &command).await?,
+        None => {
+            let handle = manager.lock().await.session_handle(sid)?;
+            (handle, command, Vec::new(), Default::default())
+        }
+    };
+    let mut channel = handle.channel_open_session().await?;
+    channel.exec(true, command).await?;
+    if !input.is_empty() {
+        channel.data(input.as_slice()).await?;
+    }
+    let (mut err, mut status) = (Vec::new(), None);
+    tokio::pin!(stopped);
+    loop {
+        let message = tokio::select! {
+            _ = &mut stopped => {
+                let _ = channel.close().await;
+                return Ok((0, String::new()));
+            }
+            message = channel.wait() => message,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)), if status.is_some() => None,
+        };
+        match message {
+            Some(ChannelMsg::Data { data }) => on_out(&data),
+            Some(ChannelMsg::ExtendedData { data, .. }) if err.len() < 16 * 1024 => {
+                err.extend_from_slice(&data)
+            }
+            Some(ChannelMsg::ExitStatus { exit_status }) => status = Some(exit_status),
+            Some(ChannelMsg::Failure) => {
+                anyhow::bail!("This server doesn't run commands for this account")
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    let _ = channel.close().await;
+    let Some(status) = status else {
+        anyhow::bail!("{CONNECTION_LOST}");
+    };
+    Ok((status, String::from_utf8_lossy(&err).into_owned()))
 }
 
 pub(super) async fn exec_ok(

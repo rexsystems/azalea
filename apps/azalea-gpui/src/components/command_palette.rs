@@ -6,6 +6,7 @@ use gpui_component::input::InputState;
 
 use crate::api::AccountKind;
 use crate::app::AppState;
+use crate::components::server_panel::ServerTab;
 use crate::pages::NavPage;
 use crate::theme::{rgba8, ActiveAz};
 use crate::ui::field::{bare_input, focus, set_value, value};
@@ -31,6 +32,7 @@ pub enum PaletteAction {
     CycleLayout,
     Recordings,
     SignIn,
+    Server(ServerTab),
     Host(String),
     Workspace(String),
     Key(String),
@@ -204,6 +206,19 @@ impl AppState {
                 "record replay asciicast cast playback",
             ),
         ];
+        if let Some(name) = self.server_name() {
+            for tab in ServerTab::ALL {
+                let (label, about, icon, words) = tab.in_palette();
+                actions.push(item(
+                    PaletteAction::Server(tab),
+                    label,
+                    format!("{about} · {name}"),
+                    "This server",
+                    icon,
+                    words,
+                ));
+            }
+        }
         if self.active_tab().is_some() {
             let panes = self.active_split_members().len();
             if panes < crate::app::split::MAX_SPLIT_PANES {
@@ -388,6 +403,11 @@ impl AppState {
                 self.type_shell_integration_installer(cx);
             }
             PaletteAction::Recordings => self.open_recordings(cx),
+            PaletteAction::Server(tab) => {
+                self.viewing_terminal = true;
+                self.after_view_change(cx);
+                self.open_server_panel(tab, cx);
+            }
             PaletteAction::SignIn => self.handle_sign_in_for_sync(cx),
             PaletteAction::Host(id) => {
                 if let Some(host) = self.hosts.iter().find(|h| h.id == id).cloned() {

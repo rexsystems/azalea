@@ -245,7 +245,7 @@ impl AppState {
                     let act = move |action: ContainerAction| {
                         on_action(sid.clone(), engine, name.clone(), action)
                     };
-                    let logs = azalea_core::sessions::containers::logs_line(engine, &c.name);
+                    let logs = api::LogSource::Container(engine, c.name.clone());
                     let shell = azalea_core::sessions::containers::shell_line(engine, &c.name);
                     list = list.child(
                         div()
@@ -327,14 +327,10 @@ impl AppState {
                                         )
                                     })
                                     .child(
-                                        action(
-                                            "logs",
-                                            "Follow its logs in a new tab",
-                                            IconName::FileText,
-                                        )
-                                        .on_click(
+                                        action("logs", "Follow its log", IconName::Logs).on_click(
                                             cx.listener(move |this, _, _, cx| {
-                                                this.container_open(logs.clone(), cx)
+                                                this.containers_open = false;
+                                                this.open_server_log(logs.clone(), cx)
                                             }),
                                         ),
                                     )

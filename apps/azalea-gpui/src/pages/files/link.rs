@@ -200,64 +200,11 @@ impl AppState {
         let path = path.or_else(|| Some(pane.path.clone()).filter(|p| !p.is_empty()));
         self.files_as_root(
             host_id,
-            None,
-            std::rc::Rc::new(move |this: &mut Self, loc, cx: &mut Context<Self>| {
-                this.fm_set_loc(side, loc, path.clone(), cx);
+            std::rc::Rc::new(move |this: &mut Self, sid, cx: &mut Context<Self>| {
+                this.fm_set_loc(side, Loc::Remote(sid), path.clone(), cx);
             }),
             cx,
         );
-    }
-
-    /// Gets root on a server and goes on with `then`, which is given the
-    /// place as root sees it.
-    pub(super) fn files_as_root(
-        &mut self,
-        host_id: String,
-        password: Option<String>,
-        then: std::rc::Rc<dyn Fn(&mut Self, Loc, &mut Context<Self>)>,
-        cx: &mut Context<Self>,
-    ) {
-        let name = self.fm_loc_label(&Loc::Remote(api::files_session(&host_id, false)));
-        let retry = password.is_some();
-        self.set_status(format!("Asking {name} for root…"), cx);
-        let (core, id) = (bridge::core(cx), host_id.clone());
-        cx.spawn(async move |this, cx| {
-            let answer =
-                bridge::run(async move { api::files_unlock_root(&core, id, password).await }).await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(api::RootAccess::Granted) => {
-                    this.set_status(format!("Working as root on {name}"), cx);
-                    then(this, Loc::Remote(api::files_session(&host_id, true)), cx);
-                }
-                Ok(api::RootAccess::No(why)) | Err(why) => {
-                    this.fm_say(format!("Not possible as root: {why}"), cx)
-                }
-                Ok(answer) => {
-                    let wrong = retry && answer == api::RootAccess::WrongPassword;
-                    this.set_status("", cx);
-                    let title = if wrong {
-                        "That wasn't the password".to_string()
-                    } else {
-                        format!("Become root on {name}")
-                    };
-                    this.prompt(
-                        PendingPrompt::new(title, move |password, this, _, cx| {
-                            if !password.is_empty() {
-                                let (id, then) = (host_id.clone(), then.clone());
-                                this.files_as_root(id, Some(password), then, cx);
-                            }
-                        })
-                        .message(
-                            "Your own password on this server, the one sudo asks for. Azalea keeps it only while these files are open.",
-                        )
-                        .password()
-                        .confirm_label("Continue"),
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
     }
 
     /// Back to being the user who signed in.

@@ -1019,6 +1019,19 @@ pub async fn files_open(app: &AppHandle, host_id: String) -> Result<(), FilesErr
 pub async fn files_close(app: &AppHandle, host_id: String) {
     files::close(&mgr(app), &host_id).await
 }
+/// Gets root for commands on a server, for the panels beside a terminal.
+pub async fn unlock_sudo(
+    app: &AppHandle,
+    host_id: String,
+    password: Option<String>,
+) -> R<RootAccess> {
+    let database = db(app).inner().clone();
+    let opened = files::connect(app, &database, &mgr(app), &host_id).await;
+    opened.map_err(|e| e.to_string())?;
+    files::unlock_sudo(&mgr(app), &host_id, password)
+        .await
+        .map_err(|e| e.to_string())
+}
 pub async fn files_unlock_root(
     app: &AppHandle,
     host_id: String,
@@ -1397,10 +1410,95 @@ pub async fn import_ssh_clients(app: &AppHandle, ids: Vec<String>) -> R<ClientIm
 
 // ---------- systemd services on the server (app/services_ui.rs) ----------
 
+use azalea_core::sessions::monitor as monitorc;
 use azalea_core::sessions::services as servicesc;
 pub use azalea_core::sessions::services::{
     Acted as ServiceActed, Action as ServiceAction, Listing as ServiceListing, Service,
 };
+use azalea_core::sessions::{checkup as checkupc, listening as listeningc, logs as logsc};
+
+pub use azalea_core::sessions::monitor::{App as Program, Monitor, Origin, Reading, Stopped};
+
+/// How the server is doing. The monitor remembers what the next look needs.
+pub async fn server_look(app: &AppHandle, sid: String, monitor: Monitor) -> (Monitor, R<Reading>) {
+    let (monitor, reading) = monitorc::look(&mgr(app), &sid, monitor).await;
+    (monitor, reading.map_err(|e| e.to_string()))
+}
+pub async fn server_stop(
+    app: &AppHandle,
+    sid: String,
+    processes: Vec<(u32, u64)>,
+    force: bool,
+) -> R<Stopped> {
+    monitorc::stop(&mgr(app), &sid, &processes, force)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn server_origin(app: &AppHandle, sid: String, pid: u32) -> R<Origin> {
+    monitorc::origin(&mgr(app), &sid, pid)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub use azalea_core::sessions::logs::{
+    Event as LogEvent, Level as LogLevel, Line as LogLine, Source as LogSource,
+    Sources as LogSources,
+};
+
+pub async fn log_sources(app: &AppHandle, sid: String) -> LogSources {
+    logsc::sources(&mgr(app), &sid).await
+}
+/// Follows a log until the other end of `events` is dropped.
+pub async fn log_follow(
+    app: &AppHandle,
+    sid: String,
+    source: LogSource,
+    lines: usize,
+    events: tokio::sync::mpsc::UnboundedSender<LogEvent>,
+) {
+    logsc::follow(&mgr(app), &sid, &source, lines, events).await
+}
+
+pub use azalea_core::sessions::listening::{own_address, Listening, Port, Tunnel};
+
+/// What a server has open.
+pub async fn server_listening(app: &AppHandle, sid: String) -> R<Listening> {
+    listeningc::list(&mgr(app), &sid)
+        .await
+        .map_err(|e| e.to_string())
+}
+/// Brings a port of the server to this computer, for as long as the tunnel is
+/// kept.
+pub async fn server_tunnel(app: &AppHandle, sid: String, address: String, port: u16) -> R<Tunnel> {
+    listeningc::tunnel(&mgr(app), &sid, &address, port)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub use azalea_core::sessions::checkup::{Finding, Heap, Help, Level as FindingLevel};
+
+/// Looks for what is wrong with a server. `address` is where it can be
+/// reached straight from this computer.
+pub async fn server_checkup(
+    app: &AppHandle,
+    sid: String,
+    address: Option<String>,
+) -> R<Vec<Finding>> {
+    let reach = |port: u16| {
+        let address = address.clone();
+        async move { checkupc::reachable(&address?, port).await }
+    };
+    checkupc::check(&mgr(app), &sid, reach)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The folders that take the most space on a disk.
+pub async fn server_space(app: &AppHandle, sid: String, mount: String) -> R<Vec<Heap>> {
+    checkupc::space(&mgr(app), &sid, &mount)
+        .await
+        .map_err(|e| e.to_string())
+}
 
 pub async fn services_list(app: &AppHandle, sid: String) -> R<ServiceListing> {
     servicesc::list(&mgr(app), &sid)

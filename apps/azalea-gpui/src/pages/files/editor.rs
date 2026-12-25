@@ -687,9 +687,9 @@ impl AppState {
         let Some(host_id) = self.doc(id).and_then(|d| d.loc.host().map(str::to_string)) else {
             return;
         };
-        let then = move |this: &mut Self, loc: Loc, cx: &mut Context<Self>| {
+        let then = move |this: &mut Self, sid: String, cx: &mut Context<Self>| {
             let Some(doc) = this.doc(id) else { return };
-            doc.loc = loc;
+            doc.loc = Loc::Remote(sid);
             let DocState::Open { file, .. } = &mut doc.state else {
                 return this.doc_load(id, cx);
             };
@@ -698,7 +698,7 @@ impl AppState {
             doc.after = None;
             cx.notify();
         };
-        self.files_as_root(host_id, None, std::rc::Rc::new(then), cx);
+        self.files_as_root(host_id, std::rc::Rc::new(then), cx);
     }
 
     /// Ctrl+W and the cross of a file.

@@ -103,6 +103,8 @@ pub struct FileLink {
     sudo: parking_lot::Mutex<Option<Sudo>>,
     /// Unix time of the last use.
     used: AtomicI64,
+    /// Cloned by commands that go on for long; it stays open for them.
+    kept: Arc<()>,
     /// Nobody wants it anymore. An attempt that is under way stops.
     closed: tokio::sync::watch::Sender<bool>,
 }
@@ -127,6 +129,7 @@ async fn link(
                 live: Default::default(),
                 sudo: Default::default(),
                 used: AtomicI64::new(0),
+                kept: Arc::default(),
                 closed: tokio::sync::watch::Sender::new(false),
             })
         })
@@ -155,6 +158,17 @@ pub async fn open(
 ) -> anyhow::Result<()> {
     let link = link(app, db, manager, host_id).await;
     link.sftp(manager, false).await.map(|_| ())
+}
+
+/// Connects like [`open`], for commands alone: some servers have no SFTP.
+pub async fn connect(
+    app: &AppHandle,
+    db: &SharedDatabase,
+    manager: &SharedSshSessionManager,
+    host_id: &str,
+) -> anyhow::Result<()> {
+    let link = link(app, db, manager, host_id).await;
+    link.handle(manager).await.map(|_| ())
 }
 
 /// Closes the host's connection and forgets the sudo password.
@@ -205,15 +219,28 @@ pub(super) async fn exec(
     command: &str,
     input: &[u8],
 ) -> anyhow::Result<(u32, String, String)> {
-    let link = known_link(manager, host_id).await?;
-    let handle = link.handle(manager).await?;
-    if !root {
-        return run(&handle, command, input).await;
-    }
-    let sudo = link.sudo_now()?;
-    let (command, mut typed) = as_root(&sudo, command);
+    let (handle, command, mut typed, _kept) = prepare(manager, host_id, root, command).await?;
     typed.extend_from_slice(input);
     run(&handle, &command, &typed).await
+}
+
+/// What it takes to run a command on a Files session: the connection, the
+/// command as it goes out, what to type into it first, and something that
+/// keeps the connection open while it is held.
+pub(super) async fn prepare(
+    manager: &SharedSshSessionManager,
+    host_id: &str,
+    root: bool,
+    command: &str,
+) -> anyhow::Result<(Handle, String, Vec<u8>, Arc<()>)> {
+    let link = known_link(manager, host_id).await?;
+    let handle = link.handle(manager).await?;
+    let (command, typed) = if root {
+        as_root(&link.sudo_now()?, command)
+    } else {
+        (command.to_string(), Vec::new())
+    };
+    Ok((handle, command, typed, link.kept.clone()))
 }
 
 /// `command` as root, and what to type into it first.
@@ -275,10 +302,25 @@ pub(super) async fn run(
         .map_err(|_| anyhow::anyhow!("The server took too long"))?
 }
 
-/// Finds out whether files can be opened as root, trying `password` when sudo
+/// Finds out whether files can be opened as root. See [`unlock_sudo`].
+pub async fn unlock_root(
+    manager: &SharedSshSessionManager,
+    host_id: &str,
+    password: Option<String>,
+) -> anyhow::Result<RootAccess> {
+    let access = unlock_sudo(manager, host_id, password).await?;
+    let link = known_link(manager, host_id).await?;
+    let needed = !matches!(*link.sudo.lock(), Some(Sudo::NotNeeded));
+    if access == RootAccess::Granted && needed {
+        return link.start_root(manager).await;
+    }
+    Ok(access)
+}
+
+/// Finds out whether commands can run as root, trying `password` when sudo
 /// wants one. Without one, the password saved for signing in gets a try: it
 /// usually is the same, and this server knows it already.
-pub async fn unlock_root(
+pub async fn unlock_sudo(
     manager: &SharedSshSessionManager,
     host_id: &str,
     password: Option<String>,
@@ -292,7 +334,7 @@ pub async fn unlock_root(
     }
     if status == 0 {
         *link.sudo.lock() = Some(Sudo::Free);
-        return link.start_root(manager).await;
+        return Ok(RootAccess::Granted);
     }
     let given = password.is_some();
     let password = match password {
@@ -316,7 +358,7 @@ pub async fn unlock_root(
     let (status, _, err) = run(&handle, &command, &input).await?;
     if status == 0 {
         *link.sudo.lock() = Some(sudo);
-        return link.start_root(manager).await;
+        return Ok(RootAccess::Granted);
     }
     Ok(match refusal(&err) {
         Some(no) => no,
@@ -544,7 +586,8 @@ async fn watch(link: std::sync::Weak<FileLink>, session: Handle, keepalive_secs:
             continue;
         }
         let live = link.live.lock().await;
-        if live.as_ref().is_some_and(Live::in_use) {
+        let busy = Arc::strong_count(&link.kept) > 1;
+        if busy || live.as_ref().is_some_and(Live::in_use) {
             link.touch();
             continue;
         }

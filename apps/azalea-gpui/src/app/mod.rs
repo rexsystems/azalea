@@ -12,6 +12,7 @@ pub mod main_view;
 pub mod popout;
 pub mod popovers;
 pub mod recordings;
+pub mod root;
 pub mod services_ui;
 pub mod sessions;
 pub mod share_ui;

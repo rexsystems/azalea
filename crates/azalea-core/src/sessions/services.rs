@@ -1,5 +1,5 @@
 //! systemd services on the server: what runs, what failed, and start, stop
-//! and restart over a side channel. Logs open in a terminal.
+//! and restart over a side channel.
 
 use super::manager::SharedSshSessionManager;
 use super::sftp_ops::{exec, sh_quote};
@@ -71,8 +71,8 @@ pub enum Listing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Acted {
     Done,
-    /// sudo wants a password: the line to run in a terminal instead.
-    NeedsPassword(String),
+    /// sudo wants a password: try again as root.
+    NeedsPassword,
 }
 
 const UNITS: &str = "__AZ_UNITS__";
@@ -182,17 +182,6 @@ pub fn action_command(name: &str, action: Action) -> String {
     format!("sh -c {}", sh_quote(&script))
 }
 
-/// For a terminal, where sudo can ask. The leading space keeps it out of
-/// shell history.
-pub fn action_line(name: &str, action: Action) -> String {
-    format!(
-        " sudo systemctl {} {} && systemctl --no-pager status {}",
-        action.command(),
-        unit(name),
-        unit(name)
-    )
-}
-
 pub async fn act(
     manager: &SharedSshSessionManager,
     sid: &str,
@@ -201,7 +190,7 @@ pub async fn act(
 ) -> anyhow::Result<Acted> {
     let (status, out, err) = exec(manager, sid, &action_command(name, action)).await?;
     if out.contains(NEEDS_PASSWORD) {
-        return Ok(Acted::NeedsPassword(action_line(name, action)));
+        return Ok(Acted::NeedsPassword);
     }
     if out.contains(DONE) {
         return Ok(Acted::Done);
@@ -218,16 +207,6 @@ pub async fn act(
         }
         None => anyhow::bail!(DROPPED),
     }
-}
-
-/// Follows the service's log. Users outside the log groups go through sudo:
-/// journalctl would show them nothing.
-pub fn logs_line(name: &str) -> String {
-    let run = format!("journalctl -u {} -n 200 -f", unit(name));
-    let script = format!(
-        "if [ \"$(id -u)\" = 0 ] || id -nG | grep -qwE \"adm|systemd-journal|wheel\"; then exec {run}; else exec sudo {run}; fi"
-    );
-    format!(" sh -c {}", sh_quote(&script))
 }
 
 #[cfg(test)]
@@ -277,19 +256,14 @@ mod tests {
 
     #[test]
     fn names_are_quoted() {
-        assert!(action_line("a b", Action::Stop).contains("'a b.service'"));
+        assert!(unit("a b").contains("'a b.service'"));
         assert!(action_command("x", Action::Start).starts_with("sh -c "));
     }
 
     #[test]
     #[cfg(unix)]
     fn scripts_are_valid_sh() {
-        for line in [
-            list_command(),
-            action_command("it's", Action::Restart),
-            logs_line("it's"),
-            action_line("it's", Action::Stop),
-        ] {
+        for line in [list_command(), action_command("it's", Action::Restart)] {
             let ok = std::process::Command::new("sh")
                 .args(["-n", "-c", &line])
                 .status()

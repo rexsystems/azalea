@@ -145,6 +145,14 @@ impl AppState {
                             }
                         }),
                     ));
+                    if self.tab_is_ssh(&active) {
+                        acts.push((
+                            IconName::Gauge,
+                            "This server: how it is doing".into(),
+                            self.server_panel_open(),
+                            Rc::new(|this, _, cx| this.toggle_server_panel(cx)),
+                        ));
+                    }
                     let n = self.active_forward_count();
                     acts.push((
                         IconName::ArrowLeftRight,

@@ -1,5 +1,5 @@
 //! The terminal toolbar's services popover: systemd services on the server,
-//! failed ones first, with their logs in a new tab, and start, stop and
+//! failed ones first, with their logs beside the terminal, and start, stop and
 //! restart.
 
 use gpui::{div, prelude::*, AnyElement, Context, ElementId, Entity, Window};
@@ -93,10 +93,12 @@ impl AppState {
     }
 
     /// `sid` is the session the row was shown for: the active tab can change
-    /// while the confirmation is open.
+    /// while the confirmation is open. `as_sid` is who does it: the user, or
+    /// root on the same server.
     fn service_run(
         &mut self,
         sid: String,
+        as_sid: String,
         name: String,
         action: ServiceAction,
         cx: &mut Context<Self>,
@@ -109,9 +111,9 @@ impl AppState {
         cx.notify();
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let (s, n) = (sid.clone(), name.clone());
+            let n = name.clone();
             let result =
-                bridge::run(async move { api::service_act(&core, s, n, action).await }).await;
+                bridge::run(async move { api::service_act(&core, as_sid, n, action).await }).await;
             let _ = this.update(cx, |this, cx| {
                 let here = this.pages.popovers.services.sid == sid;
                 if here {
@@ -120,13 +122,15 @@ impl AppState {
                 match result {
                     Ok(ServiceActed::Done) if here => this.services_refresh(cx),
                     Ok(ServiceActed::Done) => {}
-                    // sudo asks for a password: that needs a terminal.
-                    Ok(ServiceActed::NeedsPassword(line)) => {
-                        if this.active_tab().is_some_and(|t| t.id == sid) {
-                            this.services_open = false;
-                            this.open_tab_with_line(line, cx);
-                            this.set_status("sudo asks for your password in the new tab", cx);
-                        }
+                    Ok(ServiceActed::NeedsPassword) => {
+                        let (s, name) = (sid.clone(), name.clone());
+                        this.server_as_root(
+                            &sid,
+                            move |this, root, cx| {
+                                this.service_run(s.clone(), root, name.clone(), action, cx)
+                            },
+                            cx,
+                        );
                     }
                     // Kept on screen: a refresh would clear it.
                     Err(e) if here => this.pages.popovers.services.error = Some(e),
@@ -152,7 +156,7 @@ impl AppState {
         // Without sshd the way back in is gone.
         let ssh = matches!(name.as_str(), "ssh" | "sshd");
         let confirm = match action {
-            ServiceAction::Start => return self.service_run(sid, name, action, cx),
+            ServiceAction::Start => return self.service_run(sid.clone(), sid, name, action, cx),
             ServiceAction::Stop => Confirm::new(
                 format!("Stop {name}?"),
                 if ssh {
@@ -170,7 +174,7 @@ impl AppState {
         };
         self.confirm(
             confirm.danger(),
-            move |this, _, cx| this.service_run(sid.clone(), name.clone(), action, cx),
+            move |this, _, cx| this.service_run(sid.clone(), sid.clone(), name.clone(), action, cx),
             cx,
         );
     }
@@ -331,7 +335,7 @@ fn service_row(
             this.service_ask(sid.clone(), name.clone(), action, cx)
         }
     };
-    let logs = azalea_core::sessions::services::logs_line(&s.name);
+    let logs = s.name.clone();
     let text = state_text(s);
     div()
         .group(group.clone())
@@ -396,13 +400,12 @@ fn service_row(
                 .opacity(0.)
                 .group_hover(group, |s| s.opacity(1.))
                 .child(
-                    action("logs", "Follow its logs in a new tab", IconName::FileText).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    action("logs", "Follow its log", IconName::Logs).on_click(cx.listener(
+                        move |this, _, _, cx| {
                             this.services_open = false;
-                            this.open_tab_with_line(logs.clone(), cx);
-                            cx.notify();
-                        }),
-                    ),
+                            this.open_server_log(api::LogSource::Service(logs.clone()), cx);
+                        },
+                    )),
                 )
                 .when(!busy_here, |d| {
                     if s.can_stop() {

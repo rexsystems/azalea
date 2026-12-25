@@ -51,6 +51,7 @@ Share a terminal as a link that opens in any browser. Viewers watch live, and ca
 - systemd services: what runs and what failed, logs in a new tab, start, stop and restart
 - tmux sessions: list, attach and create them, or have a host always come back to the same one
 - [Files](docs/files.md): your computer beside a server, or two servers. Edit files in place with earlier versions kept, as root when it takes that, and have the config checked after saving. Transfers survive a dropped connection, deleting can be undone, folders sync either way, and a live folder uploads what you save
+- ["This server"](docs/server-panel.md) beside a terminal: what it is doing right now and which programs do it, a check-up in plain words, logs with errors in red, and its websites in your browser through a tunnel
 - Snippets with blanks to fill in (`docker logs {{container}}`), and [batch commands](docs/batch-commands.md) that run on many hosts with separate output and exit codes
 
 ### Hosts, keys and sync

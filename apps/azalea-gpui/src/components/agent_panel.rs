@@ -107,6 +107,7 @@ impl AppState {
             return self.close_ai_panel(cx);
         }
         self.ai_panel_session_id = Some(tab_id.clone());
+        self.close_server_panel(cx);
         self.agent_panel.error = None;
         self.agent_panel.choosing = None;
         self.look_for_agents();

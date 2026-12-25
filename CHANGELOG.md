@@ -15,6 +15,13 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - "Open in my app" opens a server's file in the program you use, and uploads it whenever you save.
 - Find files by name or by the text in them, look at pictures and text with the space bar, remember folders, and drag, copy, cut and paste between folders, servers and your desktop.
 - Permissions in words: who can read, change and run it.
+- "This server", a panel beside the terminal ([what it can do](docs/server-panel.md)):
+  - **Now**: processor, memory, disks and network as they are this second, and the programs behind them. Click one to see where it comes from, and to stop it.
+  - **Check-up**: finds what goes wrong most, says it in plain words and helps with it. Full disks and what fills them, programs that ran out of memory, services and containers that keep failing, certificates about to expire, databases open to the internet, updates that wait.
+  - **Logs**: follow a service, a file or a container, with errors in red and a filter.
+  - **Websites**: the pages and ports the server has open. One click opens a page in your browser through a tunnel, also when the port is closed to the world.
+- A link to `localhost` in an SSH terminal opens the server's page, not one of your own computer.
+- Services that take root to start or stop ask for the password right there. They used to open another tab for it.
 
 ### Changed
 
