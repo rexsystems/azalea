@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use super::manager::SharedSshSessionManager;
-use super::sftp_ops::{join, mkdir, upload, Conflict};
+use super::sftp_ops::{join, mkdir};
+use super::transfer::{upload, Conflict};
 
 const EVERY: Duration = Duration::from_millis(1000);
 /// After a failed upload (the connection dropped, say).
@@ -35,6 +36,13 @@ const SKIP_DIRS: &[&str] = &[
     ".next",
     ".DS_Store",
 ];
+
+/// Whether a path (from the folder, with `/`) is something tools make: in one
+/// of their folders, or a file left by an editor.
+pub fn is_skipped(path: &str) -> bool {
+    path.split('/').any(|part| SKIP_DIRS.contains(&part))
+        || path.rsplit('/').next().is_some_and(skip_file)
+}
 
 /// Files editors write next to the real one while saving.
 fn skip_file(name: &str) -> bool {

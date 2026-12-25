@@ -61,7 +61,10 @@ pub async fn record_file<T, E: std::fmt::Display>(
     detail: String,
     result: &Result<T, E>,
 ) {
-    let Some(host) = manager.lock().await.session_host(session_id) else {
+    let Some(host_id) = manager.lock().await.host_id_of(session_id) else {
+        return;
+    };
+    let Some(host) = db.lock().get_host(&host_id).ok().flatten() else {
         return;
     };
     let mut entry = entry("file", &host, session_id, detail);

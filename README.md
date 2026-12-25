@@ -50,7 +50,7 @@ Share a terminal as a link that opens in any browser. Viewers watch live, and ca
 - Docker and Podman containers: see what is running, open a shell or follow the logs in a new tab, start, stop and restart
 - systemd services: what runs and what failed, logs in a new tab, start, stop and restart
 - tmux sessions: list, attach and create them, or have a host always come back to the same one
-- File manager with two panes, between your computer and a server or between two servers. Transfers queue and resume, folders can be compared, and permissions, archives and text files are handled in place. A live folder uploads what you save
+- [Files](docs/files.md): your computer beside a server, or two servers. Edit files in place with earlier versions kept, as root when it takes that, and have the config checked after saving. Transfers survive a dropped connection, deleting can be undone, folders sync either way, and a live folder uploads what you save
 - Snippets with blanks to fill in (`docker logs {{container}}`), and [batch commands](docs/batch-commands.md) that run on many hosts with separate output and exit codes
 
 ### Hosts, keys and sync
@@ -158,7 +158,7 @@ CI also runs the file transfer, certificate and container tests against a real O
 
 ```bash
 eval "$(.github/start-test-sshd.sh | sed 's/^/export /')"
-cargo test -p azalea-core --test sftp_ops_live --test ssh_cert_live --test containers_live
+cargo test -p azalea-core --test files_live --test ssh_cert_live --test containers_live
 ```
 
 ### Build

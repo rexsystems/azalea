@@ -1032,6 +1032,18 @@ impl AppState {
                         )
                     })
                     .child(
+                        icon_btn(
+                            "fb-big",
+                            IconName::ExternalLink,
+                            "Open this folder in Files: both sides, sync, editing",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let tab = this.file_browser.session_id.clone();
+                            let folder = this.file_browser.path.clone();
+                            this.open_files_for(tab, folder, window, cx)
+                        })),
+                    )
+                    .child(
                         icon_btn("fb-close", IconName::X, "Close").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.files_panel_session_id = None;

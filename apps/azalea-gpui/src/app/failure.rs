@@ -1,4 +1,5 @@
-//! What a tab shows when it couldn't connect: why, and the ways out of it.
+//! What a tab (or a pane of Files) shows when it couldn't connect: why, and
+//! the ways out of it.
 
 use azalea_core::sessions::trouble::Trouble;
 use gpui::{div, prelude::*, AnyElement, ClipboardItem, Context, InteractiveElement, SharedString};
@@ -12,9 +13,70 @@ use crate::theme::{mix, ActiveAz};
 use crate::ui::controls::button;
 use crate::ui::{r, Tw};
 
+/// A connection that didn't work out: a tab's, or one Files made.
+struct Attempt {
+    title: String,
+    username: String,
+    hostname: String,
+    port: i64,
+    error: String,
+    trouble: Option<Trouble>,
+    logs: Vec<String>,
+    /// None when the host was deleted since.
+    host: Option<Host>,
+}
+
 impl AppState {
-    /// Tries the same tab again, with the host as it is saved now.
+    fn failed_attempt(&self, id: &str) -> Option<Attempt> {
+        if let Some((host_id, _)) = api::files_host(id) {
+            let host = self.hosts.iter().find(|h| h.id == host_id)?.clone();
+            let (error, trouble, logs) = self.files_failure(host_id)?;
+            return Some(Attempt {
+                title: host.name.clone(),
+                username: host.username.clone(),
+                hostname: host.hostname.clone(),
+                port: host.port,
+                error,
+                trouble,
+                logs,
+                host: Some(host),
+            });
+        }
+        let tab = self
+            .tabs
+            .iter()
+            .find(|t| t.id == id && t.status == TabStatus::Error)?;
+        Some(Attempt {
+            title: tab.title.clone(),
+            username: tab.username.clone(),
+            hostname: tab.hostname.clone(),
+            port: tab.port,
+            error: tab.error.clone()?,
+            trouble: tab.trouble,
+            logs: tab.logs.clone(),
+            host: self.host_of(id),
+        })
+    }
+
+    /// Shows where the attempt was made and tries again.
+    pub fn resume_attempt(&mut self, id: &str, cx: &mut Context<Self>) {
+        if api::files_host(id).is_some() {
+            self.nav_page = crate::pages::NavPage::Files;
+            self.viewing_terminal = false;
+            self.after_view_change(cx);
+        } else {
+            self.select_tab(id, cx);
+        }
+        self.restart_session(id, cx);
+    }
+
+    /// Tries the same connection again, with the host as it is saved now.
     pub fn restart_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if let Some((host_id, _)) = api::files_host(session_id) {
+            let host_id = host_id.to_string();
+            self.files_reconnect(&host_id, cx);
+            return;
+        }
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) else {
             return;
         };
@@ -74,20 +136,22 @@ impl AppState {
         cx.notify();
     }
 
-    fn host_of_tab(&self, session_id: &str) -> Option<Host> {
-        let tab = self.tabs.iter().find(|t| t.id == session_id)?;
-        self.hosts.iter().find(|h| h.id == tab.host_id).cloned()
+    fn host_of(&self, session_id: &str) -> Option<Host> {
+        let host_id = match api::files_host(session_id) {
+            Some((host_id, _)) => host_id,
+            None => &self.tabs.iter().find(|t| t.id == session_id)?.host_id,
+        };
+        self.hosts.iter().find(|h| h.id == host_id).cloned()
     }
 
     /// Asks for a password or a key, saves it on the host and tries again.
     fn sign_in_another_way(&mut self, session_id: String, cx: &mut Context<Self>) {
-        let Some(host) = self.host_of_tab(&session_id) else {
+        let Some(host) = self.host_of(&session_id) else {
             return;
         };
         let only_keys = self
-            .tabs
-            .iter()
-            .any(|t| t.id == session_id && t.trouble == Some(Trouble::NeedsKey));
+            .failed_attempt(&session_id)
+            .is_some_and(|a| a.trouble == Some(Trouble::NeedsKey));
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             if Self::ask_sign_in(&this, &core, host, only_keys, cx)
@@ -117,7 +181,7 @@ impl AppState {
     }
 
     fn allow_old_algorithms(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        let Some(host) = self.host_of_tab(session_id) else {
+        let Some(host) = self.host_of(session_id) else {
             return;
         };
         let mut options = host.options.clone();
@@ -131,7 +195,7 @@ impl AppState {
 
     /// Opens the host's settings; saving them tries the tab again.
     fn edit_and_retry(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        let Some(host) = self.host_of_tab(session_id) else {
+        let Some(host) = self.host_of(session_id) else {
             return;
         };
         self.nav_page = crate::pages::NavPage::Hosts;
@@ -144,7 +208,7 @@ impl AppState {
 
     /// Wakes the machine with a magic packet, then tries again.
     fn wake_and_retry(&mut self, session_id: String, cx: &mut Context<Self>) {
-        let Some(host) = self.host_of_tab(&session_id) else {
+        let Some(host) = self.host_of(&session_id) else {
             return;
         };
         let Some(mac) = host.mac_address.clone().filter(|m| !m.is_empty()) else {
@@ -175,21 +239,26 @@ impl AppState {
         .detach();
     }
 
-    /// The failure of tab `id`, or None when it didn't fail. `over_terminal`
-    /// when the session had been up, so its text stays visible behind.
+    /// The failure of attempt `id`, or None when it didn't fail.
+    /// `over_terminal` when the session had been up, so its text stays visible
+    /// behind.
     pub fn render_failure(
         &mut self,
         id: &str,
         over_terminal: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let tab = self
-            .tabs
-            .iter()
-            .find(|t| t.id == id && t.status == TabStatus::Error)?
-            .clone();
-        let error = tab.error.clone()?;
-        let host = self.host_of_tab(id);
+        let Attempt {
+            title,
+            username,
+            hostname,
+            port,
+            error,
+            trouble,
+            logs,
+            host,
+        } = self.failed_attempt(id)?;
+        let for_files = api::files_host(id).is_some();
         let t = cx.az().clone();
         let waking = self.waking.as_deref() == Some(id);
         let log_open = self.failure_log_open.contains(id);
@@ -212,7 +281,18 @@ impl AppState {
             .as_ref()
             .and_then(|h| h.mac_address.as_ref())
             .is_some_and(|mac| !mac.is_empty());
-        match tab.trouble {
+        match trouble {
+            Some(Trouble::NoTerminal) if !for_files => {
+                let id = id.to_string();
+                actions = actions.child(
+                    button(el("failure-files"))
+                        .secondary()
+                        .label("Open its files")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_files_for(Some(id.clone()), None, window, cx)
+                        })),
+                );
+            }
             Some(Trouble::Unreachable) if can_wake => {
                 actions = actions.child(
                     button(el("failure-wake"))
@@ -258,11 +338,14 @@ impl AppState {
         actions = actions.child(
             button(el("failure-close"))
                 .secondary()
-                .label("Close")
-                .on_click(on(|this, id, cx| this.close_tab(id, cx))),
+                .label(if for_files { "Cancel" } else { "Close" })
+                .on_click(on(|this, id, cx| match api::files_host(&id) {
+                    Some((host_id, _)) => this.files_leave(host_id, cx),
+                    None => this.close_tab(id, cx),
+                })),
         );
 
-        let port = match tab.port {
+        let port = match port {
             22 => String::new(),
             port => format!(":{port}"),
         };
@@ -292,12 +375,10 @@ impl AppState {
                             .semibold()
                             .text_center()
                             .text_color(t.text)
-                            .child(match tab.trouble {
-                                Some(Trouble::NoTerminal) => {
-                                    format!("No terminal on {}", tab.title)
-                                }
-                                _ if over_terminal => format!("Lost {}", tab.title),
-                                _ => format!("Couldn't connect to {}", tab.title),
+                            .child(match trouble {
+                                Some(Trouble::NoTerminal) => format!("No terminal on {title}"),
+                                _ if over_terminal => format!("Lost {title}"),
+                                _ => format!("Couldn't connect to {title}"),
                             }),
                     )
                     .child(
@@ -307,7 +388,7 @@ impl AppState {
                             .mono()
                             .text_xs_tw()
                             .text_color(t.text_muted)
-                            .child(format!("{}@{}{port}", tab.username, tab.hostname)),
+                            .child(format!("{username}@{hostname}{port}")),
                     ),
             )
             .child(
@@ -326,8 +407,8 @@ impl AppState {
             )
             .child(actions);
 
-        if !tab.logs.is_empty() {
-            let log = tab.logs.join("\n");
+        if !logs.is_empty() {
+            let log = logs.join("\n");
             let copied = log.clone();
             body = body.child(
                 div()

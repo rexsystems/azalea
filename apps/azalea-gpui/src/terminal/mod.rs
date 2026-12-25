@@ -109,6 +109,21 @@ pub fn shared(id: &str) -> Option<Arc<TermShared>> {
     terms().lock().get(id).cloned()
 }
 
+/// What stands before the cursor when that looks like a shell's prompt,
+/// rather than a question ("Password:") or nothing.
+pub fn prompt_at_cursor(id: &str) -> Option<String> {
+    let shared = shared(id)?;
+    let term = shared.term.lock();
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return None;
+    }
+    let cursor = term.grid().cursor.point;
+    let line = row_text(&term, cursor.line, false);
+    let prompt: String = line.chars().take(cursor.column.0).collect();
+    let end = prompt.trim_end();
+    (!end.is_empty() && !end.ends_with([':', '?', ']'])).then(|| prompt.clone())
+}
+
 fn create(id: &str, theme: &str) -> Arc<TermShared> {
     let config = Config {
         scrolling_history: SCROLLBACK,

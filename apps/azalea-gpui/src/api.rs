@@ -961,25 +961,80 @@ pub async fn sftp_write_text(
     c::sftp::sftp_write_text(db(app), sessions(app), session_id, remote_path, contents).await
 }
 
-// ---------- File manager (pages/files.rs) ----------
+// ---------- Files (pages/files) ----------
 
-use azalea_core::sessions::sftp_ops as fm;
-pub use azalea_core::sessions::sftp_ops::{Conflict, Progress as TransferProgress, RemoteEntry};
+pub use azalea_core::sessions::config_check::{checker as config_checker, Verdict};
+pub use azalea_core::sessions::files::RootAccess;
+pub use azalea_core::sessions::remote_text::{
+    Format as TextFormat, Saved, Stamp, TextFile, Version as TextVersion, MAX_BYTES as MAX_TEXT,
+};
+pub use azalea_core::sessions::sftp_ops::{
+    join as remote_join, parent as remote_parent, Hit, Names, RemoteEntry, Trashed, DENIED,
+};
+pub use azalea_core::sessions::sync::{Direction, Kind as ChangeKind, Plan as SyncPlan};
+pub use azalea_core::sessions::transfer::{Conflict, Item, Progress as TransferProgress};
+use azalea_core::sessions::trouble::{trouble_of, Trouble};
+use azalea_core::sessions::{config_check, files, remote_text, sftp_ops as fm, sync, transfer};
 
 pub type Shared<T> = std::sync::Arc<parking_lot::Mutex<T>>;
+type Cancel = std::sync::Arc<std::sync::atomic::AtomicBool>;
 
 fn mgr(app: &AppHandle) -> SharedSshSessionManager {
     sessions(app).inner().clone()
+}
+
+/// The id under which a server's files go, as the user who signs in or as
+/// root.
+pub fn files_session(host_id: &str, root: bool) -> String {
+    files::session_id(host_id, root)
+}
+
+/// The host of such an id, and whether it means root.
+pub fn files_host(sid: &str) -> Option<(&str, bool)> {
+    files::parse(sid)
+}
+
+/// Why a server's files can't be reached.
+#[derive(Clone, Debug)]
+pub struct FilesError {
+    pub message: String,
+    /// Set when the connection itself failed.
+    pub trouble: Option<Trouble>,
+}
+
+impl From<anyhow::Error> for FilesError {
+    fn from(err: anyhow::Error) -> Self {
+        Self {
+            trouble: trouble_of(&err),
+            message: err.to_string(),
+        }
+    }
+}
+
+/// Connects to the server for its files, or does nothing when connected.
+pub async fn files_open(app: &AppHandle, host_id: String) -> Result<(), FilesError> {
+    let db = db(app).inner().clone();
+    Ok(files::open(app, &db, &mgr(app), &host_id).await?)
+}
+pub async fn files_close(app: &AppHandle, host_id: String) {
+    files::close(&mgr(app), &host_id).await
+}
+pub async fn files_unlock_root(
+    app: &AppHandle,
+    host_id: String,
+    password: Option<String>,
+) -> R<RootAccess> {
+    files::unlock_root(&mgr(app), &host_id, password)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn fm_list(
     app: &AppHandle,
     sid: String,
     path: Option<String>,
-) -> R<(String, Vec<RemoteEntry>)> {
-    fm::list(&mgr(app), &sid, path)
-        .await
-        .map_err(|e| e.to_string())
+) -> Result<(String, Vec<RemoteEntry>), FilesError> {
+    Ok(fm::list(&mgr(app), &sid, path).await?)
 }
 pub async fn fm_mkdir(app: &AppHandle, sid: String, path: String) -> R<()> {
     fm::mkdir(&mgr(app), &sid, &path)
@@ -996,15 +1051,42 @@ pub async fn fm_rename(app: &AppHandle, sid: String, from: String, to: String) -
         .await
         .map_err(|e| e.to_string())
 }
-pub async fn fm_remove(
-    app: &AppHandle,
-    sid: String,
-    path: String,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> R<u64> {
-    fm::remove(&mgr(app), &sid, &path, &cancel)
-        .await
-        .map_err(|e| e.to_string())
+/// Writes down what was done to a server's files, for the Logs page.
+async fn noted<T>(app: &AppHandle, sid: &str, detail: String, result: R<T>) -> R<T> {
+    let (db, manager) = (db(app).inner().clone(), mgr(app));
+    azalea_core::activity::record_file(&db, &manager, sid, detail, &result).await;
+    result
+}
+/// Moves things to the server's own trash, where they can come back from.
+pub async fn fm_trash(app: &AppHandle, sid: String, paths: Vec<String>) -> R<Trashed> {
+    let done = fm::trash(&mgr(app), &sid, &paths).await;
+    let done = done.map_err(|e| e.to_string());
+    noted(app, &sid, format!("Deleted {}", few(&paths)), done).await
+}
+pub async fn fm_untrash(app: &AppHandle, sid: String, moved: Vec<(String, String)>) -> R<()> {
+    let done = fm::untrash(&mgr(app), &sid, &moved).await;
+    let done = done.map_err(|e| e.to_string());
+    let paths: Vec<String> = moved.into_iter().map(|(from, _)| from).collect();
+    noted(app, &sid, format!("Brought back {}", few(&paths)), done).await
+}
+pub async fn fm_tidy_trash(app: &AppHandle, sid: String) {
+    fm::tidy_trash(&mgr(app), &sid).await
+}
+/// Deletes for good.
+pub async fn fm_remove(app: &AppHandle, sid: String, path: String, cancel: Cancel) -> R<u64> {
+    let done = fm::remove(&mgr(app), &sid, &path, &cancel).await;
+    let done = done.map_err(|e| e.to_string());
+    noted(app, &sid, format!("Deleted {path} for good"), done).await
+}
+fn few(paths: &[String]) -> String {
+    match paths {
+        [one] => one.clone(),
+        [first, rest @ ..] => format!("{first} and {} more", rest.len()),
+        [] => "nothing".into(),
+    }
+}
+pub async fn fm_names(app: &AppHandle, sid: String) -> Names {
+    fm::names(&mgr(app), &sid).await
 }
 pub async fn fm_chmod(
     app: &AppHandle,
@@ -1018,6 +1100,17 @@ pub async fn fm_chmod(
         .await
         .map_err(|e| e.to_string())
 }
+pub async fn fm_chown(
+    app: &AppHandle,
+    sid: String,
+    path: String,
+    owner: String,
+    recursive: bool,
+) -> R<()> {
+    fm::chown(&mgr(app), &sid, &path, &owner, recursive)
+        .await
+        .map_err(|e| e.to_string())
+}
 pub async fn fm_search(
     app: &AppHandle,
     sid: String,
@@ -1028,8 +1121,24 @@ pub async fn fm_search(
         .await
         .map_err(|e| e.to_string())
 }
-pub async fn fm_remote_copy(app: &AppHandle, sid: String, from: String, to: String) -> R<()> {
-    fm::remote_copy(&mgr(app), &sid, &from, &to)
+pub async fn fm_search_text(
+    app: &AppHandle,
+    sid: String,
+    root: String,
+    needle: String,
+) -> R<Vec<Hit>> {
+    fm::search_text(&mgr(app), &sid, &root, &needle, 1000)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_remote_copy(
+    app: &AppHandle,
+    sid: String,
+    from: String,
+    to: String,
+    conflict: Conflict,
+) -> R<()> {
+    fm::remote_copy(&mgr(app), &sid, &from, &to, conflict)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1049,6 +1158,17 @@ pub async fn fm_compress(
         .await
         .map_err(|e| e.to_string())
 }
+/// Packs things for a download, out of everybody else's sight; returns where.
+pub async fn fm_pack_apart(
+    app: &AppHandle,
+    sid: String,
+    dir: String,
+    names: Vec<String>,
+) -> R<String> {
+    fm::pack_apart(&mgr(app), &sid, &dir, &names)
+        .await
+        .map_err(|e| e.to_string())
+}
 pub async fn fm_extract(app: &AppHandle, sid: String, archive: String) -> R<()> {
     fm::extract(&mgr(app), &sid, &archive)
         .await
@@ -1057,57 +1177,141 @@ pub async fn fm_extract(app: &AppHandle, sid: String, archive: String) -> R<()> 
 pub async fn fm_disk_space(app: &AppHandle, sid: String, path: String) -> Option<(u64, u64)> {
     fm::disk_space(&mgr(app), &sid, &path).await
 }
-/// The start of a remote file (for previews), at most `max` bytes.
+/// The start of a remote file (for a quick look), at most `max` bytes.
 pub async fn fm_read_head(app: &AppHandle, sid: String, path: String, max: usize) -> R<Vec<u8>> {
-    use tokio::io::AsyncReadExt;
-    let s = azalea_core::sessions::manager::open_sftp(&mgr(app), &sid)
+    fm::read_head(&mgr(app), &sid, &path, max)
         .await
-        .map_err(|e| e.to_string())?;
-    let f = s.open(path).await.map_err(|e| e.to_string())?;
-    let mut buf = Vec::new();
-    f.take(max as u64)
-        .read_to_end(&mut buf)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(buf)
+        .map_err(|e| e.to_string())
 }
-pub async fn fm_write_file(app: &AppHandle, sid: String, path: String, data: Vec<u8>) -> R<()> {
-    let s = azalea_core::sessions::manager::open_sftp(&mgr(app), &sid)
-        .await
-        .map_err(|e| e.to_string())?;
-    s.write(path, &data).await.map_err(|e| e.to_string())
-}
-#[allow(clippy::too_many_arguments)]
 pub async fn fm_download(
     app: &AppHandle,
     sid: String,
     remote: String,
     local: std::path::PathBuf,
     conflict: Conflict,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancel: Cancel,
     progress: Shared<TransferProgress>,
 ) -> R<u64> {
-    fm::download(&mgr(app), &sid, &remote, &local, conflict, &cancel, |p| {
-        *progress.lock() = p.clone()
-    })
-    .await
-    .map_err(|e| e.to_string())
+    let report = |p: &TransferProgress| *progress.lock() = p.clone();
+    let done =
+        transfer::download(&mgr(app), &sid, &remote, &local, conflict, &cancel, report).await;
+    let detail = format!("Downloaded {remote} to {}", local.display());
+    noted(app, &sid, detail, done.map_err(|e| e.to_string())).await
 }
-#[allow(clippy::too_many_arguments)]
 pub async fn fm_upload(
     app: &AppHandle,
     sid: String,
     local: std::path::PathBuf,
     remote: String,
     conflict: Conflict,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancel: Cancel,
     progress: Shared<TransferProgress>,
 ) -> R<u64> {
-    fm::upload(&mgr(app), &sid, &local, &remote, conflict, &cancel, |p| {
-        *progress.lock() = p.clone()
-    })
-    .await
-    .map_err(|e| e.to_string())
+    let report = |p: &TransferProgress| *progress.lock() = p.clone();
+    let done = transfer::upload(&mgr(app), &sid, &local, &remote, conflict, &cancel, report).await;
+    let detail = format!("Uploaded {} to {remote}", local.display());
+    noted(app, &sid, detail, done.map_err(|e| e.to_string())).await
+}
+/// What it takes to make one folder like the other.
+pub async fn fm_sync_plan(
+    app: &AppHandle,
+    sid: String,
+    local: std::path::PathBuf,
+    remote: String,
+    direction: Direction,
+    skip_tools: bool,
+) -> R<SyncPlan> {
+    sync::plan(&mgr(app), &sid, &local, &remote, direction, skip_tools)
+        .await
+        .map_err(|e| e.to_string())
+}
+/// Copies a list of files, up or down.
+pub async fn fm_copy_items(
+    app: &AppHandle,
+    sid: String,
+    items: std::sync::Arc<Vec<Item>>,
+    direction: Direction,
+    cancel: Cancel,
+    progress: Shared<TransferProgress>,
+) -> R<u64> {
+    let report = |p: &TransferProgress| *progress.lock() = p.clone();
+    let manager = mgr(app);
+    let (done, what) = match direction {
+        Direction::ToServer => (
+            transfer::upload_items(&manager, &sid, &items, &cancel, report).await,
+            "Uploaded",
+        ),
+        Direction::ToComputer => (
+            transfer::download_items(&manager, &sid, &items, &cancel, report).await,
+            "Downloaded",
+        ),
+    };
+    let detail = format!("{what} {} files to bring a folder up to date", items.len());
+    noted(app, &sid, detail, done.map_err(|e| e.to_string())).await
+}
+
+/// Tells whether a file changed: None when it is gone.
+pub async fn fm_stamp(app: &AppHandle, sid: String, path: String) -> R<Option<Stamp>> {
+    remote_text::stamp(&mgr(app), &sid, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn text_read(app: &AppHandle, sid: String, path: String) -> R<TextFile> {
+    remote_text::read(&mgr(app), &sid, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+/// Saves a text over the file it came from.
+pub async fn text_save(
+    app: &AppHandle,
+    sid: String,
+    file: TextFile,
+    text: String,
+    over_changes: bool,
+    despite_mistakes: bool,
+) -> R<Saved> {
+    let save = remote_text::Save {
+        path: &file.path,
+        text: &text,
+        format: file.format,
+        expected: (!over_changes).then_some(file.stamp),
+        despite_mistakes,
+    };
+    let done = remote_text::save(&mgr(app), &sid, save).await;
+    let as_root = files_host(&sid).is_some_and(|(_, root)| root);
+    let detail = format!(
+        "Saved {}{}",
+        file.path,
+        if as_root { " as root" } else { "" }
+    );
+    noted(app, &sid, detail, done.map_err(|e| e.to_string())).await
+}
+pub async fn text_versions(app: &AppHandle, sid: String, path: String) -> R<Vec<TextVersion>> {
+    remote_text::versions(&mgr(app), &sid, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn text_put_back(
+    app: &AppHandle,
+    sid: String,
+    path: String,
+    version: String,
+) -> R<Saved> {
+    let done = remote_text::put_back(&mgr(app), &sid, &path, &version).await;
+    let detail = format!("Put back an earlier version of {path}");
+    noted(app, &sid, detail, done.map_err(|e| e.to_string())).await
+}
+/// What the program behind a config file says about it.
+pub async fn config_check(app: &AppHandle, sid: String, path: String) -> Option<Verdict> {
+    config_check::check(&mgr(app), &sid, &path).await
+}
+pub async fn config_apply(app: &AppHandle, sid: String, path: String) -> R<()> {
+    let done = config_check::apply(&mgr(app), &sid, &path).await;
+    let label = config_checker(&path)
+        .and_then(|c| c.apply)
+        .map(|a| a.label)
+        .unwrap_or_default();
+    noted(app, &sid, label, done.map_err(|e| e.to_string())).await
 }
 
 // ---------- tmux on the server (app/tmux_ui.rs) ----------

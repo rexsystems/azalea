@@ -3,17 +3,16 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use azalea_core::host::{AppHandle, HostBackend};
 use azalea_core::models::{Host, HostOptions};
-use azalea_core::sessions::manager::{init_session_manager, resolve_host_key_prompt};
-use azalea_core::sessions::SharedSshSessionManager;
-use azalea_core::store::{db::Database, SharedDatabase};
+use common::App;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use tokio::net::{TcpListener, TcpStream};
+
+mod common;
 
 // ---------- a server with moods ----------
 
@@ -169,86 +168,7 @@ const RULES: Rules = Rules {
     nologin: None,
 };
 
-// ---------- the app around it ----------
-
-type Events = Arc<parking_lot::Mutex<Vec<(String, serde_json::Value)>>>;
-
-struct Recorder(Events);
-
-impl HostBackend for Recorder {
-    fn emit(&self, event: &str, payload: serde_json::Value) {
-        if event == "host-key-unknown" {
-            let id = payload["session_id"].as_str().unwrap().to_string();
-            // The way a user would: a moment later.
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                assert!(resolve_host_key_prompt(&id, true));
-            });
-        }
-        self.0.lock().push((event.to_string(), payload));
-    }
-    fn show_main_window(&self) {}
-    fn exit(&self, _: i32) {}
-    fn set_tray(&self, _: bool, _: &str) {}
-}
-
-struct App {
-    app: AppHandle,
-    db: SharedDatabase,
-    manager: SharedSshSessionManager,
-    events: Events,
-}
-
-/// Secrets go to encrypted files in a temporary folder, never to the keychain
-/// of whoever runs the tests.
-fn storage() {
-    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
-    DIR.get_or_init(|| {
-        std::env::set_var("AZALEA_NO_KEYCHAIN", "1");
-        let dir = tempfile::tempdir().unwrap();
-        let app = AppHandle::with_data_dir("azalea-test", Some(dir.path().to_path_buf()));
-        azalea_core::keys::keyring::init_storage(&app).unwrap();
-        dir
-    });
-}
-
 impl App {
-    fn new() -> Self {
-        storage();
-        let path = std::env::temp_dir().join(format!("azalea-dial-{}.db", uuid::Uuid::new_v4()));
-        let app = AppHandle::new("azalea-test");
-        let events = Events::default();
-        app.set_backend(Arc::new(Recorder(events.clone())));
-        Self {
-            app,
-            db: Arc::new(parking_lot::Mutex::new(Database::open_path(path).unwrap())),
-            manager: init_session_manager(),
-            events,
-        }
-    }
-
-    fn host(&self, port: u16, password: &str, options: HostOptions) -> Host {
-        let host = Host {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: "web".into(),
-            hostname: "127.0.0.1".into(),
-            port: port.into(),
-            username: "deploy".into(),
-            auth_type: "password".into(),
-            key_id: None,
-            group_id: None,
-            mac_address: None,
-            os_id: Some("debian".into()),
-            last_connected_at: None,
-            created_at: 0,
-            updated_at: 0,
-            options,
-        };
-        azalea_core::keys::store_host_password(&host.id, password).unwrap();
-        self.db.lock().insert_host(&host).unwrap();
-        host
-    }
-
     async fn prepare(&self, host: &Host) -> String {
         let mut manager = self.manager.lock().await;
         manager.prepare(self.db.clone(), host.id.clone()).unwrap()

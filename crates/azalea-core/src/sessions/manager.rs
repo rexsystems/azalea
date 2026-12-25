@@ -572,13 +572,18 @@ pub(super) struct Connection {
     pub session: Arc<client::Handle<SshClientHandler>>,
     pub jumps: Vec<Arc<client::Handle<SshClientHandler>>>,
     /// Signing in took an answer from the user (a one-time code).
-    #[allow(dead_code)]
     pub asked_user: bool,
+    /// A terminal and Files both use it. Neither hangs up on the other: it
+    /// ends when both have let go of it.
+    pub lent: Arc<AtomicBool>,
 }
 
 impl Connection {
     /// Says goodbye. A server that doesn't listen anymore isn't waited for.
     pub async fn close(&self) {
+        if self.lent.load(Ordering::SeqCst) {
+            return;
+        }
         let goodbye = self
             .session
             .disconnect(Disconnect::ByApplication, "Session closed", "en");
@@ -739,6 +744,8 @@ pub struct SshSessionManager {
     sessions: HashMap<String, ActiveSession>,
     /// How big each terminal is on screen, also while it isn't connected.
     sizes: HashMap<String, TermSize>,
+    /// Files' own connections, by host.
+    pub(super) file_links: HashMap<String, Arc<super::files::FileLink>>,
     next_generation: u64,
 }
 
@@ -749,6 +756,7 @@ impl SshSessionManager {
             session_hosts: HashMap::new(),
             sessions: HashMap::new(),
             sizes: HashMap::new(),
+            file_links: HashMap::new(),
             next_generation: 0,
         }
     }
@@ -945,6 +953,20 @@ impl SshSessionManager {
         }
     }
 
+    /// A terminal's live connection to `host_id` that took a one-time code to
+    /// open, for Files to use too.
+    pub(super) fn lend_connection(&self, host_id: &str) -> Option<Connection> {
+        self.sessions.iter().find_map(|(id, session)| {
+            let connection = session.connection.as_ref()?;
+            let same = self.session_hosts.get(id)?.id == host_id;
+            if !same || !connection.asked_user || connection.session.is_closed() {
+                return None;
+            }
+            connection.lent.store(true, Ordering::SeqCst);
+            Some(connection.clone())
+        })
+    }
+
     /// Cleans up after an attempt that ended by itself. False when a newer one
     /// took its place.
     fn on_session_ended(&mut self, session_id: &str, generation: u64) -> bool {
@@ -1024,10 +1046,20 @@ impl SshSessionManager {
         for id in ids {
             self.disconnect(&id);
         }
+        // Dropping them hangs up.
+        self.file_links.clear();
     }
 
     pub fn session_host(&self, session_id: &str) -> Option<Host> {
         self.session_hosts.get(session_id).cloned()
+    }
+
+    /// The host behind a session, Files' own sessions included.
+    pub fn host_id_of(&self, session_id: &str) -> Option<String> {
+        match super::files::parse(session_id) {
+            Some((host_id, _)) => Some(host_id.to_string()),
+            None => self.session_hosts.get(session_id).map(|h| h.id.clone()),
+        }
     }
 
     pub fn session_handle(
@@ -1109,6 +1141,9 @@ pub async fn open_sftp(
     manager: &SharedSshSessionManager,
     session_id: &str,
 ) -> anyhow::Result<Arc<SftpSession>> {
+    if let Some((host_id, root)) = super::files::parse(session_id) {
+        return super::files::sftp(manager, host_id, root).await;
+    }
     let (cached, handle) = {
         let mgr = manager.lock().await;
         (mgr.cached_sftp(session_id), mgr.session_handle(session_id))
@@ -1118,11 +1153,7 @@ pub async fn open_sftp(
         return Ok(sftp);
     }
 
-    let handle = handle?;
-    let channel = handle.channel_open_session().await?;
-    channel.request_subsystem(true, "sftp").await?;
-    let sftp = Arc::new(SftpSession::new(channel.into_stream()).await?);
-
+    let sftp = Arc::new(super::sftp_ops::open_channel(&*handle?).await?);
     manager.lock().await.store_sftp(session_id, sftp.clone());
     Ok(sftp)
 }
@@ -1851,6 +1882,7 @@ async fn run_session(
         session: session.clone(),
         jumps,
         asked_user: prompter.was_answered(),
+        lent: Default::default(),
     };
 
     #[cfg(desktop)]
@@ -2158,13 +2190,10 @@ async fn run_telnet(
 /// Default seconds between keepalives (OpenSSH's ServerAliveInterval).
 pub const DEFAULT_KEEPALIVE_SECS: u32 = 30;
 
-/// How often `host` gets a sign of life when nothing else is sent; None when
-/// the user turned that off.
-pub(super) fn keepalive(host: &Host) -> Option<Duration> {
-    let secs = host
-        .options
-        .keepalive_secs
-        .unwrap_or(DEFAULT_KEEPALIVE_SECS);
+/// How often a host gets a sign of life when nothing else is sent, from its
+/// setting; None when the user turned that off.
+pub(super) fn keepalive(secs: Option<u32>) -> Option<Duration> {
+    let secs = secs.unwrap_or(DEFAULT_KEEPALIVE_SECS);
     (secs > 0).then(|| Duration::from_secs(secs as u64))
 }
 
@@ -2172,7 +2201,7 @@ pub(super) fn keepalive(host: &Host) -> Option<Duration> {
 /// firewalls from dropping an idle connection; [`super::pulse`] uses the same
 /// interval to notice a dead one (then the tab reconnects instead of hanging).
 pub(crate) fn ssh_session_config(host: &Host) -> client::Config {
-    let keepalive = keepalive(host);
+    let keepalive = keepalive(host.options.keepalive_secs);
     client::Config {
         // With keepalives the connection is never idle; without, an hour of
         // silence still closes it as before.

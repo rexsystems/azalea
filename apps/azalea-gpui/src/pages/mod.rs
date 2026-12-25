@@ -65,6 +65,12 @@ pub struct Pages {
     pub prompt_opened: bool,
     /// Bumped for every prompt; keys the prompt's input.
     pub prompt_seq: usize,
+    /// Has the keyboard while a question is open, and who had it before.
+    pub confirm_focus: Option<gpui::FocusHandle>,
+    pub confirm_before: Option<gpui::FocusHandle>,
+    pub confirm_opened: bool,
+    /// Bumped for every question.
+    pub confirm_seq: usize,
     pub drawer_opened: bool,
     pub batch_opened: bool,
     pub auth_prompt_changed: bool,

@@ -358,7 +358,8 @@ impl AppState {
             PaletteAction::NavLogs => self.navigate(NavPage::Logs, window, cx),
             PaletteAction::NavFiles => {
                 let sid = self.active_tab_id.clone();
-                self.open_files_for(sid.filter(|s| !crate::api::is_local_session(s)), window, cx)
+                let sid = sid.filter(|s| !crate::api::is_local_session(s));
+                self.open_files_for(sid, None, window, cx)
             }
             PaletteAction::NavKeys => self.navigate(NavPage::Keys, window, cx),
             PaletteAction::NavSnippets => self.navigate(NavPage::Snippets, window, cx),

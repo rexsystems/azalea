@@ -8,8 +8,29 @@ pub(super) fn local_home() -> String {
         .unwrap_or_else(|| "/".into())
 }
 
+/// Windows gives real paths a prefix (`\\\\?\\C:\\…`) that nobody wants to see and
+/// some programs don't take.
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
 pub(super) fn list_local(path: &str) -> Result<(String, Vec<Entry>), String> {
-    let dir = std::fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
+    let path = path.trim();
+    let path = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            format!("{}{rest}", local_home())
+        }
+        _ => path.to_string(),
+    };
+    let dir = std::fs::canonicalize(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{path} isn't there"),
+        _ => format!("{path}: {e}"),
+    })?;
+    let dir = plain(dir);
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
         let Ok(entry) = entry else { continue };
@@ -18,12 +39,12 @@ pub(super) fn list_local(path: &str) -> Result<(String, Vec<Entry>), String> {
         let meta = std::fs::metadata(entry.path()).or_else(|_| entry.metadata());
         let Ok(meta) = meta else { continue };
         #[cfg(unix)]
-        let mode = {
-            use std::os::unix::fs::PermissionsExt;
-            Some(meta.permissions().mode() & 0o7777)
+        let (mode, owner) = {
+            use std::os::unix::fs::MetadataExt;
+            (Some(meta.mode() & 0o7777), Some((meta.uid(), meta.gid())))
         };
         #[cfg(not(unix))]
-        let mode = None;
+        let (mode, owner) = (None, None);
         out.push(Entry {
             name,
             is_dir: meta.is_dir(),
@@ -35,10 +56,42 @@ pub(super) fn list_local(path: &str) -> Result<(String, Vec<Entry>), String> {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs() as i64),
             mode,
-            owner: None,
+            owner,
+            hit: None,
         });
     }
     Ok((dir.to_string_lossy().to_string(), out))
+}
+
+pub(super) fn rename_local(from: &str, to: &str) -> Result<(), String> {
+    // Disks of Windows and macOS see no difference between "a" and "A".
+    let case_only =
+        cfg!(any(windows, target_os = "macos")) && from.to_lowercase() == to.to_lowercase();
+    if !case_only && std::fs::symlink_metadata(to).is_ok() {
+        return Err(format!("{to} already exists"));
+    }
+    match std::fs::rename(from, to) {
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => move_across_disks(from, to),
+        done => done.map_err(|e| e.to_string()),
+    }
+}
+
+/// mv copies with links, permissions and times, and deletes what it copied.
+#[cfg(unix)]
+fn move_across_disks(from: &str, to: &str) -> Result<(), String> {
+    let mv = std::process::Command::new("mv")
+        .args(["-n", "--", from, to])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if mv.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&mv.stderr).trim().to_string())
+}
+
+#[cfg(not(unix))]
+fn move_across_disks(_: &str, _: &str) -> Result<(), String> {
+    Err("that is another drive. Copy it there, then delete it here.".into())
 }
 
 /// Recursive local copy with progress (std, run off the UI thread).
@@ -171,51 +224,122 @@ pub(super) fn local_chmod(_: &Path, _: u32, _: u32, _: bool) -> Result<(), Strin
     Err("Permissions are a Unix thing; Windows files don't have them".into())
 }
 
-pub(super) fn search_local(
-    root: &Path,
-    needle: &str,
-    max: usize,
-) -> Vec<(String, bool, u64, Option<i64>)> {
-    let needle = needle.to_lowercase();
-    let mut out = Vec::new();
+/// Things found or looked at before a search gives up.
+const WALK_CAP: usize = 200_000;
+
+/// Walks everything under `root`, files and folders, until `visit` says stop.
+fn walk_local(root: &Path, mut visit: impl FnMut(String, &std::fs::DirEntry, bool) -> bool) {
     let mut stack = vec![(root.to_path_buf(), String::new())];
     let mut seen = 0usize;
     while let Some((dir, rel)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        for e in rd.flatten() {
+        for entry in entries.flatten() {
             seen += 1;
-            if seen > crate::pages::files::WALK_CAP || out.len() >= max {
-                return out;
-            }
-            let Ok(ft) = e.file_type() else { continue };
-            if ft.is_symlink() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
                 continue;
             }
-            let name = e.file_name().to_string_lossy().to_string();
+            let name = entry.file_name().to_string_lossy().to_string();
             let child = if rel.is_empty() {
-                name.clone()
+                name
             } else {
                 format!("{rel}/{name}")
             };
-            if name.to_lowercase().contains(&needle) {
-                let meta = e.metadata().ok();
-                out.push((
-                    child.clone(),
-                    ft.is_dir(),
-                    meta.as_ref().map(|m| m.len()).unwrap_or(0),
-                    meta.and_then(|m| m.modified().ok())
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs() as i64),
-                ));
+            if seen > WALK_CAP || !visit(child.clone(), &entry, kind.is_dir()) {
+                return;
             }
-            if ft.is_dir() {
-                stack.push((e.path(), child));
+            if kind.is_dir() {
+                stack.push((entry.path(), child));
             }
         }
     }
+}
+
+pub(super) fn search_local(root: &Path, needle: &str, max: usize) -> Vec<Entry> {
+    let needle = needle.to_lowercase();
+    let mut out = Vec::new();
+    walk_local(root, |rel, entry, is_dir| {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.contains(&needle) {
+            let meta = entry.metadata().ok();
+            let modified = meta.as_ref().and_then(|m| m.modified().ok());
+            out.push(Entry {
+                name: rel,
+                is_dir,
+                size: meta.map_or(0, |m| m.len()),
+                mtime: modified
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64),
+                ..Entry::default()
+            });
+        }
+        out.len() < max
+    });
     out
 }
 
-pub const WALK_CAP: usize = 200_000;
+/// Lines with `needle` in the text files under `root`.
+pub(super) fn search_local_text(root: &Path, needle: &str, max: usize) -> Vec<Entry> {
+    let needle = needle.to_lowercase();
+    let mut out = Vec::new();
+    walk_local(root, |rel, entry, is_dir| {
+        let small = entry.metadata().is_ok_and(|m| m.len() < 5 << 20);
+        if is_dir || !small || azalea_core::sessions::live_folder::is_skipped(&rel) {
+            return true;
+        }
+        let Some(text) = std::fs::read(entry.path())
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+        else {
+            return true;
+        };
+        let lines = text.lines().enumerate();
+        let hits = lines.filter(|(_, line)| line.to_lowercase().contains(&needle));
+        for (i, line) in hits.take(20) {
+            let line: String = line.trim().chars().take(300).collect();
+            out.push(Entry {
+                name: rel.clone(),
+                hit: Some((i as u32 + 1, line)),
+                ..Entry::default()
+            });
+        }
+        out.len() < max
+    });
+    out.truncate(max);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_without_their_prefix() {
+        let p = |s: &str| plain(PathBuf::from(s)).to_string_lossy().to_string();
+        assert_eq!(p(r"\\?\C:\Users\al"), r"C:\Users\al");
+        assert_eq!(p(r"\\?\UNC\nas\x"), r"\\?\UNC\nas\x");
+        assert_eq!(p("/home/al"), "/home/al");
+    }
+
+    #[test]
+    fn finds_names_and_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/node_modules")).unwrap();
+        std::fs::write(dir.path().join("a/Site.conf"), "one\n  Listen 80\n").unwrap();
+        std::fs::write(dir.path().join("a/node_modules/x"), "listen").unwrap();
+        let found = search_local(dir.path(), "site", 10);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].name.as_str(), found[0].size), ("a/Site.conf", 16));
+        let lines = search_local_text(dir.path(), "listen", 10);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].hit, Some((2, "Listen 80".into())));
+        assert!(list_local("~").is_ok());
+        assert!(list_local("/no/such/folder")
+            .unwrap_err()
+            .contains("isn't there"));
+    }
+}

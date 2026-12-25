@@ -63,31 +63,67 @@ pub fn render_dialogs(
     if let Some(el) = crate::app::snippet_vars::render(state, window, cx) {
         out.push(el);
     }
-    if let Some(pending) = &state.pending_confirm {
-        let weak = cx.entity().downgrade();
-        let weak2 = weak.clone();
-        out.push(confirm_dialog(
-            &pending.confirm,
-            move |window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    if let Some(p) = this.pending_confirm.take() {
-                        (p.on_confirm)(this, window, cx);
-                        cx.notify();
-                    }
-                });
-            },
-            move |_, cx| {
-                let _ = weak2.update(cx, |this, cx| {
-                    this.pending_confirm = None;
-                    cx.notify();
-                });
-            },
-            cx,
-        ));
-    }
+    out.extend(render_confirm(state, window, cx));
     // PostConnectSyncDialog (z-70), AutoSyncPrompt, SyncResolutionDialog and the consent dialogs (z-120).
     out.extend(crate::app::sync_dialogs::render(state, window, cx));
     out
+}
+
+/// The question that is open. Enter says yes, unless that would destroy
+/// something; Escape says no.
+fn render_confirm(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    state.pending_confirm.as_ref()?;
+    let focus = state.pages.confirm_focus.clone();
+    let focus = focus.unwrap_or_else(|| cx.focus_handle());
+    state.pages.confirm_focus = Some(focus.clone());
+    if std::mem::take(&mut state.pages.confirm_opened) {
+        let before = window.focused(cx).filter(|before| *before != focus);
+        state.pages.confirm_before = before.or(state.pages.confirm_before.take());
+        window.focus(&focus, cx);
+    }
+    let confirm = &state.pending_confirm.as_ref()?.confirm;
+    let danger = confirm.danger;
+    let weak = cx.entity().downgrade();
+    let seq = state.pages.confirm_seq;
+    // The dialog closes itself after a yes, which may have asked the next
+    // question already.
+    let answer = move |yes: bool, window: &mut Window, cx: &mut gpui::App| {
+        let _ = weak.update(cx, |this, cx| {
+            if this.pages.confirm_seq == seq {
+                this.answer_confirm(yes, window, cx)
+            }
+        });
+    };
+    let no = answer.clone();
+    let dialog = confirm_dialog(
+        confirm,
+        move |window, cx| answer(true, window, cx),
+        move |window, cx| no(false, window, cx),
+        cx,
+    );
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .track_focus(&focus)
+            .on_key_down(
+                cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                    let yes = match ev.keystroke.key.as_str() {
+                        "escape" => false,
+                        "enter" if !danger => true,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    this.answer_confirm(yes, window, cx);
+                }),
+            )
+            .child(dialog)
+            .into_any_element(),
+    )
 }
 
 /// `<PromptDialog>`.
@@ -101,6 +137,11 @@ fn render_prompt(
     let default = prompt.default_value.clone();
     let placeholder = prompt.placeholder.clone().unwrap_or_default();
     let password = prompt.password;
+    // Typing replaces what is suggested, but not a file's extension.
+    let stem = prompt.default_value.rfind('.').filter(|at| *at > 0);
+    let replaced = stem
+        .filter(|_| prompt.file_name)
+        .unwrap_or(prompt.default_value.len());
     let input_id = ("prompt-input", state.pages.prompt_seq);
     let input = keyed_input(input_id, window, cx, move |s| {
         let s = s.placeholder(placeholder).default_value(default);
@@ -112,6 +153,7 @@ fn render_prompt(
     });
     if std::mem::take(&mut state.pages.prompt_opened) {
         crate::ui::field::focus(&input, window, cx);
+        input.update(cx, |input, cx| input.set_selected_range(0..replaced, cx));
     }
     let current = value(&input, cx);
     let enabled = !current.trim().is_empty();

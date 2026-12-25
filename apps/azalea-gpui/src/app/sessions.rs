@@ -115,7 +115,7 @@ impl AppState {
 
     /// Asks how to sign in when the host has neither a key nor a password,
     /// and saves the answer on it. None when the dialog was closed.
-    pub(super) async fn with_sign_in(
+    pub(crate) async fn with_sign_in(
         this: &gpui::WeakEntity<Self>,
         core: &azalea_core::host::AppHandle,
         host: Host,
@@ -277,7 +277,6 @@ impl AppState {
         self.shell_cwd.remove(tab_id);
         self.pending_cd.remove(tab_id);
         self.pending_line.remove(tab_id);
-        self.live_stop_session(tab_id);
         self.drop_questions(tab_id);
         self.failure_log_open.remove(tab_id);
         self.stop_agent(tab_id, cx);
@@ -588,6 +587,8 @@ impl AppState {
             if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) {
                 tab.logs.push(msg.to_string());
                 cx.notify();
+            } else if let Some((host_id, _)) = api::files_host(id) {
+                this.files_log(host_id, msg, cx);
             }
         }));
         self.listeners.push(on("host-key-mismatch", |this, p, cx| {
@@ -744,7 +745,7 @@ impl AppState {
     }
 
     /// Closes the dialogs of a session that nobody waits on anymore.
-    fn drop_questions(&mut self, session_id: &str) {
+    pub(crate) fn drop_questions(&mut self, session_id: &str) {
         self.unknown_host_keys
             .retain(|k| k.session_id != session_id);
         let before = self.auth_prompts.len();

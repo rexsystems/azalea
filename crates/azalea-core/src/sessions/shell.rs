@@ -217,7 +217,10 @@ impl<'a> Shell<'a> {
                 }
             }
         };
-        let watching = pulse.watch(self.session, super::manager::keepalive(self.host));
+        let watching = pulse.watch(
+            self.session,
+            super::manager::keepalive(self.host.options.keepalive_secs),
+        );
         let learning = self.learn_os();
         tokio::pin!(typing, watching, learning);
         let (mut typing_over, mut learned) = (false, false);
@@ -304,6 +307,8 @@ impl<'a> Shell<'a> {
             }
         }
 
+        // Hangs up on the shell even when Files keeps the connection.
+        let _ = tokio::time::timeout(Duration::from_secs(1), writer.close()).await;
         let typed = typed.load(Ordering::Relaxed);
         if self.probing.load(Ordering::SeqCst) && !typed && !cancelled && (lost || clean.is_some())
         {

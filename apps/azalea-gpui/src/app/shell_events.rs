@@ -87,9 +87,38 @@ impl AppState {
     pub fn cd_when_ready(&mut self, new_tab: &str, dir: String, cx: &mut Context<Self>) {
         if self.shell_cwd.contains_key(new_tab) {
             self.send_cd(new_tab, &dir, cx);
-        } else {
-            self.pending_cd.insert(new_tab.to_string(), dir);
+            return;
         }
+        self.pending_cd.insert(new_tab.to_string(), dir);
+        let id = new_tab.to_string();
+        // A shell without the integration never reports: a prompt that stays
+        // on screen says it is up, too.
+        cx.spawn(async move |this, cx| {
+            let mut before = None;
+            for _ in 0..200 {
+                let pause = std::time::Duration::from_millis(300);
+                cx.background_executor().timer(pause).await;
+                let now = crate::terminal::prompt_at_cursor(&id);
+                let settled = now.is_some() && now == before;
+                before = now;
+                let done = this.update(cx, |this, cx| {
+                    let there = this.tabs.iter().any(|t| t.id == id);
+                    if !there || !this.pending_cd.contains_key(&id) {
+                        return true;
+                    }
+                    if settled {
+                        if let Some(dir) = this.pending_cd.remove(&id) {
+                            this.send_cd(&id, &dir, cx);
+                        }
+                    }
+                    settled
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// The pane header's "+": another terminal on the same host, in the same
@@ -182,19 +211,25 @@ impl AppState {
         };
         let body = format!("{title} · took {}", format_secs(done.secs));
         if !self.window_active {
-            // Off the UI thread: some platforms block while they deliver it.
-            std::thread::spawn(move || {
-                let _ = notify_rust::Notification::new()
-                    .appname("Azalea")
-                    .summary(&headline)
-                    .body(&body)
-                    .show();
-            });
+            system_note(headline, body);
         } else {
             self.set_status(format!("{headline}: {body}"), cx);
         }
         cx.notify();
     }
+}
+
+/// A notification of the desktop, for when the user looks elsewhere.
+pub fn system_note(title: impl Into<String>, body: impl Into<String>) {
+    let (title, body) = (title.into(), body.into());
+    // Off the UI thread: some platforms block while they deliver it.
+    std::thread::spawn(move || {
+        let _ = notify_rust::Notification::new()
+            .appname("Azalea")
+            .summary(&title)
+            .body(&body)
+            .show();
+    });
 }
 
 /// Hooks that make bash, zsh and fish report their folder (OSC 7) and mark

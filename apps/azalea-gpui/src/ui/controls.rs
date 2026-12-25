@@ -36,6 +36,8 @@ pub enum Variant {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BtnSize {
     Xs,
+    /// Fits a bar with other small things in it.
+    Bar,
     Sm,
     Md,
 }
@@ -104,6 +106,9 @@ impl Button {
     pub fn xs(self) -> Self {
         self.size(BtnSize::Xs)
     }
+    pub fn bar(self) -> Self {
+        self.size(BtnSize::Bar)
+    }
     pub fn disabled(mut self, d: bool) -> Self {
         self.disabled = d;
         self
@@ -152,6 +157,7 @@ impl RenderOnce for Button {
             .flex_none();
         el = match self.size {
             BtnSize::Xs => el.h_6().px_2().text_px(11.).rounded_md_tw(),
+            BtnSize::Bar => el.h(px(28.)).px(px(10.)).text_sm_tw().rounded_md_tw(),
             BtnSize::Sm => el.px_3().py_2().text_sm_tw().rounded_lg_tw(),
             BtnSize::Md => el.px_4().py_2p5().text_sm_tw().rounded_lg_tw(),
         };

@@ -1,11 +1,9 @@
 //! Live folders: a folder on this computer whose changes go to the server as
-//! they are saved. They keep going while other pages show, until stopped or
-//! the server's tab closes.
+//! they are saved. They keep going while other pages show, until stopped.
 
 use super::*;
 
 use crate::api::LiveEvent;
-use crate::ui::controls::button;
 
 pub struct LiveFolder {
     pub sid: String,
@@ -19,19 +17,9 @@ pub struct LiveFolder {
 }
 
 impl AppState {
-    /// This computer's folder and the server's, when the panes show one each.
     fn live_pair(&self) -> Option<(String, PathBuf, String)> {
-        let (l, r) = (&self.fm().left, &self.fm().right);
-        let (here, there) = match (&l.loc, &r.loc) {
-            (Loc::Local, Loc::Remote(_)) => (l, r),
-            (Loc::Remote(_), Loc::Local) => (r, l),
-            _ => return None,
-        };
-        let Loc::Remote(sid) = &there.loc else {
-            return None;
-        };
-        (!here.path.is_empty() && !there.path.is_empty())
-            .then(|| (sid.clone(), PathBuf::from(&here.path), there.path.clone()))
+        let (sid, local, remote) = self.fm_pair()?;
+        Some((sid, PathBuf::from(local), remote))
     }
 
     pub(super) fn live_ready(&self) -> bool {
@@ -46,10 +34,13 @@ impl AppState {
         })
     }
 
-    /// The button between the panes: starts, or stops the pair shown.
+    /// The Live button: starts, or stops the pair shown.
     pub(super) fn live_toggle(&mut self, cx: &mut Context<Self>) {
         let Some((sid, local, remote)) = self.live_pair() else {
-            return;
+            return self.fm_say(
+                "Open the folder on this computer on one side and the server's on the other",
+                cx,
+            );
         };
         if let Some(i) = self
             .live_folders
@@ -136,7 +127,7 @@ impl AppState {
                 f.note = Some((false, format!("Uploaded {path}")));
                 let sub = path.rfind('/').map(|at| &path[..at]);
                 let (remote, local) = match sub {
-                    Some(sub) => (api_join(&f.remote, sub), f.local.join(sub)),
+                    Some(sub) => (api::remote_join(&f.remote, sub), f.local.join(sub)),
                     None => (f.remote.clone(), f.local.clone()),
                 };
                 let loc = Loc::Remote(f.sid.clone());
@@ -173,16 +164,6 @@ impl AppState {
         cx.notify();
     }
 
-    /// The server's tab closed.
-    pub fn live_stop_session(&mut self, sid: &str) {
-        self.live_folders.retain(|f| {
-            if f.sid == sid {
-                f.cancel.store(true, Ordering::SeqCst);
-            }
-            f.sid != sid
-        });
-    }
-
     pub(super) fn live_render(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.live_folders.is_empty() {
             return None;
@@ -190,54 +171,27 @@ impl AppState {
         let t = cx.az().clone();
         let rows = self.live_folders.iter().enumerate().map(|(i, f)| {
             let failed = f.note.as_ref().is_some_and(|n| n.0);
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py(px(6.))
-                .text_xs_tw()
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(if failed {
-                    t.danger
-                } else {
-                    t.host_green
-                }))
-                .child(div().min_w_0().truncate().text_color(t.text).child(format!(
-                    "{} → {}:{}",
-                    f.local.display(),
-                    f.host,
-                    f.remote
-                )))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .text_color(if failed { t.danger } else { t.text_muted })
-                        .child(match (&f.note, f.uploaded) {
-                            (Some((_, note)), n) if n > 0 => format!("{note} · {n} in total"),
-                            (Some((_, note)), _) => note.clone(),
-                            (None, _) => "Waiting for changes".into(),
-                        }),
-                )
-                .child(
-                    button(("fm-live-stop", i))
-                        .ghost()
-                        .xs()
-                        .label("Stop")
-                        .on_click(cx.listener(move |this, _, _, cx| this.live_stop(i, cx))),
-                )
+            let note = match (&f.note, f.uploaded) {
+                (Some((_, note)), n) if n > 0 => format!("{note} · {n} in total"),
+                (Some((_, note)), _) => note.clone(),
+                (None, _) => "Waiting for changes".into(),
+            };
+            super::open_with::strip_row(
+                if failed { t.danger } else { t.host_green },
+                format!("Live: {} → {} on {}", f.local.display(), f.remote, f.host),
+                note,
+                failed,
+                cx,
+            )
+            .child(
+                button(("fm-live-stop", i))
+                    .ghost()
+                    .bar()
+                    .label("Stop")
+                    .on_click(cx.listener(move |this, _, _, cx| this.live_stop(i, cx))),
+            )
         });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .border_t_1()
-                .border_color(t.border_subtle)
-                .bg(t.bg_panel)
-                .children(rows.collect::<Vec<_>>())
-                .into_any_element(),
-        )
+        let rows: Vec<_> = rows.collect();
+        Some(super::open_with::strip(rows, cx))
     }
 }

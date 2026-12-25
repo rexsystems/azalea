@@ -39,6 +39,8 @@ pub struct PendingPrompt {
     pub placeholder: Option<SharedString>,
     pub confirm_label: Option<SharedString>,
     pub password: bool,
+    /// The value is a file's name: its extension usually stays.
+    pub file_name: bool,
     pub on_confirm: Handler<String>,
 }
 
@@ -54,6 +56,7 @@ impl PendingPrompt {
             placeholder: None,
             confirm_label: None,
             password: false,
+            file_name: false,
             on_confirm: Box::new(on_confirm),
         }
     }
@@ -72,6 +75,11 @@ impl PendingPrompt {
     pub fn confirm_label(mut self, l: impl Into<SharedString>) -> Self {
         self.confirm_label = Some(l.into());
         self
+    }
+    /// The value to change is a file's name.
+    pub fn file_name(mut self, name: impl Into<String>) -> Self {
+        self.file_name = true;
+        self.default_value(name)
     }
     /// Mask the typed text, for passphrases.
     pub fn password(mut self) -> Self {
@@ -592,6 +600,22 @@ impl AppState {
             confirm,
             on_confirm: Box::new(on_confirm),
         });
+        self.pages.confirm_opened = true;
+        self.pages.confirm_seq = self.pages.confirm_seq.wrapping_add(1);
+        cx.notify();
+    }
+
+    /// Closes the question that is open, after doing what it asked about.
+    pub fn answer_confirm(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_confirm.take() else {
+            return;
+        };
+        if let Some(before) = self.pages.confirm_before.take() {
+            window.focus(&before, cx);
+        }
+        if yes {
+            (pending.on_confirm)(self, window, cx);
+        }
         cx.notify();
     }
 

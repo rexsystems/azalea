@@ -4,6 +4,18 @@ What changed in each stable release. Nightly builds list their commits on the [r
 
 ## Unreleased
 
+### New
+
+- Files, made over. Pick a server and its files open, without a terminal. Buttons say what they will do ("Upload 3 files to Dev box"), a right click has the rest, and all of it works from the keyboard too. [What it can do](docs/files.md)
+- Edit files where they are, with colors and line numbers. "What changed" shows your edits before you save, the last 20 versions of a file are kept on the server, and Azalea tells you when somebody else changed it meanwhile.
+- Files only root may touch, like `/etc/nginx/nginx.conf`: "Edit as root" uses sudo. After saving a config of nginx, Apache, sshd, systemd and others, Azalea has the program check it. A mistake comes with the old version one click away, a good one with a button to reload the service.
+- Sync two folders: it first lists what is new and what is newer, in either direction, and copies only after you say so.
+- What you delete on a server goes to a trash there for 14 days, with Undo.
+- Transfers go on by themselves after a dropped connection, from where they were. Folders of small files copy several at a time.
+- "Open in my app" opens a server's file in the program you use, and uploads it whenever you save.
+- Find files by name or by the text in them, look at pictures and text with the space bar, remember folders, and drag, copy, cut and paste between folders, servers and your desktop.
+- Permissions in words: who can read, change and run it.
+
 ### Changed
 
 - When a host can't be reached, its tab says why in plain words and offers what helps: try again, sign in another way, wake the machine, allow old algorithms, or edit the host. It used to be one dialog for all tabs.
@@ -20,7 +32,9 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - After the laptop slept, dead sessions are noticed and reconnected within seconds.
 - The server always gets the terminal's real size, also after a reconnect.
 - A changed host address or user is used on the next reconnect.
-- When the server signs you in but gives no shell, the tab says so instead of closing.
+- When the server signs you in but gives no shell, the tab says so instead of closing. Its files still open.
+- Saving a shorter text over a longer one in Files left the end of the old text in the file.
+- Questions like "Delete it?" take Escape and Enter. Keys used to reach the list behind them.
 
 ## 0.4.0
 

@@ -1,21 +1,26 @@
 pub mod batch;
+pub mod config_check;
 pub mod connect;
 pub mod containers;
 pub mod dial;
 mod events;
+pub mod files;
 pub mod live_folder;
 pub mod local;
 pub mod manager;
 pub mod mosh;
 pub mod proxy;
 mod pulse;
+pub mod remote_text;
 pub mod serial;
 pub mod services;
 pub mod sftp_ops;
 mod shell;
 pub mod socks;
+pub mod sync;
 pub mod telnet;
 pub mod tmux;
+pub mod transfer;
 pub mod trouble;
 pub mod x11;
 

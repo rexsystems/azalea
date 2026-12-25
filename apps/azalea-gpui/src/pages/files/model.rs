@@ -26,12 +26,77 @@ impl Side {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Loc {
     Local,
+    /// A server's files: `api::files_session`.
     Remote(String),
-    /// Not chosen yet (a server pane before anything is connected).
+    /// Not chosen yet.
     None,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+impl Loc {
+    /// The server, by host id.
+    pub(super) fn host(&self) -> Option<&str> {
+        match self {
+            Loc::Remote(sid) => api::files_host(sid).map(|(host, _)| host),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_root(&self) -> bool {
+        matches!(self, Loc::Remote(sid) if api::files_host(sid).is_some_and(|(_, root)| root))
+    }
+
+    pub(super) fn join(&self, base: &str, name: &str) -> String {
+        match self {
+            Loc::Local => Path::new(base).join(name).to_string_lossy().to_string(),
+            _ => api::remote_join(base, name),
+        }
+    }
+
+    pub(super) fn parent(&self, path: &str) -> Option<String> {
+        match self {
+            Loc::Local => Path::new(path)
+                .parent()
+                .map(|p| p.to_string_lossy().to_string()),
+            _ => (path != "/").then(|| api::remote_parent(path)),
+        }
+    }
+
+    /// The last part of a path.
+    pub(super) fn name_of(&self, path: &str) -> String {
+        match self {
+            Loc::Local => Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.to_string()),
+            _ => path
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        }
+    }
+
+    /// The folders a path goes through, outermost first: what to show, and
+    /// where a click leads.
+    pub(super) fn crumbs(&self, path: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut at = Some(path.to_string());
+        while let Some(path) = at.filter(|p| !p.is_empty()) {
+            let up = self.parent(&path);
+            let name = match &up {
+                Some(_) => self.name_of(&path),
+                None => path.trim_end_matches('\\').to_string(),
+            };
+            out.push((name, path));
+            at = up;
+        }
+        out.reverse();
+        out
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub name: String,
     pub is_dir: bool,
@@ -39,11 +104,14 @@ pub struct Entry {
     pub size: u64,
     pub mtime: Option<i64>,
     pub mode: Option<u32>,
-    pub owner: Option<String>,
+    /// User and group, by number.
+    pub owner: Option<(u32, u32)>,
+    /// Found inside the file: the line and what it says.
+    pub hit: Option<(u32, String)>,
 }
 
-impl From<RemoteEntry> for Entry {
-    fn from(e: RemoteEntry) -> Self {
+impl From<api::RemoteEntry> for Entry {
+    fn from(e: api::RemoteEntry) -> Self {
         Entry {
             name: e.name,
             is_dir: e.is_dir,
@@ -51,12 +119,33 @@ impl From<RemoteEntry> for Entry {
             size: e.size,
             mtime: e.mtime,
             mode: e.mode,
-            owner: e.uid.map(|u| match e.gid {
-                Some(g) => format!("{u}:{g}"),
-                None => u.to_string(),
-            }),
+            owner: e.uid.zip(e.gid),
+            hit: None,
         }
     }
+}
+
+/// Whether `me` (user and groups) may open an entry and change it, as far as
+/// its permissions say.
+pub(super) fn access(e: &Entry, me: &(u32, Vec<u32>)) -> (bool, bool) {
+    let (Some(mode), Some((uid, gid))) = (e.mode, e.owner) else {
+        return (true, true);
+    };
+    let (user, groups) = me;
+    if *user == 0 || e.is_link {
+        return (true, true);
+    }
+    let shift = if uid == *user {
+        6
+    } else if groups.contains(&gid) {
+        3
+    } else {
+        0
+    };
+    let bits = mode >> shift;
+    // A folder is opened with its execute bit.
+    let read = if e.is_dir { 0o5 } else { 0o4 };
+    (bits & read == read, bits & 0o2 != 0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,7 +153,6 @@ pub enum SortKey {
     Name,
     Size,
     Modified,
-    Kind,
 }
 
 /// A row's state when comparing the two panes.
@@ -79,19 +167,51 @@ pub enum Diff {
 
 pub struct SearchResults {
     pub query: String,
+    /// Looked inside the files, not at their names.
+    pub inside: bool,
     pub running: bool,
     pub items: Vec<Entry>,
+}
+
+/// Why a folder can't be shown.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaneError {
+    /// This user may not look into `path`.
+    Denied {
+        path: String,
+    },
+    Other(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ViewKey {
+    news: u64,
+    filter: String,
+    hidden: bool,
+    sort: SortKey,
+    asc: bool,
+    searching: bool,
+    /// The other pane's news, when comparing with it.
+    beside: Option<u64>,
 }
 
 pub struct Pane {
     pub loc: Loc,
     pub path: String,
     pub entries: Vec<Entry>,
-    /// What the list shows (filtered and sorted), as of the last render.
+    /// What the list shows: filtered, sorted, or found.
     pub view: Vec<Entry>,
+    /// What `view` was made from, to make it again only when that changed.
+    pub(super) view_of: Option<ViewKey>,
+    /// Counts what came in, listings and search results.
+    pub(super) news: u64,
+    /// How the entries compare with the other pane's.
+    pub(super) diffs: HashMap<String, Diff>,
     pub loading: bool,
-    pub error: Option<String>,
+    pub error: Option<PaneError>,
     pub selected: BTreeSet<String>,
+    /// Select this and bring it into view, once it is in the list.
+    pub land: Option<String>,
     pub cursor: Option<usize>,
     pub anchor: Option<usize>,
     pub sort: SortKey,
@@ -99,26 +219,38 @@ pub struct Pane {
     pub back: Vec<String>,
     pub fwd: Vec<String>,
     pub path_input: Option<Entity<InputState>>,
+    /// The path is being typed instead of clicked.
+    pub typing_path: bool,
     pub filter: Option<Entity<InputState>>,
-    pub sync_path: bool,
     pub clear_filter: bool,
     pub gen: u64,
     pub scroll: UniformListScrollHandle,
     pub search: Option<SearchResults>,
     pub disk: Option<(u64, u64)>,
     pub home: Option<String>,
+    /// Search field of the chooser.
+    pub chooser: Option<Entity<InputState>>,
+    /// Empty that field and give it the keyboard with the next frame.
+    pub(super) chooser_focus: bool,
+    /// Choosing another place, with the one from before to go back to.
+    pub choosing: bool,
 }
 
 impl Pane {
     pub(super) fn new(loc: Loc) -> Self {
         Self {
+            choosing: loc == Loc::None,
             loc,
             path: String::new(),
             entries: Vec::new(),
             view: Vec::new(),
+            view_of: None,
+            news: 0,
+            diffs: HashMap::new(),
             loading: false,
             error: None,
             selected: BTreeSet::new(),
+            land: None,
             cursor: None,
             anchor: None,
             sort: SortKey::Name,
@@ -126,33 +258,68 @@ impl Pane {
             back: Vec::new(),
             fwd: Vec::new(),
             path_input: None,
+            typing_path: false,
             filter: None,
-            sync_path: true,
             clear_filter: false,
             gen: 0,
             scroll: UniformListScrollHandle::new(),
             search: None,
             disk: None,
             home: None,
+            chooser: None,
+            chooser_focus: false,
         }
     }
 
     pub(super) fn join(&self, name: &str) -> String {
-        match self.loc {
-            Loc::Local => Path::new(&self.path)
-                .join(name)
-                .to_string_lossy()
-                .to_string(),
-            _ => api_join(&self.path, name),
-        }
+        self.loc.join(&self.path, name)
     }
 
     pub(super) fn parent(&self) -> Option<String> {
-        match self.loc {
-            Loc::Local => Path::new(&self.path)
-                .parent()
-                .map(|p| p.to_string_lossy().to_string()),
-            _ => (self.path != "/").then(|| remote_parent(&self.path)),
+        self.loc.parent(&self.path)
+    }
+
+    /// A folder is on screen, so things can be done in it.
+    pub(super) fn ready(&self) -> bool {
+        self.loc != Loc::None && !self.path.is_empty() && self.error.is_none() && !self.choosing
+    }
+
+    /// Brings `view` up to date with the filter and the sorting. `beside` is
+    /// the other pane, when comparing with it.
+    pub(super) fn arrange(&mut self, filter: &str, hidden: bool, beside: Option<&Pane>) {
+        let key = ViewKey {
+            news: self.news,
+            filter: filter.trim().to_lowercase(),
+            hidden,
+            sort: self.sort,
+            asc: self.asc,
+            searching: self.search.is_some(),
+            beside: beside.map(|b| b.news),
+        };
+        if self.view_of.as_ref() != Some(&key) {
+            // The cursor stays on its entry, wherever that is now.
+            let at = self.cursor.and_then(|c| self.view.get(c));
+            let at = at.map(|e| e.name.clone());
+            self.view = match &self.search {
+                Some(search) => search.items.clone(),
+                None => visible(&self.entries, filter, hidden, self.sort, self.asc),
+            };
+            self.diffs = beside
+                .filter(|_| self.search.is_none())
+                .map(|beside| compare(&self.view, &beside.entries))
+                .unwrap_or_default();
+            self.cursor = at.and_then(|name| self.view.iter().position(|e| e.name == name));
+            self.view_of = Some(key);
+        }
+        let Some(name) = self.land.clone().filter(|_| !self.loading) else {
+            return;
+        };
+        self.land = None;
+        if let Some(at) = self.view.iter().position(|e| e.name == name) {
+            self.selected = [name].into();
+            self.cursor = Some(at);
+            self.anchor = Some(at);
+            self.scroll.scroll_to_item(at, ScrollStrategy::Center);
         }
     }
 
@@ -171,33 +338,6 @@ impl Pane {
             .and_then(|i| self.view.get(i).cloned())
             .into_iter()
             .collect()
-    }
-}
-
-pub(super) fn loc_join(loc: &Loc, base: &str, name: &str) -> String {
-    match loc {
-        Loc::Local => Path::new(base).join(name).to_string_lossy().to_string(),
-        _ => api_join(base, name),
-    }
-}
-
-pub(super) fn api_join(base: &str, name: &str) -> String {
-    if name.starts_with('/') {
-        return name.to_string();
-    }
-    let base = base.trim_end_matches('/');
-    if base.is_empty() {
-        format!("/{name}")
-    } else {
-        format!("{base}/{name}")
-    }
-}
-
-pub(super) fn remote_parent(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    match trimmed.rfind('/') {
-        Some(0) | None => "/".into(),
-        Some(i) => trimmed[..i].to_string(),
     }
 }
 
@@ -238,11 +378,43 @@ pub enum JobKind {
         to_sid: String,
         to: String,
     },
+    /// Files one by one, to bring a folder up to date.
+    Sync {
+        sid: String,
+        items: Arc<Vec<api::Item>>,
+        direction: api::Direction,
+        /// The folder they go to.
+        into: String,
+    },
+}
+
+impl JobKind {
+    /// Where the copies end up: the place, and the path there.
+    pub(super) fn target(&self) -> (Loc, String) {
+        match self {
+            JobKind::Upload { sid, remote, .. } => (Loc::Remote(sid.clone()), remote.clone()),
+            JobKind::RemoteCopy { sid, to, .. } => (Loc::Remote(sid.clone()), to.clone()),
+            JobKind::Relay { to_sid, to, .. } => (Loc::Remote(to_sid.clone()), to.clone()),
+            JobKind::Download { local, .. } | JobKind::LocalCopy { to: local, .. } => {
+                (Loc::Local, local.to_string_lossy().to_string())
+            }
+            JobKind::Sync {
+                sid,
+                direction,
+                into,
+                ..
+            } => match direction {
+                api::Direction::ToServer => (Loc::Remote(sid.clone()), into.clone()),
+                api::Direction::ToComputer => (Loc::Local, into.clone()),
+            },
+        }
+    }
 }
 
 pub struct Job {
     pub id: u64,
     pub kind: JobKind,
+    /// What is copied.
     pub label: String,
     pub status: JobStatus,
     pub progress: api::Shared<TransferProgress>,
@@ -259,50 +431,78 @@ pub struct Job {
     pub cleanup_remote: Option<(String, String)>,
 }
 
-pub struct Props {
-    pub side: Side,
-    pub entries: Vec<Entry>,
-    /// The permission bits being edited.
-    pub mode: u32,
-    pub recursive: bool,
-    pub size: Option<Result<u64, String>>,
-    pub busy: bool,
+/// The connection to one server.
+pub struct ServerLink {
+    pub state: LinkState,
+    pub logs: Vec<String>,
+    pub names: api::Names,
+    /// Which attempt this is; an answer for an earlier one is dropped.
+    pub(super) attempt: u64,
+    /// Who else waits for it.
+    pub(super) waiting: Vec<futures::channel::oneshot::Sender<bool>>,
 }
 
-pub struct Preview {
-    pub side: Side,
-    pub path: String,
-    pub name: String,
-    pub kind: PreviewKind,
-    pub editor: Option<Entity<TextareaState>>,
-    pub dirty: bool,
-    pub saving: bool,
-    pub truncated: bool,
+#[derive(Clone, Debug)]
+pub enum LinkState {
+    Connecting,
+    Ready,
+    Failed {
+        error: String,
+        trouble: Option<azalea_core::sessions::trouble::Trouble>,
+    },
 }
 
-pub enum PreviewKind {
-    Loading,
-    Text(String),
-    Image(Arc<gpui::Image>),
-    Binary(u64),
-    Error(String),
+/// Something that was just done, shown for a while, with a way to undo it.
+pub struct Notice {
+    pub text: String,
+    pub action: Option<(SharedString, crate::components::context_menu::MenuAction)>,
+    pub(super) seq: u64,
 }
 
 pub struct FilesUi {
     pub left: Pane,
     pub right: Pane,
     pub active: Side,
+    /// Both panes, or only the active one.
+    pub two_panes: bool,
+    pub links: HashMap<String, ServerLink>,
     pub jobs: Vec<Job>,
     pub(super) next_job: u64,
     pub(super) polling: bool,
-    pub conflict: Conflict,
     pub hidden: bool,
     pub compare: bool,
-    pub props: Option<Props>,
-    pub preview: Option<Preview>,
+    pub props: Option<props::Props>,
+    pub look: Option<look::Look>,
+    pub asking: Option<conflicts::Asking>,
+    pub sync: Option<sync::SyncDialog>,
+    pub docs: editor::Docs,
+    pub opened: Vec<open_with::Opened>,
+    pub clip: Option<clip::Clip>,
+    pub notice: Option<Notice>,
+    /// How many there were, to tell them apart.
+    pub(super) notices: u64,
     pub focus: FocusHandle,
+    /// Give the keyboard to the list with the next frame.
+    pub(super) refocus: bool,
     pub queue_open: bool,
-    pub(super) pending_preview_text: Option<String>,
+    /// The window's, as of the last frame.
+    pub(super) width: f32,
+}
+
+impl FilesUi {
+    pub(super) fn pane(&self, side: Side) -> &Pane {
+        match side {
+            Side::Left => &self.left,
+            Side::Right => &self.right,
+        }
+    }
+
+    pub(super) fn pane_mut(&mut self, side: Side) -> &mut Pane {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
 }
 
 /// What is dragged when rows are picked up.
@@ -332,33 +532,6 @@ impl gpui::Render for DragFilesPreview {
     }
 }
 
-pub(super) fn conflict_from(s: &str) -> Conflict {
-    match s {
-        "skip" => Conflict::Skip,
-        "resume" => Conflict::Resume,
-        "newer" => Conflict::Newer,
-        _ => Conflict::Overwrite,
-    }
-}
-
-pub(super) fn conflict_str(c: Conflict) -> &'static str {
-    match c {
-        Conflict::Overwrite => "overwrite",
-        Conflict::Skip => "skip",
-        Conflict::Resume => "resume",
-        Conflict::Newer => "newer",
-    }
-}
-
-pub(super) fn conflict_label(c: Conflict) -> &'static str {
-    match c {
-        Conflict::Overwrite => "Overwrite",
-        Conflict::Skip => "Skip",
-        Conflict::Resume => "Resume partial",
-        Conflict::Newer => "Only if newer",
-    }
-}
-
 pub fn format_size(size: u64) -> String {
     pub(super) const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = size as f64;
@@ -376,12 +549,67 @@ pub fn format_size(size: u64) -> String {
     }
 }
 
+/// When something changed, the way people say it.
 pub(super) fn format_time(mtime: Option<i64>) -> String {
     use chrono::TimeZone;
     mtime
         .and_then(|t| chrono::Local.timestamp_opt(t, 0).single())
-        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+        .map(|then| say_when(then, chrono::Local::now()))
         .unwrap_or_default()
+}
+
+fn say_when<Tz: chrono::TimeZone>(then: chrono::DateTime<Tz>, now: chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    use chrono::Datelike;
+    let days = now
+        .date_naive()
+        .signed_duration_since(then.date_naive())
+        .num_days();
+    match days {
+        0 => then.format("Today %H:%M").to_string(),
+        1 => then.format("Yesterday %H:%M").to_string(),
+        _ if then.year() == now.year() => then.format("%-d %b %H:%M").to_string(),
+        _ => then.format("%-d %b %Y").to_string(),
+    }
+}
+
+/// [`format_time`] in the middle of a sentence.
+pub(super) fn format_time_in(mtime: Option<i64>) -> String {
+    let text = format_time(mtime);
+    for word in ["Today", "Yesterday"] {
+        if let Some(rest) = text.strip_prefix(word) {
+            return format!("{}{rest}", word.to_lowercase());
+        }
+    }
+    text
+}
+
+/// The exact time, for a tooltip.
+pub(super) fn exact_time(mtime: Option<i64>) -> String {
+    use chrono::TimeZone;
+    mtime
+        .and_then(|t| chrono::Local.timestamp_opt(t, 0).single())
+        .map(|then| then.format("%-d %B %Y, %H:%M:%S").to_string())
+        .unwrap_or_default()
+}
+
+/// What three permission bits let somebody do.
+pub(super) fn can(bits: u32, is_dir: bool) -> &'static str {
+    match (bits & 7, is_dir) {
+        (7, true) => "can open and change it",
+        (5, true) => "can open it",
+        (1, true) => "can only pass through",
+        (0, _) => "can't open it",
+        (_, true) => "can't really use it",
+        (7, false) => "can read, change and run it",
+        (6, false) => "can read and change it",
+        (5, false) => "can read and run it",
+        (4, false) => "can read it",
+        (1 | 3, false) => "can run it",
+        (_, false) => "can change but not read it",
+    }
 }
 
 pub fn mode_string(mode: u32, is_dir: bool) -> String {
@@ -394,18 +622,6 @@ pub fn mode_string(mode: u32, is_dir: bool) -> String {
         s.push(if bits & 1 != 0 { 'x' } else { '-' });
     }
     s
-}
-
-pub(super) fn format_eta(secs: f64) -> String {
-    if !secs.is_finite() || secs <= 0. {
-        return String::new();
-    }
-    let s = secs.round() as u64;
-    match s {
-        0..=59 => format!("{s}s left"),
-        60..=3599 => format!("{}m {:02}s left", s / 60, s % 60),
-        _ => format!("{}h {:02}m left", s / 3600, (s % 3600) / 60),
-    }
 }
 
 pub(super) fn natural_lt(a: &str, b: &str) -> std::cmp::Ordering {
@@ -479,9 +695,6 @@ pub fn visible(
             SortKey::Modified => a
                 .mtime
                 .cmp(&b.mtime)
-                .then_with(|| natural_lt(&a.name, &b.name)),
-            SortKey::Kind => extension(&a.name)
-                .cmp(&extension(&b.name))
                 .then_with(|| natural_lt(&a.name, &b.name)),
         };
         b.is_dir
@@ -600,16 +813,31 @@ pub(super) fn is_archive(name: &str) -> bool {
     .any(|e| l.ends_with(e))
 }
 
-pub(super) fn file_icon(e: &Entry) -> IconName {
+/// Files other programs are for: opening them here shows nothing useful.
+pub(super) fn for_other_programs(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "psd", "ai",
+        "mp3", "wav", "flac", "ogg", "mp4", "mkv", "mov", "avi", "webm",
+    ];
+    NAMES.contains(&extension(name).as_str())
+}
+
+/// An icon and its color, by what the entry is.
+pub(super) fn file_icon(e: &Entry, t: &crate::theme::Tokens) -> (IconName, gpui::Hsla) {
     if e.is_dir {
-        return IconName::Folder;
-    }
-    if is_text_name(&e.name) {
-        IconName::FileCode
-    } else if image_format(&e.name).is_some() || is_archive(&e.name) {
-        IconName::FileText
+        (IconName::Folder, t.accent)
+    } else if image_format(&e.name).is_some() {
+        (IconName::Image, t.host_purple)
+    } else if is_archive(&e.name) {
+        (IconName::Archive, t.host_orange)
+    } else if e.mode.is_some_and(|m| m & 0o111 != 0) && !e.is_link {
+        (IconName::Zap, t.host_green)
+    } else if is_text_name(&e.name) {
+        (IconName::FileCode, t.host_blue)
+    } else if for_other_programs(&e.name) {
+        (IconName::FileText, t.text_secondary)
     } else {
-        IconName::File
+        (IconName::File, t.text_muted)
     }
 }
 
@@ -637,7 +865,7 @@ mod tests {
             size,
             mtime: Some(mtime),
             mode: Some(0o644),
-            owner: None,
+            ..Entry::default()
         }
     }
 
@@ -656,6 +884,25 @@ mod tests {
         assert_eq!(v[0].name, "b");
         assert_eq!(v.last().unwrap().name, ".x");
         assert_eq!(visible(&list, "10", true, SortKey::Name, true).len(), 1);
+    }
+
+    #[test]
+    fn the_list_follows_what_comes_in() {
+        let mut pane = Pane::new(Loc::Local);
+        pane.entries = vec![e("b", false, 1, 0), e("a", false, 1, 0)];
+        pane.arrange("", false, None);
+        assert_eq!(pane.view[0].name, "a");
+        pane.cursor = Some(1);
+        pane.asc = false;
+        pane.arrange("", false, None);
+        assert_eq!((pane.view[0].name.as_str(), pane.cursor), ("b", Some(0)));
+        // A new file shows up selected.
+        pane.entries.push(e("c", false, 1, 0));
+        pane.news += 1;
+        pane.land = Some("c".into());
+        pane.arrange("", false, None);
+        assert_eq!((pane.cursor, pane.selected.len()), (Some(0), 1));
+        assert!(pane.selected.contains("c") && pane.land.is_none());
     }
 
     #[test]
@@ -684,8 +931,50 @@ mod tests {
         assert_eq!(mode_string(0o640, false), "-rw-r-----");
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(512), "512 B");
-        assert_eq!(remote_parent("/a/b"), "/a");
-        assert_eq!(remote_parent("/a"), "/");
+    }
+
+    #[test]
+    fn times_the_way_people_say_them() {
+        use chrono::TimeZone;
+        let at = |y, mo, d, h, mi| {
+            chrono::FixedOffset::east_opt(0)
+                .unwrap()
+                .with_ymd_and_hms(y, mo, d, h, mi, 0)
+                .unwrap()
+        };
+        let now = at(2026, 12, 25, 9, 0);
+        assert_eq!(say_when(at(2026, 12, 25, 0, 5), now), "Today 00:05");
+        assert_eq!(say_when(at(2026, 12, 24, 23, 59), now), "Yesterday 23:59");
+        assert_eq!(say_when(at(2026, 3, 1, 8, 7), now), "1 Mar 08:07");
+        assert_eq!(say_when(at(2024, 3, 1, 8, 7), now), "1 Mar 2024");
+        assert_eq!(say_when(at(2026, 12, 26, 1, 0), now), "26 Dec 01:00");
+    }
+
+    #[test]
+    fn folders_of_a_path() {
+        let server = Loc::Remote("files:x".into());
+        let crumbs = server.crumbs("/var/www/site");
+        let names: Vec<&str> = crumbs.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(names, ["/", "var", "www", "site"]);
+        assert_eq!(crumbs[2].1, "/var/www");
+        assert_eq!(server.crumbs("/").len(), 1);
+        assert!(server.crumbs("").is_empty());
+    }
+
+    #[test]
+    fn who_may_do_what() {
+        let mut file = e("a", false, 1, 0);
+        file.mode = Some(0o640);
+        file.owner = Some((0, 33));
+        assert_eq!(access(&file, &(1000, vec![1000])), (false, false));
+        assert_eq!(access(&file, &(1000, vec![1000, 33])), (true, false));
+        assert_eq!(access(&file, &(0, vec![])), (true, true));
+        let mut dir = e("d", true, 0, 0);
+        dir.mode = Some(0o754);
+        dir.owner = Some((1000, 1000));
+        assert_eq!(access(&dir, &(1000, vec![])), (true, true));
+        // Seeing names is not opening.
+        assert_eq!(access(&dir, &(1001, vec![])), (false, false));
     }
 
     #[test]

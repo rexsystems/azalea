@@ -106,8 +106,7 @@ impl AppState {
         };
         self.refresh_hosts(cx);
         if let Some(failed) = self.retry_after_edit.take() {
-            self.select_tab(&failed, cx);
-            self.restart_session(&failed, cx);
+            self.resume_attempt(&failed, cx);
         } else if connect_after {
             self.connect_host(host, cx);
         }

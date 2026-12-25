@@ -452,19 +452,16 @@ impl AppState {
                                 .tooltip(crate::ui::tooltip::text("Delete"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let path = del_path.clone();
-                                    this.pending_confirm =
-                                        Some(crate::app::state::PendingConfirm {
-                                            confirm: crate::ui::overlay::Confirm::new(
-                                                "Delete recording?",
-                                                "The file is removed from this computer.",
-                                            )
-                                            .confirm_label("Delete")
-                                            .danger(),
-                                            on_confirm: Box::new(move |this, _, cx| {
-                                                this.recordings_delete(path.clone(), cx)
-                                            }),
-                                        });
-                                    cx.notify();
+                                    this.confirm(
+                                        crate::ui::overlay::Confirm::new(
+                                            "Delete recording?",
+                                            "The file is removed from this computer.",
+                                        )
+                                        .confirm_label("Delete")
+                                        .danger(),
+                                        move |this, _, cx| this.recordings_delete(path.clone(), cx),
+                                        cx,
+                                    );
                                 }))
                                 .child(icon(IconName::Trash2).size(14.)),
                         )

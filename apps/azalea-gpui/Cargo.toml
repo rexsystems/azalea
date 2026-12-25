@@ -15,7 +15,9 @@ unicode-width = "0.2"
 azalea-core = { path = "../../crates/azalea-core" }
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "x11", "wayland"] }
-gpui-component = "0.13.0"
+gpui-component = { version = "0.13.0", features = ["syntect"] }
+# "What changed" in the file editor.
+similar = "2"
 gpui-kit-assets = "0.13.0"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
@@ -60,6 +62,10 @@ windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "W
 # taskbar icon from resource 1, and the tray uses the same resource.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+# The Mac's trash.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
 # Unpacking update archives (the macOS app, AppImages).
 [target.'cfg(not(target_os = "windows"))'.dependencies]
