@@ -1,5 +1,7 @@
 # Azalea screenshot gallery
 
+The desktop app looks different since version 0.5.0. Newer pictures: [split view](0.5/split.png), [Home](0.5/home.png), [Files](0.5/files.png), [editing a file](0.5/edit.png), [a server's load](0.5/now.png), [check-up](0.5/checkup.png) and [Minecraft](0.5/minecraft.png).
+
 75 screenshots of the desktop application and self-hosted web dashboard. Click any image to open the original PNG.
 
 Captured on the `dev` branch at `9248184`, with the sync plan type correction applied. Desktop captures are 1440 × 1000; web captures use the same viewport and include the full page when it scrolls. Browser controls and the surrounding desktop are excluded.

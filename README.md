@@ -8,15 +8,15 @@ Open-source SSH client for Linux, Windows, and macOS. Local-first host and key m
 
 ## Screenshots
 
-Browse the [full screenshot gallery](docs/screenshots/README.md) for desktop pages, terminal tools, settings, account flows, all 12 themes, and the self-hosted web dashboard. Screenshots show the application UI with demo data and simulated connections.
-
-| Home | Hosts |
+| Four servers side by side | Files, with an upload just done |
 | --- | --- |
-| [![Home](docs/screenshots/01-home.png)](docs/screenshots/01-home.png) | [![Hosts](docs/screenshots/02-hosts.png)](docs/screenshots/02-hosts.png) |
+| [![Four terminals in one window](docs/screenshots/0.5/split.png)](docs/screenshots/0.5/split.png) | [![A folder on this computer next to one on a server](docs/screenshots/0.5/files.png)](docs/screenshots/0.5/files.png) |
 
-| Terminal and SFTP | Web administration |
+| What is wrong with a server | A Minecraft server |
 | --- | --- |
-| [![Terminal and SFTP](docs/screenshots/25-sftp.png)](docs/screenshots/25-sftp.png) | [![Web administration](docs/screenshots/web-08-admin-users.png)](docs/screenshots/web-08-admin-users.png) |
+| [![The check-up of a server](docs/screenshots/0.5/checkup.png)](docs/screenshots/0.5/checkup.png) | [![The console of a Minecraft server](docs/screenshots/0.5/minecraft.png)](docs/screenshots/0.5/minecraft.png) |
+
+These show version 0.5.0 with demo servers. The [older gallery](docs/screenshots/README.md) has 75 more, of settings, account pages, all 12 themes and the self-hosted web dashboard. The desktop app has changed since those were taken.
 
 ## Features
 
