@@ -1,13 +1,13 @@
 cask "azalea" do
-  version "0.4.0+3"
+  version "0.5.0+6"
 
   on_arm do
-    url "https://github.com/rexsystems/azalea/releases/download/v0.4.0-build.3/Azalea_0.4.0%2B3_aarch64.dmg"
-    sha256 "7a45be5a07ec47318066ee5a722b2a5894edb9806d711c30b7a2bbcd2e91e348"
+    url "https://github.com/rexsystems/azalea/releases/download/v0.5.0-build.6/Azalea_0.5.0%2B6_aarch64.dmg"
+    sha256 "ecf81101c7685118fc0ddda660b8e54fa1de598eff34513cd58cd8c28882bda6"
   end
   on_intel do
-    url "https://github.com/rexsystems/azalea/releases/download/v0.4.0-build.3/Azalea_0.4.0%2B3_x86_64.dmg"
-    sha256 "a7629811382590f005ba17bc2282b973ba22a02b62c1910153d7d0765bf72a65"
+    url "https://github.com/rexsystems/azalea/releases/download/v0.5.0-build.6/Azalea_0.5.0%2B6_x86_64.dmg"
+    sha256 "926010325a8a0571331383f8bc1eacbd8f3adb3596e36355c7e8cfa88fbfbedb"
   end
 
   name "Azalea"
