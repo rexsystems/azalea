@@ -25,8 +25,8 @@ pub struct DisplayTab {
 
 type Act = Rc<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>;
 
-/// First to leave the bar when it gets tight.
-const INTO_MORE: [&str; 9] = [
+/// First to leave the bar when it gets tight, by how their names begin.
+const INTO_MORE: [&str; 13] = [
     "Recordings",
     "Pop out terminal",
     "Record session",
@@ -36,6 +36,10 @@ const INTO_MORE: [&str; 9] = [
     "Services",
     "Share session",
     "Port forwarding",
+    "Snippets",
+    "Unsplit",
+    "Layout:",
+    "New local terminal",
 ];
 
 /// Splits the actions into what stays and what goes in the menu. One that is
@@ -53,7 +57,10 @@ fn split_actions<T>(
             if acts.len() < room {
                 break;
             }
-            if let Some(i) = acts.iter().position(|a| title(a) == name && !on(a)) {
+            if let Some(i) = acts
+                .iter()
+                .position(|a| title(a).starts_with(name) && !on(a))
+            {
                 more.push(acts.remove(i));
             }
         }
@@ -65,6 +72,9 @@ fn split_actions<T>(
 pub fn ai_enabled() -> bool {
     crate::components::agent_panel::available()
 }
+
+/// How wide a button of the toolbar is, in rems.
+const TOOL: f32 = 2.4;
 
 impl AppState {
     /// displayTabs: duplicate titles numbered and popped-out tabs hidden.
@@ -456,6 +466,15 @@ impl AppState {
             Vec::new()
         };
         let in_pair = |id: &str| grid.iter().any(|g| g == id);
+        // In rems: what the nav and window buttons (or the sidebar) take, then
+        // a readable width for up to four tabs, then the tools.
+        let width = window.viewport_size().width / rpx(1.);
+        let free = width - if inline { 39. } else { 14. };
+        let room = (free - tabs.len().min(4) as f32 * 9.) / TOOL;
+        let least = if tabs.len() > 3 { 4 } else { 6 };
+        let actions = self.tab_actions((room.max(0.) as usize).max(least), cx);
+        let each = (free - actions.len() as f32 * TOOL) / tabs.len().max(1) as f32;
+        let crowded = inline && each < 11.;
         let mut items: Vec<AnyElement> = Vec::new();
         for (index, tab) in tabs.iter().enumerate() {
             let is_active = active_id.as_deref() == Some(tab.id.as_str());
@@ -476,7 +495,6 @@ impl AppState {
             let filled = is_active || in_split;
             // The name needs the room more than the button, which comes with
             // the pointer then.
-            let crowded = inline && tabs.len() > 4;
             let tuck_close = crowded && !is_active;
             let radius = crate::ui::rpx(0.4375);
             let id = tab.id.clone();
@@ -529,7 +547,7 @@ impl AppState {
                 .on_mouse_down(gpui::MouseButton::Left, crate::app::shell::keep_click)
                 .map(|d| {
                     if inline {
-                        let least = if is_active { 9. } else { 7. };
+                        let least = if is_active { 9. } else { 6.5 };
                         d.min_w(crate::ui::r(least)).flex_shrink_1()
                     } else {
                         d.flex_none()
@@ -555,8 +573,13 @@ impl AppState {
                         .min_w_0()
                         .flex_1()
                         .items_center()
-                        .gap_2()
-                        .pl_3()
+                        .map(|d| {
+                            if crowded {
+                                d.gap_1p5().pl_2()
+                            } else {
+                                d.gap_2().pl_3()
+                            }
+                        })
                         .pr_1p5()
                         .map(|d| if inline { d.py_1() } else { d.py_2() })
                         .when(crowded, |d| {
@@ -647,12 +670,6 @@ impl AppState {
             }
             self.tab_scrolled_to = active_id.clone();
         }
-        // In rems: what the nav and window buttons (or the sidebar) take, then
-        // a readable width for up to four tabs.
-        let width = window.viewport_size().width / rpx(1.);
-        let taken = if inline { 39. } else { 14. };
-        let free = width - taken - tabs.len().min(4) as f32 * 9.;
-        let actions = self.tab_actions(((free / 2.4).max(0.) as usize).max(6), cx);
         if inline {
             div()
                 .flex()
@@ -758,6 +775,9 @@ mod tests {
     fn what_is_on_stays_in_the_bar() {
         let (bar, more) = split("Services", 3);
         assert!(bar.contains(&"Services") && !more.contains(&"Services"));
-        assert!(bar.contains(&"Snippets") && bar.contains(&"File browser"));
+        assert_eq!(
+            (bar, more.last()),
+            (vec!["File browser", "Services"], Some(&"Recordings"))
+        );
     }
 }
