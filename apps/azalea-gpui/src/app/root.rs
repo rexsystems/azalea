@@ -8,7 +8,6 @@ use gpui::Context;
 use crate::api::{self, RootAccess};
 use crate::app::{AppState, PendingPrompt};
 use crate::bridge;
-use crate::ui::overlay::Confirm;
 
 /// What goes on once there is root, given the session to run commands on.
 pub type AsRoot = Rc<dyn Fn(&mut AppState, String, &mut Context<AppState>)>;
@@ -59,11 +58,7 @@ impl AppState {
                 }
                 Ok(RootAccess::No(why)) | Err(why) => {
                     this.set_status("", cx);
-                    this.confirm(
-                        Confirm::new("Not possible as root", why).confirm_label("OK"),
-                        |_, _, _| {},
-                        cx,
-                    );
+                    this.tell("Not possible as root", why, cx);
                 }
                 Ok(answer) => {
                     let wrong = retry && answer == RootAccess::WrongPassword;

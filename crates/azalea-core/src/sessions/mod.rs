@@ -11,6 +11,7 @@ pub mod live_folder;
 pub mod local;
 pub mod logs;
 pub mod manager;
+pub mod minecraft;
 pub mod monitor;
 pub mod mosh;
 pub mod proxy;

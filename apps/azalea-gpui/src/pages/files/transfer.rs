@@ -337,6 +337,16 @@ impl AppState {
             return self.fm_transfer(server, None, None, false, cx);
         }
         let from = self.fm_pane(server).loc.clone();
+        self.fm_download_to(from, parcels, cx);
+    }
+
+    /// Asks for a folder on this computer, and brings things there.
+    pub(super) fn fm_download_to(
+        &mut self,
+        from: Loc,
+        parcels: Vec<Parcel>,
+        cx: &mut Context<Self>,
+    ) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,

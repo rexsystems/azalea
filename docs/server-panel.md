@@ -41,3 +41,18 @@ The system's journal, one service, a container, or any file. New lines come in a
 - **Other open ports** are databases and the like. **Use here** makes a tunnel and copies its address, for a program on your computer that wants to talk to it.
 
 Tunnels close with the tab. For ones that open every time you connect, use Port forwarding.
+
+## Minecraft
+
+This tab shows up when there is a Java Edition server: Paper, Spigot, Fabric, Forge or Mojang's own. Azalea finds the ones that run, in tmux or screen, as a systemd service or in a container, and the ones that are stopped, by their `server.properties`. With several, pick one at the top.
+
+- **TPS** is how many steps the game makes per second. 20 is right; below 15 players notice. The time next to it is what one step takes: over 50 ms the game falls behind.
+- **Console** follows the game's log. Type commands at the bottom, without the slash; the arrow keys bring back the ones from before.
+- **Players** lists who plays. The dots beside a name send a message, make an operator, kick or ban. Below are the whitelist, the operators and who is banned.
+- **Backups** packs the world, or everything with plugins and settings, into the `backups` folder of the server. People can go on playing: the game writes everything down first, and leaves the files alone until the backup is made. **Restore** puts one back and keeps what was there in a folder beside the backups.
+
+Stopping asks the game to end, so it saves the world. Azalea starts it the way it ran before: its service, its container, or its start script, in a tmux session of its own.
+
+### The remote console
+
+Commands go to the game through its remote console (RCON), or into the tmux or screen it runs in. The names of all players and the TPS need the remote console. **Turn it on** sets it up in `server.properties` with a random password and restarts the game. Azalea reaches it over SSH, so its port (25575) can stay closed in your firewall.

@@ -607,6 +607,16 @@ impl AppState {
         cx.notify();
     }
 
+    /// Says something that has to be read.
+    pub fn tell(
+        &mut self,
+        title: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm(Confirm::note(title, message), |_, _, _| {}, cx);
+    }
+
     /// Closes the question that is open, after doing what it asked about.
     pub fn answer_confirm(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_confirm.take() else {

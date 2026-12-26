@@ -30,6 +30,7 @@ password=$(openssl rand -hex 16)
 id azalea-live >/dev/null 2>&1 || sudo useradd --create-home --shell /bin/bash azalea-live
 echo "azalea-live:$password" | sudo chpasswd
 echo "azalea-live ALL=(ALL) ALL" | sudo install -m 440 /dev/stdin /etc/sudoers.d/azalea-live
+if getent group docker >/dev/null; then sudo usermod -aG docker azalea-live; fi
 
 # sshd goes by the first line that sets something, so "$@" wins.
 start() {

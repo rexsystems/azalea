@@ -72,6 +72,8 @@ pub enum Level {
     Normal,
     Warning,
     Error,
+    /// Not from the log: a command typed beside it, or its answer.
+    Own,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

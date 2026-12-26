@@ -1415,7 +1415,9 @@ use azalea_core::sessions::services as servicesc;
 pub use azalea_core::sessions::services::{
     Acted as ServiceActed, Action as ServiceAction, Listing as ServiceListing, Service,
 };
-use azalea_core::sessions::{checkup as checkupc, listening as listeningc, logs as logsc};
+use azalea_core::sessions::{
+    checkup as checkupc, listening as listeningc, logs as logsc, minecraft as minecraftc,
+};
 
 pub use azalea_core::sessions::monitor::{App as Program, Monitor, Origin, Reading, Stopped};
 
@@ -1530,4 +1532,146 @@ pub async fn live_folder_run(
     on_event: impl FnMut(LiveEvent) + Send + 'static,
 ) {
     azalea_core::sessions::live_folder::run(mgr(&app), sid, local, remote, cancel, on_event).await
+}
+
+// ---------- Minecraft servers (components/server_panel/minecraft.rs) ----------
+
+pub use azalea_core::sessions::minecraft::{
+    is_player, Answer as GameAnswer, Backup as WorldBackup, Done as GameDone, Keeper as GameKeeper,
+    Lists as GameLists, Look as GameLook, Search as GameSearch, Server as GameServer,
+    What as WhatToPack, Wire as GameWire,
+};
+
+pub async fn minecraft_find(app: &AppHandle, sid: String) -> R<GameSearch> {
+    let found = minecraftc::find(&mgr(app), &sid).await;
+    found.map_err(|e| e.to_string())
+}
+
+/// How a game that runs is doing. `before` is the last look: two of them say
+/// how busy it is.
+pub async fn minecraft_look(
+    app: &AppHandle,
+    sid: String,
+    server: GameServer,
+    wire: GameWire,
+    before: GameLook,
+) -> GameLook {
+    minecraftc::look(&mgr(app), &sid, &server, &wire, before.usage).await
+}
+
+/// Runs a command in the game's console.
+pub async fn minecraft_command(
+    app: &AppHandle,
+    sid: String,
+    server: GameServer,
+    wire: GameWire,
+    command: String,
+) -> R<GameAnswer> {
+    let answer = wire.run(&mgr(app), &sid, &server, &command).await;
+    answer.map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameAct {
+    Start,
+    Stop,
+    Restart,
+    /// Turns the remote console on, with a restart when it runs.
+    TurnOnConsole,
+}
+
+/// `before` is the command line it had last, for one without a start script.
+pub async fn minecraft_act(
+    app: &AppHandle,
+    sid: String,
+    server: GameServer,
+    act: GameAct,
+    before: Option<String>,
+) -> R<GameDone> {
+    let (m, before) = (mgr(app), before.as_deref());
+    let done = match act {
+        GameAct::Start => minecraftc::start(&m, &sid, &server, before).await,
+        GameAct::Stop => minecraftc::stop(&m, &sid, &server).await,
+        GameAct::Restart => minecraftc::restart(&m, &sid, &server, before).await,
+        GameAct::TurnOnConsole => minecraftc::restart_with_console(&m, &sid, &server, before).await,
+    };
+    done.map_err(|e| e.to_string())
+}
+
+pub async fn minecraft_lists(app: &AppHandle, sid: String, folder: String) -> R<GameLists> {
+    let lists = minecraftc::lists(&mgr(app), &sid, &folder).await;
+    lists.map_err(|e| e.to_string())
+}
+
+pub async fn minecraft_backups(
+    app: &AppHandle,
+    sid: String,
+    folder: String,
+) -> R<Vec<WorldBackup>> {
+    let backups = minecraftc::backups(&mgr(app), &sid, &folder).await;
+    backups.map_err(|e| e.to_string())
+}
+
+/// Makes a backup, telling `progress` how far it got in percent, until
+/// `stopped`.
+pub async fn minecraft_back_up(
+    app: &AppHandle,
+    sid: String,
+    server: GameServer,
+    wire: GameWire,
+    what: WhatToPack,
+    progress: impl FnMut(f32),
+    stopped: impl std::future::Future<Output = ()>,
+) -> R<GameDone> {
+    let done = minecraftc::back_up(&mgr(app), &sid, &server, &wire, what, progress, stopped).await;
+    done.map_err(|e| e.to_string())
+}
+
+/// Turns the game's own saving on, after a backup that was cut short.
+pub async fn minecraft_let_it_save(
+    app: &AppHandle,
+    sid: String,
+    server: GameServer,
+    wire: GameWire,
+) -> R<()> {
+    let done = minecraftc::let_it_save(&mgr(app), &sid, &server, &wire).await;
+    done.map_err(|e| e.to_string())
+}
+
+/// Puts a backup back, with the game stopped meanwhile.
+pub async fn minecraft_restore(
+    app: &AppHandle,
+    sid: String,
+    server: GameServer,
+    before: Option<String>,
+    backup: WorldBackup,
+) -> R<GameDone> {
+    let m = mgr(app);
+    let done = async {
+        if minecraftc::stop(&m, &sid, &server).await? == GameDone::NeedsRoot {
+            return Ok(GameDone::NeedsRoot);
+        }
+        let back = minecraftc::restore(&m, &sid, &server.folder, &backup).await;
+        // It goes on either way: a failed one leaves what was there.
+        if server.running.is_some() && !matches!(back, Ok(GameDone::NeedsRoot)) {
+            minecraftc::start(&m, &sid, &server, before.as_deref()).await?;
+        }
+        back
+    };
+    done.await.map_err(|e: anyhow::Error| e.to_string())
+}
+
+pub async fn minecraft_delete_backup(
+    app: &AppHandle,
+    sid: String,
+    backup: WorldBackup,
+) -> R<GameDone> {
+    let done = minecraftc::delete_backup(&mgr(app), &sid, &backup).await;
+    done.map_err(|e| e.to_string())
+}
+
+/// Whether a port of the server can be reached from this computer. None
+/// where that says nothing, like in the same network.
+pub async fn server_port_open(address: String, port: u16) -> Option<bool> {
+    checkupc::reachable(&address, port).await
 }

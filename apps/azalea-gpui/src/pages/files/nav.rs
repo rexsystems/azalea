@@ -1,5 +1,6 @@
 //! Getting around: which folder each pane shows, selection and search.
 
+use super::transfer::Parcel;
 use super::*;
 
 fn last_folders() -> HashMap<String, String> {
@@ -165,6 +166,36 @@ impl AppState {
             }
         })
         .detach();
+    }
+
+    /// Brings a file of tab `tab_id`'s server here, into a folder the user
+    /// picks. The page shows how it goes.
+    pub fn download_server_file(
+        &mut self,
+        tab_id: &str,
+        path: String,
+        size: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host_id) = self.fm_host_of_tab(tab_id) else {
+            return;
+        };
+        let from = Loc::Remote(api::files_session(&host_id, false));
+        let folder = from.parent(&path);
+        self.open_files_for(Some(tab_id.to_string()), folder, window, cx);
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let entry = Entry {
+            name,
+            is_dir: false,
+            is_link: false,
+            size,
+            mtime: None,
+            mode: None,
+            owner: None,
+            hit: None,
+        };
+        self.fm_download_to(from, vec![Parcel { entry, path }], cx);
     }
 
     /// Shows a server in `side`, in `folder` or where it was left last time.

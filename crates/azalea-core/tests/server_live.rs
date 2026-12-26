@@ -11,9 +11,12 @@ use azalea_core::sessions::checkup;
 use azalea_core::sessions::files::{self, RootAccess};
 use azalea_core::sessions::listening;
 use azalea_core::sessions::logs::{self, Event, Level, Source};
+use azalea_core::sessions::minecraft::{self, Answer, Done, Terminal, What, Wire};
 use azalea_core::sessions::monitor::{self, Monitor, Stopped};
 use azalea_core::sessions::sftp_ops;
 use common::App;
+
+type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>;
 
 struct World {
     app: App,
@@ -43,12 +46,15 @@ impl World {
         })
     }
 
-    async fn sh(&self, sid: &str, command: &str) -> String {
-        let (status, out, err) = sftp_ops::exec(&self.app.manager, sid, command)
-            .await
-            .unwrap();
-        assert_eq!(status, 0, "{command}: {err}");
-        out.trim().to_string()
+    /// Boxed: a long test holds many of these.
+    fn sh<'a>(&'a self, sid: &'a str, command: &'a str) -> Boxed<'a, String> {
+        Box::pin(async move {
+            let (status, out, err) = sftp_ops::exec(&self.app.manager, sid, command)
+                .await
+                .unwrap();
+            assert_eq!(status, 0, "{command}: {err}");
+            out.trim().to_string()
+        })
     }
 }
 
@@ -216,4 +222,309 @@ async fn a_page_on_the_server_opens_here() {
         .await
         .is_err());
     w.sh(&w.sid, &format!("kill {pid}")).await;
+}
+
+/// tests/minecraft/Server.java stands in for the game: a folder with it as
+/// paper.jar.
+fn make_game() -> std::path::PathBuf {
+    let made = std::env::temp_dir().join(format!("azmc-{}", uuid::Uuid::new_v4().simple()));
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/minecraft/Server.java");
+    let here = |program: &str, args: &[&str]| {
+        let done = std::process::Command::new(program)
+            .current_dir(&made)
+            .args(args)
+            .status();
+        assert!(done.expect(program).success(), "{program}");
+    };
+    std::fs::create_dir(&made).unwrap();
+    here("javac", &["--release", "17", "-d", ".", source]);
+    here("jar", &["cfe", "paper.jar", "Server", "."]);
+    here("chmod", &["-R", "a+rX", "."]);
+    made
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn looks_after_a_minecraft_server() {
+    let Some(w) = World::new().await else { return };
+    let (m, sid) = (&w.app.manager, w.sid.as_str());
+    let made = make_game();
+
+    let home = w.sh(sid, "echo $HOME").await;
+    let (port, console) = (
+        20_000 + (std::process::id() % 1000) as u16,
+        21_000 + (std::process::id() % 1000) as u16,
+    );
+    let folder = format!("{home}/my servers/smp{port}");
+    let in_it = |script: &str| format!("cd '{folder}' && {{ {script}; }}");
+    w.sh(
+        sid,
+        &format!("rm -rf '{home}/my servers'; mkdir -p '{folder}'"),
+    )
+    .await;
+    // Starts it again whenever it ends, like many do.
+    let script = "#!/bin/sh\nwhile true; do java -Xmx256M -jar paper.jar nogui; sleep 1; done\n";
+    let set_up = format!(
+        "cp {}/paper.jar .; printf '{script}' > start.sh; printf 'server-port={port}\nrcon.port={console}\nmotd=Hi all' > server.properties",
+        made.display()
+    );
+    w.sh(sid, &in_it(&set_up)).await;
+    let folder = folder.as_str();
+    let find = |sid: &str| {
+        let sid = sid.to_string();
+        Box::pin(async move {
+            let found = minecraft::find(m, &sid).await.unwrap();
+            found.servers.into_iter().find(|s| s.folder == folder)
+        })
+    };
+    let find = &find;
+    let wait = |up: bool| {
+        Box::pin(async move {
+            for _ in 0..60 {
+                let server = find(sid).await.unwrap();
+                let look = minecraft::look(m, sid, &server, &Wire::default(), None).await;
+                if look.status.is_some() == up && server.running.is_some() == up {
+                    return (server, look);
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            panic!("up: {up}");
+        })
+    };
+
+    let server = find(sid).await.unwrap();
+    assert_eq!((server.name(), server.eula), (format!("smp{port}"), false));
+    assert!(server.running.is_none() && server.keeper.is_none());
+    // Nobody accepted the terms: it says so and ends, and the script goes on.
+    w.sh(sid, &in_it("echo eula=true > eula.txt")).await;
+    let started = minecraft::start(m, sid, &server, None).await.unwrap();
+    assert_eq!(started, Done::Yes);
+    let (server, look) = wait(true).await;
+    let running = server.running.clone().unwrap();
+    assert_eq!(
+        running.terminal,
+        Some(Terminal::Tmux(format!("mc-smp{port}:0.0")))
+    );
+    assert_eq!(running.most_memory(), Some(256 << 20));
+    assert!(!running.scripts.is_empty());
+    let status = look.status.unwrap();
+    assert_eq!(
+        (status.version.as_str(), status.motd.as_str()),
+        ("Paper 26.4.1", "Hi all")
+    );
+    assert_eq!((status.online, status.sample.len()), (2, 2));
+    assert!(look.usage.unwrap().memory > 1 << 20 && look.players.is_none());
+
+    // Without the remote console commands go into its terminal.
+    let wire = Wire::default();
+    let typed = wire.run(m, sid, &server, "/say it's $HOME & \\ fine").await;
+    assert_eq!(typed.unwrap(), Answer::Typed);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let log = w.sh(sid, &in_it("cat logs/latest.log")).await;
+    assert!(log.contains("[Rcon] it's $HOME & \\ fine"), "{log}");
+    let pack = |sid: &str, server: &minecraft::Server, what: What| {
+        let (sid, server, wire) = (sid.to_string(), server.clone(), wire.clone());
+        Box::pin(async move {
+            let never = std::future::pending();
+            let done = minecraft::back_up(m, &sid, &server, &wire, what, |_| {}, never).await;
+            assert_eq!(done.unwrap(), Done::Yes);
+            minecraft::backups(m, &sid, &server.folder).await.unwrap()
+        })
+    };
+    let backups = pack(sid, &server, What::World).await;
+    assert_eq!(backups.len(), 1);
+    let inside = in_it(&format!(
+        "cat saving; echo; tar -tzf backups/{} | sort -u",
+        backups[0].name
+    ));
+    let inside = w.sh(sid, &inside).await;
+    assert!(inside.starts_with("true\n"), "saving is on again");
+    assert!(inside.contains("world/level.dat") && inside.contains("world_nether/region/"));
+
+    // Nothing is left of one that was given up.
+    let soon = tokio::time::sleep(Duration::from_millis(400));
+    let _ = minecraft::back_up(m, sid, &server, &wire, What::World, |_| {}, soon).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let left = in_it("ls backups | wc -l; cat saving");
+    assert_eq!(w.sh(sid, &left).await, "1\ntrue");
+
+    // Stopped is stopped, whatever its script thinks.
+    assert_eq!(minecraft::stop(m, sid, &server).await.unwrap(), Done::Yes);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(find(sid).await.unwrap().running.is_none());
+    let log = w.sh(sid, &in_it("cat logs/latest.log")).await;
+    assert!(log.contains("Saving worlds"), "{log}");
+
+    // Somebody else's way to keep it: in a screen, in its second window.
+    let screen = format!("screen -dmS {port} sh -c 'sleep 600'; sleep 0.5; screen -S {port} -X screen java -jar paper.jar nogui");
+    w.sh(sid, &in_it(&screen)).await;
+    let (server, _) = wait(true).await;
+    let terminal = server.running.as_ref().unwrap().terminal.clone();
+    assert!(matches!(terminal, Some(Terminal::Screen(_, window)) if window == "1"));
+    let typed = "say 2^3 \\ $HOME";
+    wire.run(m, sid, &server, typed).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let log = w.sh(sid, &in_it("cat logs/latest.log")).await;
+    assert!(log.contains("[Rcon] 2^3 \\ $HOME"), "{log}");
+    assert_eq!(minecraft::stop(m, sid, &server).await.unwrap(), Done::Yes);
+    w.sh(sid, &format!("screen -S {port} -X quit")).await;
+
+    let on = minecraft::turn_on_console(m, sid, folder).await.unwrap();
+    assert_eq!(on, Done::Yes);
+    let server = find(sid).await.unwrap();
+    assert_eq!(server.settings.rcon.as_ref().unwrap().0, console);
+    minecraft::start(m, sid, &server, None).await.unwrap();
+    let (server, look) = wait(true).await;
+    assert_eq!(look.trouble, None);
+    assert_eq!(look.players.unwrap(), ["Ana", ".Bob_1"]);
+    let pace = look.pace.unwrap();
+    assert_eq!((pace.tps, pace.ms), (19.87, Some(12.5)));
+    let said = |command: &'static str| {
+        let (server, wire) = (server.clone(), wire.clone());
+        Box::pin(async move {
+            match wire.run(m, sid, &server, command).await.unwrap() {
+                Answer::Said(text) => text,
+                Answer::Typed => panic!("{command} was typed"),
+            }
+        })
+    };
+    assert_eq!(said("help").await.matches("/thing").count(), 300);
+    assert_eq!(said("kick .Bob_1 bye").await, "Kicked .Bob_1: bye");
+    for command in [
+        "op Ana",
+        "ban Max too loud",
+        "whitelist add Ana",
+        "whitelist on",
+    ] {
+        said(command).await;
+    }
+    let lists = minecraft::lists(m, sid, folder).await.unwrap();
+    assert_eq!(
+        (lists.ops.as_slice(), lists.only_allowed),
+        (["Ana".to_string()].as_slice(), true)
+    );
+    assert_eq!(lists.banned, [("Max".to_string(), "too loud".to_string())]);
+    let look = Box::pin(minecraft::look(m, sid, &server, &wire, None)).await;
+    assert_eq!(look.players.unwrap(), ["Ana"]);
+    // One console for all of that.
+    let consoles = in_it("grep -c 'RCON Client .* started' logs/latest.log");
+    assert_eq!(
+        w.sh(sid, &consoles).await,
+        "2",
+        "this one and the one of `wait`"
+    );
+
+    // Root does the same, and what it makes belongs to the user.
+    let theirs = find(&w.root).await.unwrap();
+    assert_eq!(theirs.running.as_ref().unwrap().terminal, running.terminal);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let backups = pack(&w.root, &theirs, What::All).await;
+    assert_eq!(backups.len(), 2);
+    let owner = in_it(&format!("stat -c %U backups/{}", backups[0].name));
+    assert_eq!(w.sh(sid, &owner).await, w.sh(sid, "id -un").await);
+    assert_eq!(
+        minecraft::stop(m, &w.root, &theirs).await.unwrap(),
+        Done::Yes
+    );
+    let (server, _) = wait(false).await;
+    minecraft::start(m, &w.root, &server, None).await.unwrap();
+    let (server, _) = wait(true).await;
+    // The wire was cut and mends itself.
+    let list = wire.run(m, sid, &server, "list").await.unwrap();
+    assert!(matches!(list, Answer::Said(text) if text.contains("Ana")));
+    // A window lets go of an open one, and that isn't in the runtime.
+    let other = Wire::default();
+    other.run(m, sid, &server, "list").await.unwrap();
+    let window = std::thread::spawn(move || drop(other));
+    window.join().unwrap();
+    minecraft::stop(m, sid, &server).await.unwrap();
+
+    // The oldest backup comes back, and what was there stays aside.
+    w.sh(
+        sid,
+        &in_it("echo new > world/level.dat; rm -r world_nether; mkdir other"),
+    )
+    .await;
+    let oldest = backups.last().unwrap();
+    let back = minecraft::restore(m, sid, folder, oldest).await.unwrap();
+    assert_eq!(back, Done::Yes);
+    let now = in_it(
+        "cat world/level.dat world_nether/level.dat backups/before-*/world/level.dat; ls -d other",
+    );
+    assert_eq!(
+        w.sh(sid, &now).await,
+        "level worldlevel world_nethernew\nother"
+    );
+    minecraft::delete_backup(m, sid, oldest).await.unwrap();
+    assert_eq!(minecraft::backups(m, sid, folder).await.unwrap().len(), 1);
+
+    // One of root's can't be seen into.
+    let theirs = format!("mkdir -p /root/azmc && cd /root/azmc && cp {}/paper.jar . && echo eula=true > eula.txt && printf 'server-port={}\n' > server.properties && {{ java -jar paper.jar nogui >/dev/null 2>&1 </dev/null & echo $!; }}", made.display(), port + 2000);
+    let pid = w.sh(&w.root, &theirs).await;
+    let hidden = minecraft::find(m, sid).await.unwrap().hidden;
+    assert_eq!(hidden.as_deref(), Some("root"));
+    let found = minecraft::find(m, &w.root).await.unwrap();
+    let theirs = found.servers.iter().find(|s| s.folder == "/root/azmc");
+    assert!(theirs.unwrap().running.is_some());
+    w.sh(&w.root, &format!("kill {pid}; sleep 1; rm -r /root/azmc"))
+        .await;
+    w.sh(sid, &format!("rm -r '{home}/my servers'")).await;
+    let _ = std::fs::remove_dir_all(&made);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_minecraft_server_in_a_container() {
+    let Some(w) = World::new().await else { return };
+    let (m, sid) = (&w.app.manager, w.sid.as_str());
+    let docker = sftp_ops::exec(m, sid, "docker ps").await.unwrap().0 == 0;
+    if !docker {
+        eprintln!("no docker here for this user");
+        return;
+    }
+    let image = std::env::var("AZALEA_JAVA_IMAGE");
+    let image = image.unwrap_or_else(|_| "eclipse-temurin:21-jre".into());
+    let made = make_game();
+    let name = format!("azmc-{}", std::process::id());
+    let set_up = format!(
+        "d=$HOME/{name}; mkdir $d; cp {}/paper.jar $d/; echo eula=true > $d/eula.txt; printf 'server-ip=0.0.0.0\nenable-rcon=true\nrcon.password=a b' > $d/server.properties; docker run -d --init --name {name} -u $(id -u) -v $d:/data -w /data -e PATH=/opt/java/openjdk/bin:/usr/lib/jvm/java-21-openjdk-amd64/bin:/bin {image} java -jar paper.jar nogui >&2; echo $d",
+        made.display()
+    );
+    let folder = w.sh(sid, &set_up).await;
+    let find = || async {
+        let found = minecraft::find(m, sid).await.unwrap();
+        found
+            .servers
+            .into_iter()
+            .find(|s| s.folder == folder)
+            .unwrap()
+    };
+    let wire = Wire::default();
+    let mut look = Default::default();
+    for _ in 0..40 {
+        look = minecraft::look(m, sid, &find().await, &wire, None).await;
+        if look.players.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let server = find().await;
+    eprintln!("{server:?} {look:?}");
+    assert_eq!(server.name(), name);
+    assert_eq!(look.players.unwrap(), ["Ana", ".Bob_1"]);
+    assert!(server.address != "127.0.0.1" && look.usage.is_some());
+    let running = server.running.as_ref().unwrap();
+    assert!(
+        running.command.starts_with("java -jar"),
+        "the game, not what started it"
+    );
+    assert_eq!(minecraft::stop(m, sid, &server).await.unwrap(), Done::Yes);
+    let server = find().await;
+    assert!(server.running.is_none() && server.keeper.is_some());
+    assert_eq!(
+        minecraft::start(m, sid, &server, None).await.unwrap(),
+        Done::Yes
+    );
+    assert!(find().await.running.is_some());
+    w.sh(sid, &format!("docker rm -f {name}; rm -r {folder}"))
+        .await;
+    let _ = std::fs::remove_dir_all(&made);
 }

@@ -87,7 +87,7 @@ impl AppState {
                     // Its list is gone from the screen, so say it in a dialog.
                     if let Err(e) = result {
                         let title = format!("\"{failed}\" was not changed");
-                        this.confirm(Confirm::new(title, e).confirm_label("OK"), |_, _, _| {}, cx);
+                        this.tell(title, e, cx);
                     }
                     return;
                 }

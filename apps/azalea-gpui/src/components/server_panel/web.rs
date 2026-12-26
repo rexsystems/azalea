@@ -85,12 +85,7 @@ impl AppState {
                         this.server(&sid).web.tunnels.insert(port, tunnel);
                         then(this, local, cx);
                     }
-                    Err(why) => this.confirm(
-                        Confirm::new(format!("Port {port} didn't open here"), why)
-                            .confirm_label("OK"),
-                        |_, _, _| {},
-                        cx,
-                    ),
+                    Err(why) => this.tell(format!("Port {port} didn't open here"), why, cx),
                 }
                 cx.notify();
             });

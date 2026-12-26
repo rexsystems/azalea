@@ -207,7 +207,7 @@ impl AppState {
             ),
         ];
         if let Some(name) = self.server_name() {
-            for tab in ServerTab::ALL {
+            for tab in self.server_tabs() {
                 let (label, about, icon, words) = tab.in_palette();
                 actions.push(item(
                     PaletteAction::Server(tab),

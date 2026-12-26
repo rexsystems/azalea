@@ -4,6 +4,7 @@
 mod chart;
 mod checkup;
 mod logs;
+mod minecraft;
 mod now;
 mod web;
 
@@ -35,17 +36,18 @@ pub enum ServerTab {
     Checkup,
     Logs,
     Web,
+    /// Only where there is a game.
+    Minecraft,
 }
 
 impl ServerTab {
-    pub const ALL: [Self; 4] = [Self::Now, Self::Checkup, Self::Logs, Self::Web];
-
     fn label(self) -> &'static str {
         match self {
             Self::Now => "Now",
             Self::Checkup => "Check-up",
             Self::Logs => "Logs",
             Self::Web => "Websites",
+            Self::Minecraft => "Minecraft",
         }
     }
 
@@ -76,6 +78,12 @@ impl ServerTab {
                 IconName::Globe,
                 "browser localhost port forward tunnel http site",
             ),
+            Self::Minecraft => (
+                "Minecraft server",
+                "Players, console, speed, start and stop, backups",
+                IconName::Cube,
+                "game paper spigot fabric forge tps rcon world players console restart",
+            ),
         }
     }
 }
@@ -97,6 +105,7 @@ struct Server {
     checkup: checkup::Checkup,
     logs: logs::Logs,
     web: web::Web,
+    minecraft: minecraft::Minecraft,
 }
 
 fn fit_width(width: f32, window: f32) -> f32 {
@@ -126,10 +135,36 @@ impl AppState {
             .or_default()
     }
 
+    /// What there is to see about the server of the terminal on screen.
+    pub fn server_tabs(&self) -> Vec<ServerTab> {
+        let tab = self.active_tab().map(|tab| tab.id.as_str());
+        let server = tab.and_then(|sid| self.server_panel.servers.get(sid));
+        let mut tabs = vec![
+            ServerTab::Now,
+            ServerTab::Checkup,
+            ServerTab::Logs,
+            ServerTab::Web,
+        ];
+        if server.is_some_and(|s| s.minecraft.is_here()) {
+            tabs.push(ServerTab::Minecraft);
+        }
+        tabs
+    }
+
+    /// The tab on screen: the last one, if this server has it.
+    fn server_tab(&self) -> ServerTab {
+        let tab = self.server_panel.tab;
+        if self.server_tabs().contains(&tab) {
+            tab
+        } else {
+            ServerTab::Now
+        }
+    }
+
     /// Whether the panel is on screen with this tab, for this session.
     fn server_shown(&self, sid: &str, tab: ServerTab) -> bool {
         self.server_panel.open
-            && self.server_panel.tab == tab
+            && self.server_tab() == tab
             && self.server_sid().as_deref() == Some(sid)
     }
 
@@ -251,11 +286,7 @@ impl AppState {
                 }
                 Err(why) => {
                     this.set_status("", cx);
-                    this.confirm(
-                        Confirm::new(format!("{name} is as it was"), why).confirm_label("OK"),
-                        |_, _, _| {},
-                        cx,
-                    );
+                    this.tell(format!("{name} is as it was"), why, cx);
                 }
             });
         })
@@ -270,16 +301,19 @@ impl AppState {
         let sid = self.server_sid().filter(|_| self.server_panel.open)?;
         let session = self.tabs.iter().find(|t| t.id == sid)?.clone();
         let t = cx.az().clone();
-        let tab = self.server_panel.tab;
+        if session.status == TabStatus::Connected {
+            self.minecraft_look_for(&sid, cx);
+        }
+        let tab = self.server_tab();
 
-        let mut tabs = div().flex().gap_1().px_3().pt_2().pb_1();
-        for each in ServerTab::ALL {
+        let mut tabs = div().flex().flex_none().flex_wrap().px_2p5().pt_2().pb_1();
+        for each in self.server_tabs() {
             let on = each == tab;
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("server-tab-{}", each.label())))
                     .rounded_md_tw()
-                    .px_2()
+                    .px(px(7.))
                     .py(px(4.))
                     .cursor_pointer()
                     .text_sm_tw()
@@ -343,6 +377,7 @@ impl AppState {
                 ServerTab::Checkup => self.render_checkup(&sid, window, cx),
                 ServerTab::Logs => self.render_logs(&sid, window, cx),
                 ServerTab::Web => self.render_web(&sid, window, cx),
+                ServerTab::Minecraft => self.render_minecraft(&sid, window, cx),
             }
         } else {
             self.server_note("Not connected right now.", cx)

@@ -23,7 +23,7 @@ pub(super) struct Checkup {
 impl AppState {
     /// Where this computer reaches the server without help, so that open
     /// ports can be tried from outside.
-    fn server_address(&self, sid: &str) -> Option<String> {
+    pub(super) fn server_address(&self, sid: &str) -> Option<String> {
         let id = self.server_host(sid)?;
         let host = self.hosts.iter().find(|h| h.id == id)?;
         let o = &host.options;

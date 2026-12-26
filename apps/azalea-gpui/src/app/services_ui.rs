@@ -134,11 +134,7 @@ impl AppState {
                     }
                     // Kept on screen: a refresh would clear it.
                     Err(e) if here => this.pages.popovers.services.error = Some(e),
-                    Err(e) => this.confirm(
-                        Confirm::new(format!("\"{name}\" was not changed"), e).confirm_label("OK"),
-                        |_, _, _| {},
-                        cx,
-                    ),
+                    Err(e) => this.tell(format!("\"{name}\" was not changed"), e, cx),
                 }
                 cx.notify();
             });

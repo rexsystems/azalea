@@ -83,7 +83,8 @@ pub struct Confirm {
     pub title: SharedString,
     pub message: SharedString,
     pub confirm_label: SharedString,
-    pub cancel_label: SharedString,
+    /// None where there is nothing to decide.
+    pub cancel_label: Option<SharedString>,
     pub danger: bool,
 }
 
@@ -93,8 +94,16 @@ impl Confirm {
             title: title.into(),
             message: message.into(),
             confirm_label: "Confirm".into(),
-            cancel_label: "Cancel".into(),
+            cancel_label: Some("Cancel".into()),
             danger: false,
+        }
+    }
+    /// Only says something.
+    pub fn note(title: impl Into<SharedString>, message: impl Into<SharedString>) -> Self {
+        Self {
+            confirm_label: "OK".into(),
+            cancel_label: None,
+            ..Self::new(title, message)
         }
     }
     pub fn confirm_label(mut self, l: impl Into<SharedString>) -> Self {
@@ -139,12 +148,12 @@ pub fn confirm_dialog(
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
+                .children(c.cancel_label.clone().map(|label| {
                     button("confirm-cancel")
                         .secondary()
-                        .label(c.cancel_label.clone())
-                        .on_click(move |_, w, cx| cancel_a(w, cx)),
-                )
+                        .label(label)
+                        .on_click(move |_, w, cx| cancel_a(w, cx))
+                }))
                 .child(
                     button("confirm-ok")
                         .variant(if c.danger {

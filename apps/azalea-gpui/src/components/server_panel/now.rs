@@ -115,7 +115,7 @@ impl Now {
 }
 
 /// `3 days`, `2 h`, `5 min`: how long something has been running.
-fn lasting(seconds: f64) -> String {
+pub(super) fn lasting(seconds: f64) -> String {
     let count = |n: u64, one: &str| match n {
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
@@ -288,11 +288,7 @@ impl AppState {
                             cx,
                         );
                     }
-                    Err(why) => this.confirm(
-                        Confirm::new("It wasn't stopped", why).confirm_label("OK"),
-                        |_, _, _| {},
-                        cx,
-                    ),
+                    Err(why) => this.tell("It wasn't stopped", why, cx),
                 }
                 cx.notify();
             });

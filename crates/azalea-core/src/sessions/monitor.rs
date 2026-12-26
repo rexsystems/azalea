@@ -730,7 +730,7 @@ pub async fn origin(
     Ok(origin)
 }
 
-fn service_of(groups: &str) -> Origin {
+pub(super) fn service_of(groups: &str) -> Origin {
     let mut origin = Origin::default();
     for path in groups.lines().filter_map(|l| l.splitn(3, ':').nth(2)) {
         if ["docker", "libpod", "containerd", "kubepods", "lxc"]

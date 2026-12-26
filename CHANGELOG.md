@@ -20,6 +20,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
   - **Check-up**: finds what goes wrong most, says it in plain words and helps with it. Full disks and what fills them, programs that ran out of memory, services and containers that keep failing, certificates about to expire, databases open to the internet, updates that wait.
   - **Logs**: follow a service, a file or a container, with errors in red and a filter.
   - **Websites**: the pages and ports the server has open. One click opens a page in your browser through a tunnel, also when the port is closed to the world.
+  - **Minecraft**: shows up where a Minecraft server is. Its console with colors and commands, who plays (kick, ban, operators, whitelist), TPS, start, stop and restart, and backups of the world while people play, which one click restores.
 - A link to `localhost` in an SSH terminal opens the server's page, not one of your own computer.
 - Services that take root to start or stop ask for the password right there. They used to open another tab for it.
 
