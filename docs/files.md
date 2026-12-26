@@ -2,6 +2,8 @@
 
 The Files page shows a folder on each side: this computer, or any server you saved. It needs only SSH, no FTP server and no open terminal.
 
+Space shows a picture or the start of a text beside the list, and goes along as you select other files.
+
 Click the name above a side to show another place there. The star next to it holds the usual folders (`/var/www`, `/etc`, `/var/log`) and the ones you remember. The button at the top right switches between two sides and one.
 
 ## Copying
@@ -11,6 +13,7 @@ Select files and use the white button under the list, F5, or drag them across. C
 - If something of that name is there, Azalea asks once before anything is copied: replace, keep both, only older ones, or only what is missing.
 - When the connection drops, the copy waits, reconnects and goes on from where it was. One you stopped goes on with the round arrow in the list of transfers.
 - "Download as one archive" packs a folder on the server first. For thousands of small files that is much faster.
+- **Pack into one file** and **Unpack here** (right click) work on the server itself, with zip and tar archives. Unpacking asks too before it replaces something.
 
 ## Editing
 

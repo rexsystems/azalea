@@ -113,6 +113,8 @@ fn render_confirm(
             .on_key_down(
                 cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
                     let yes = match ev.keystroke.key.as_str() {
+                        // Still down from what brought the question up.
+                        "enter" if ev.is_held => return cx.stop_propagation(),
                         "escape" => false,
                         "enter" if !danger => true,
                         _ => return,

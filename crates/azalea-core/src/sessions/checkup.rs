@@ -84,6 +84,8 @@ const SCRIPTS: [&str; 5] = [
     r#"s id; id -u; id -nG
 s disks; if command -v timeout >/dev/null; then timeout 5 df -Pk; else df -Pk; fi
 s inodes; if command -v timeout >/dev/null; then timeout 5 df -Pi; else df -Pi; fi
+s read_only; awk '$4 ~ /(^|,)ro(,|$)/ { print $2 }' /proc/mounts
+s meant_to_write; awk '$1 !~ /^#/ && $4 !~ /(^|,)ro(,|$)/ { print $2 }' /etc/fstab
 s memory; cat /proc/meminfo
 s load; cat /proc/loadavg; grep -c '^processor' /proc/cpuinfo
 s biggest; ps -eo rss=,comm= --sort=-rss | head -1
@@ -273,6 +275,8 @@ struct Facts {
     disks: Vec<Disk>,
     /// Percent of the files a disk can hold, by mount.
     inodes: Vec<(String, f32)>,
+    /// Disks meant to be written to that the system only reads from.
+    stuck: Vec<String>,
     memory: Option<(u64, u64)>,
     swap: u64,
     load: Option<f32>,
@@ -330,6 +334,11 @@ impl Facts {
             let kb = line.trim_start_matches(':').split_whitespace().next()?;
             Some(kb.parse::<u64>().ok()? * 1024)
         };
+        let mounts = |name: &str| -> Vec<String> {
+            let plain = |mount: &&str| mount.trim().replace("\\040", " ");
+            part(name).iter().map(plain).collect()
+        };
+        let read_only = mounts("read_only");
         let number_and_name = |name: &str| {
             let (n, what) = first(name)?.split_once(char::is_whitespace)?;
             Some((n.parse::<f64>().ok()?, what.trim().to_string()))
@@ -337,8 +346,19 @@ impl Facts {
         Self {
             root: first("id") == Some("0"),
             journal: first("journal").map(|j| j == "yes"),
-            disks: disks(part("disks")),
-            inodes: inodes(part("inodes")),
+            // One that is only for reading doesn't get any fuller.
+            disks: disks(part("disks"))
+                .into_iter()
+                .filter(|d| !read_only.contains(&d.mount))
+                .collect(),
+            inodes: inodes(part("inodes"))
+                .into_iter()
+                .filter(|(mount, _)| !read_only.contains(mount))
+                .collect(),
+            stuck: mounts("meant_to_write")
+                .into_iter()
+                .filter(|mount| read_only.contains(mount))
+                .collect(),
             memory: kb("MemTotal").zip(kb("MemAvailable")),
             swap: kb("SwapTotal").unwrap_or(0),
             load: first("load").and_then(|l| l.split_whitespace().nth(1)?.parse().ok()),
@@ -543,6 +563,21 @@ fn judge(f: &Facts, now: chrono::DateTime<chrono::Utc>) -> Vec<Finding> {
                     "Files on it may get damaged. Make a backup now, then have the disk looked at or replaced. The system says: “{}”",
                     short(last)
                 ),
+            )
+            .with(Help::Logs(Source::Journal)),
+        );
+    }
+
+    for mount in &f.stuck {
+        let which = match mount.as_str() {
+            "/" => "the disk".to_string(),
+            mount => format!("the disk at {mount}"),
+        };
+        all.push(
+            finding(
+                Bad,
+                format!("Nothing can be saved on {which}"),
+                "The system only reads from it now, which it does after errors on a disk, to protect what is there. Make a backup first, then have the disk looked at.",
             )
             .with(Help::Logs(Source::Journal)),
         );
@@ -1008,6 +1043,28 @@ mod tests {
                 Help::Restart("nginx".into())
             ]
         );
+    }
+
+    #[test]
+    fn a_disk_that_only_reads() {
+        let out = HEALTHY.replace(
+            "@@inodes",
+            "/dev/sdb1 1000000 990000 10000 99% /mnt/old disc\n/dev/sdc1 1000000 500000 500000 50% /data\n\n@@read_only\n/mnt/old\\040disc\n/data\n\n@@meant_to_write\n/\n/data\nnone\n\n@@inodes",
+        );
+        let facts = Facts::read(&out);
+        let of = |level: Level| {
+            let all = titles(&facts).into_iter();
+            all.filter(|t| t.0 == level)
+                .map(|t| t.1)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of(Level::Bad),
+            ["Nothing can be saved on the disk at /data"]
+        );
+        // A disc nobody can write to is full, and always was.
+        assert!(of(Level::Warn).is_empty());
+        assert_eq!(of(Level::Good)[0], "Disk: 30 GB free");
     }
 
     #[test]

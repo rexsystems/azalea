@@ -364,7 +364,7 @@ impl AppState {
                     "unpack",
                     "Unpack here",
                     IconName::Archive,
-                    move |this, _, cx| this.fm_extract(side, cx),
+                    move |this, _, cx| this.fm_unpack(side, cx),
                 ));
             }
             if items.len() > 1 || items.iter().any(|e| e.is_dir) {

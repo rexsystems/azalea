@@ -5,6 +5,7 @@ pub mod actions;
 pub mod connect_screen;
 pub mod containers_ui;
 pub mod dialogs;
+pub mod double_click;
 pub mod failure;
 pub mod host_drawer;
 pub mod keys;

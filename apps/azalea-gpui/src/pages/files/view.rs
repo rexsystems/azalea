@@ -152,10 +152,11 @@ impl AppState {
         page.children(self.live_render(cx))
             .children(self.fm_render_opened(cx))
             .children(self.fm_render_queue(cx))
-            .children(self.fm_render_notice(cx))
             .children(self.fm_render_props(cx))
             .children(self.fm_render_sync(cx))
             .children(self.fm_render_asking(cx))
+            // Last, so that a dialog doesn't cover what went wrong with it.
+            .children(self.fm_render_notice(cx))
             .into_any_element()
     }
 
@@ -277,12 +278,14 @@ impl AppState {
         }))
         .on_action(cx.listener(|this, _: &FmEscape, window, cx| {
             // One thing at a time, the last opened first.
+            if this.fm().asking.is_some() {
+                this.fm_answer(None, cx);
+                return this.fm_focus_list(window, cx);
+            }
             let side = this.fm().active;
             let fm = this.fm_mut();
-            let closed = fm.asking.take().is_some()
-                || fm.sync.take().is_some()
-                || fm.props.take().is_some()
-                || fm.look.take().is_some();
+            let closed =
+                fm.sync.take().is_some() || fm.props.take().is_some() || fm.look.take().is_some();
             if !closed {
                 let pane = fm.pane_mut(side);
                 if std::mem::take(&mut pane.typing_path) {

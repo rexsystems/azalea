@@ -127,6 +127,9 @@ impl AppState {
                         clashes,
                         place,
                         move |this, choice, cx| {
+                            let Some(choice) = choice else {
+                                return;
+                            };
                             this.fm_send_now(from, parcels, to, dir, moving, &taken, choice, cx)
                         },
                         cx,

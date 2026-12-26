@@ -535,6 +535,8 @@ impl AppState {
         pane.cursor = Some(ix);
         if ev.click_count >= 2 && !ctrl && !shift {
             self.fm_open(side, entry, cx);
+        } else {
+            self.fm_look_follows(side, cx);
         }
         cx.notify();
     }
@@ -563,6 +565,7 @@ impl AppState {
             pane.selected = [pane.view[next].name.clone()].into();
         }
         pane.scroll.scroll_to_item(next, ScrollStrategy::Center);
+        self.fm_look_follows(side, cx);
         cx.notify();
     }
 

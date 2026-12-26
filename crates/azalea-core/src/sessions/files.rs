@@ -389,6 +389,13 @@ fn refusal(err: &str) -> Option<RootAccess> {
 /// Where distributions keep the sftp-server program.
 const SFTP_SERVERS: &str = "/usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/libexec/sftp-server /usr/lib/sftp-server /usr/local/libexec/sftp-server";
 
+/// Runs the program behind SFTP, wherever this server has it.
+pub(super) fn run_sftp_server() -> String {
+    format!(
+        "for s in {SFTP_SERVERS} $(awk '/^[ \\t]*Subsystem[ \\t]+sftp/{{print $3}}' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null); do [ -x \"$s\" ] && exec \"$s\"; done; exit 127"
+    )
+}
+
 impl FileLink {
     fn touch(&self) {
         self.used
@@ -531,12 +538,7 @@ impl FileLink {
         let sftp = match sudo.filter(|_| !as_is) {
             None => super::sftp_ops::open_channel(session).await?,
             Some(sudo) => {
-                let start = format!(
-                    "sh -c {}",
-                    super::sftp_ops::sh_quote(&format!(
-                        "for s in {SFTP_SERVERS} $(awk '/^[ \\t]*Subsystem[ \\t]+sftp/{{print $3}}' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null); do [ -x \"$s\" ] && exec \"$s\"; done; exit 127"
-                    ))
-                );
+                let start = format!("sh -c {}", super::sftp_ops::sh_quote(&run_sftp_server()));
                 let (command, input) = as_root(&sudo, &start);
                 let channel = session.channel_open_session().await?;
                 channel.exec(true, command).await?;

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Starts three throwaway OpenSSH servers on 127.0.0.1 for the live tests and
+# Starts four throwaway OpenSSH servers on 127.0.0.1 for the live tests and
 # prints the variables they read, one NAME=value per line:
 #
 #   2222  trusts a key          AZALEA_DOCKER_TEST
 #   2223  trusts only a CA      AZALEA_CERT_TEST
 #   2224  takes a password      AZALEA_FILES_TEST
+#   2225  the same, no SFTP     AZALEA_NO_SFTP_TEST
 #
-# The first two are for the user who runs this. The third is for a user made
+# The first two are for the user who runs this. The others are for a user made
 # here, "azalea-live", who may use sudo with that password. Needs
 # openssh-server; for a throwaway machine only.
 set -euo pipefail
@@ -46,16 +47,17 @@ start() {
       "PasswordAuthentication no" \
       "KbdInteractiveAuthentication no" \
       "UsePAM yes" \
-      "StrictModes no" \
-      "Subsystem sftp $sftp"
+      "StrictModes no"
   } > "$dir/sshd-$port.conf"
   sudo /usr/sbin/sshd -f "$dir/sshd-$port.conf" -E "$dir/sshd-$port.log"
 }
-start 2222 "AuthorizedKeysFile $dir/authorized_keys"
-start 2223 "AuthorizedKeysFile none" "TrustedUserCAKeys $dir/ca.pub"
-start 2224 "PasswordAuthentication yes"
+files="Subsystem sftp $sftp"
+start 2222 "$files" "AuthorizedKeysFile $dir/authorized_keys"
+start 2223 "$files" "AuthorizedKeysFile none" "TrustedUserCAKeys $dir/ca.pub"
+start 2224 "$files" "PasswordAuthentication yes"
+start 2225 "PasswordAuthentication yes"
 
-for port in 2222 2223 2224; do
+for port in 2222 2223 2224 2225; do
   for _ in $(seq 50); do
     if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then continue 2; fi
     sleep 0.1
@@ -66,5 +68,6 @@ for port in 2222 2223 2224; do
 done
 
 echo "AZALEA_FILES_TEST=127.0.0.1:2224:azalea-live:$password"
+echo "AZALEA_NO_SFTP_TEST=127.0.0.1:2225:azalea-live:$password"
 echo "AZALEA_DOCKER_TEST=127.0.0.1:2222:$me:$dir/user"
 echo "AZALEA_CERT_TEST=127.0.0.1:2223:$me:$dir/user:$dir/good-cert.pub:$dir/wrong-cert.pub"

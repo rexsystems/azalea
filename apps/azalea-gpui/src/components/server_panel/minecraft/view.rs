@@ -233,17 +233,14 @@ impl AppState {
             (Some(doing), _) => (t.host_yellow, doing.words()),
             (None, None) => (t.text_muted, "Stopped".to_string()),
             (None, Some(_)) => match (&look.status, up) {
-                (Some(status), Some(up)) => {
-                    let version = &status.version;
-                    (t.host_green, format!("{version} · up {}", lasting(up)))
-                }
-                (Some(status), None) => (t.host_green, status.version.clone()),
+                (Some(status), _) => (t.host_green, status.version.clone()),
                 // Just opened, or it is loading.
                 (None, None) => (t.text_muted, "Looking…".into()),
                 (None, Some(_)) => (t.host_yellow, "It runs, and doesn't answer yet".into()),
             },
         };
         let busy = game.doing.is_some();
+        let since = up.filter(|_| look.status.is_some());
         let act = |id: &'static str, act: GameAct| {
             let s = sid.to_string();
             let button = button(id).bar().disabled(busy);
@@ -317,7 +314,13 @@ impl AppState {
                             .text_color(t.text_secondary)
                             .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
                             .child(div().min_w_0().truncate().child(words)),
-                    ),
+                    )
+                    .children(since.map(|up| {
+                        div()
+                            .text_xs_tw()
+                            .text_color(t.text_muted)
+                            .child(format!("Up {}", lasting(up)))
+                    })),
             )
             .child(
                 div()

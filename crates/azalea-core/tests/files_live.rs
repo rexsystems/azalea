@@ -68,8 +68,13 @@ static GO: AtomicBool = AtomicBool::new(false);
 
 impl World {
     async fn new() -> Option<Self> {
-        let Ok(spec) = std::env::var("AZALEA_FILES_TEST") else {
-            eprintln!("AZALEA_FILES_TEST not set; skipping");
+        Self::at("AZALEA_FILES_TEST").await
+    }
+
+    /// The server a variable names, if it is set.
+    async fn at(variable: &str) -> Option<Self> {
+        let Ok(spec) = std::env::var(variable) else {
+            eprintln!("{variable} not set; skipping");
             return None;
         };
         let parts: Vec<&str> = spec.splitn(4, ':').collect();
@@ -151,6 +156,25 @@ impl World {
 
 fn bytes(len: u32) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8).collect()
+}
+
+/// sshd isn't set up for SFTP, but the program for it is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_was_not_set_up_for_files() {
+    let started = std::time::Instant::now();
+    let Some(w) = World::at("AZALEA_NO_SFTP_TEST").await else {
+        return;
+    };
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(10), "it waited {took:?}");
+    std::fs::write(w.local.path().join("a.txt"), b"hello").unwrap();
+    let there = format!("{}/a.txt", w.remote);
+    w.upload(&w.local.path().join("a.txt"), &there, Conflict::Overwrite)
+        .await;
+    assert_eq!(w.sh(&w.sid, &format!("cat {there}")).await, "hello");
+    sftp_ops::remove(&w.app.manager, &w.sid, &w.remote, &GO)
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -282,6 +306,95 @@ async fn a_folder_there_and_back() {
     assert!(gone.is_ok());
     let left = sftp_ops::list(&w.app.manager, &w.sid, Some(w.remote.clone())).await;
     assert!(left.unwrap_err().to_string().contains("isn't there"));
+}
+
+/// What an archive brings waits beside what is there until somebody decides.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_replaces_nothing_by_itself() {
+    let Some(w) = World::new().await else { return };
+    let (m, sid, dir) = (&w.app.manager, w.sid.as_str(), w.remote.as_str());
+    let make = "mkdir -p 'my site/css' && echo old > 'my site/index.html' && \
+        echo old > 'my site/css/a.css' && ln -s index.html 'my site/link' && \
+        echo hidden > .env && echo \"it's\" > \"it's.txt\" && \
+        touch -d '2020-01-01' 'my site/index.html' && \
+        tar -czf pack.tar.gz 'my site' .env \"it's.txt\" && \
+        rm .env \"it's.txt\" 'my site/css/a.css' && \
+        echo newer > 'my site/index.html' && echo mine > 'my site/mine.txt'";
+    w.sh(sid, &format!("mkdir -p {dir} && cd {dir} && {make}"))
+        .await;
+    let archive = format!("{dir}/pack.tar.gz");
+    let state = format!(
+        "cd {dir} && cat 'my site/index.html' 'my site/mine.txt' && ls -A . 'my site' | grep -c ."
+    );
+    let before = w.sh(sid, &state).await;
+    let read = async |file: &str| w.sh(sid, &format!("cat {dir}/{file}")).await;
+
+    let unpacked = sftp_ops::unpack(m, sid, &archive).await.unwrap();
+    let mut names: Vec<_> = unpacked.entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, [".env", "it's.txt", "my site"]);
+    sftp_ops::drop_unpacked(m, sid, &unpacked.folder)
+        .await
+        .unwrap();
+    assert_eq!(w.sh(sid, &state).await, before, "as if nothing happened");
+    let other = sftp_ops::drop_unpacked(m, sid, dir).await;
+    assert!(other.is_err(), "only its own folders");
+
+    // Only what is missing, or older.
+    for conflict in [Conflict::Skip, Conflict::Newer] {
+        let unpacked = sftp_ops::unpack(m, sid, &archive).await.unwrap();
+        let folder = unpacked.folder.as_str();
+        sftp_ops::put_unpacked(m, sid, folder, dir, &[], conflict)
+            .await
+            .unwrap();
+        assert_eq!(read("'my site/index.html'").await, "newer");
+        assert_eq!(read("'my site/css/a.css'").await, "old");
+        assert_eq!(read("\"it's.txt\"").await, "it's");
+        assert_eq!(read(".env").await, "hidden");
+    }
+
+    // Under another name.
+    let unpacked = sftp_ops::unpack(m, sid, &archive).await.unwrap();
+    let both = [("my site".to_string(), "my site-2".to_string())];
+    let folder = unpacked.folder.as_str();
+    sftp_ops::put_unpacked(m, sid, folder, dir, &both, Conflict::Overwrite)
+        .await
+        .unwrap();
+    assert_eq!(read("'my site/index.html'").await, "newer");
+    assert_eq!(read("'my site-2/index.html'").await, "old");
+    let link = w.sh(sid, &format!("readlink '{dir}/my site-2/link'")).await;
+    assert_eq!(link, "index.html");
+
+    // Replaced, once that is wanted. What only is there stays.
+    let unpacked = sftp_ops::unpack(m, sid, &archive).await.unwrap();
+    let folder = unpacked.folder.as_str();
+    sftp_ops::put_unpacked(m, sid, folder, dir, &[], Conflict::Overwrite)
+        .await
+        .unwrap();
+    assert_eq!(read("'my site/index.html'").await, "old");
+    assert_eq!(read("'my site/mine.txt'").await, "mine");
+
+    // One file on its own, a zip, and something that only looks like one.
+    let more = "echo line > app.log && gzip app.log && echo no > broken.tar.gz";
+    w.sh(sid, &format!("cd {dir} && {more}")).await;
+    sftp_ops::compress(m, sid, dir, &["my site".into()], &format!("{dir}/a.zip"))
+        .await
+        .unwrap();
+    for (name, holds) in [("app.log.gz", "app.log"), ("a.zip", "my site")] {
+        let unpacked = sftp_ops::unpack(m, sid, &format!("{dir}/{name}")).await;
+        let unpacked = unpacked.unwrap();
+        assert_eq!(unpacked.entries.len(), 1);
+        assert_eq!(unpacked.entries[0].name, holds);
+        sftp_ops::drop_unpacked(m, sid, &unpacked.folder)
+            .await
+            .unwrap();
+    }
+    let err = sftp_ops::unpack(m, sid, &format!("{dir}/broken.tar.gz")).await;
+    let err = err.unwrap_err().to_string();
+    assert!(err.contains("gzip"), "{err}");
+    let left = format!("ls -A {dir} | grep unpack | wc -l");
+    assert_eq!(w.sh(sid, &left).await, "0");
+    sftp_ops::remove(m, sid, dir, &GO).await.unwrap();
 }
 
 /// The connection dies again and again; the files arrive all the same.

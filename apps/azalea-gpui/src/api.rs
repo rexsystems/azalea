@@ -1103,8 +1103,27 @@ pub async fn fm_pack_apart(
         .await
         .map_err(|e| e.to_string())
 }
-pub async fn fm_extract(app: &AppHandle, sid: String, archive: String) -> R<()> {
-    fm::extract(&mgr(app), &sid, &archive)
+/// Unpacks into a folder of its own; what is already there stays as it is.
+pub async fn fm_unpack(app: &AppHandle, sid: String, archive: String) -> R<fm::Unpacked> {
+    fm::unpack(&mgr(app), &sid, &archive)
+        .await
+        .map_err(|e| e.to_string())
+}
+/// Brings the unpacked things to their place, some under another name.
+pub async fn fm_put_unpacked(
+    app: &AppHandle,
+    sid: String,
+    folder: String,
+    dir: String,
+    renames: Vec<(String, String)>,
+    conflict: Conflict,
+) -> R<()> {
+    fm::put_unpacked(&mgr(app), &sid, &folder, &dir, &renames, conflict)
+        .await
+        .map_err(|e| e.to_string())
+}
+pub async fn fm_drop_unpacked(app: &AppHandle, sid: String, folder: String) -> R<()> {
+    fm::drop_unpacked(&mgr(app), &sid, &folder)
         .await
         .map_err(|e| e.to_string())
 }

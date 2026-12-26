@@ -33,13 +33,14 @@ impl Clash {
     }
 }
 
-type Then = Box<dyn FnOnce(&mut AppState, Choice, &mut Context<AppState>)>;
+/// None: cancelled.
+type Then = Box<dyn FnOnce(&mut AppState, Option<Choice>, &mut Context<AppState>)>;
 
 pub struct Asking {
     pub clashes: Vec<Clash>,
     /// Where they are going, for people.
     pub place: String,
-    then: Option<Then>,
+    then: Then,
 }
 
 impl Asking {
@@ -96,23 +97,20 @@ impl AppState {
         &mut self,
         clashes: Vec<Clash>,
         place: String,
-        then: impl FnOnce(&mut AppState, Choice, &mut Context<AppState>) + 'static,
+        then: impl FnOnce(&mut AppState, Option<Choice>, &mut Context<AppState>) + 'static,
         cx: &mut Context<Self>,
     ) {
         self.fm_mut().asking = Some(Asking {
             clashes,
             place,
-            then: Some(Box::new(then)),
+            then: Box::new(then),
         });
         cx.notify();
     }
 
-    fn fm_answer(&mut self, choice: Option<Choice>, cx: &mut Context<Self>) {
-        let Some(mut asking) = self.fm_mut().asking.take() else {
-            return;
-        };
-        if let (Some(choice), Some(then)) = (choice, asking.then.take()) {
-            then(self, choice, cx);
+    pub(super) fn fm_answer(&mut self, choice: Option<Choice>, cx: &mut Context<Self>) {
+        if let Some(asking) = self.fm_mut().asking.take() {
+            (asking.then)(self, choice, cx);
         }
         cx.notify();
     }
@@ -215,7 +213,9 @@ impl AppState {
             };
             button.on_click(cx.listener(move |this, _, _, cx| this.fm_answer(Some(choice), cx)))
         });
-        let panel = crate::ui::overlay::dialog_panel(35., cx)
+        // Wide enough for the buttons to stay on one line.
+        let width = if choices.len() > 3 { 40. } else { 35. };
+        let panel = crate::ui::overlay::dialog_panel(width, cx)
             .child(
                 div()
                     .text_base_tw()

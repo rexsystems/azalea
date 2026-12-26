@@ -14,7 +14,6 @@ use gpui_component::input::InputState;
 use crate::app::AppState;
 use crate::components::context_menu::{item, MenuSection};
 use crate::components::host_status::{host_avatar, host_color, host_color_edge, host_tags_text};
-use crate::pages::NavPage;
 use crate::prefs;
 use crate::theme::{home_action_primary, ActiveAz};
 use crate::ui::button;
@@ -2176,6 +2175,3 @@ pub fn render_select_group(state: &mut AppState, cx: &mut Context<AppState>) -> 
         panel,
     ))
 }
-
-#[allow(dead_code)]
-fn _nav(_: NavPage) {}

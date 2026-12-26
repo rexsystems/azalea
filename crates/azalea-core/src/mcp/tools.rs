@@ -5,7 +5,6 @@ use std::time::Duration;
 use crate::host::dialog::{MessageDialogButtons, MessageDialogKind};
 use crate::host::AppHandle;
 use russh::{ChannelMsg, Disconnect};
-use russh_sftp::client::SftpSession;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
@@ -1091,9 +1090,7 @@ async fn files(
     }
 
     let chain = connect_trusted(db, &host).await?;
-    let channel = chain.session.channel_open_session().await?;
-    channel.request_subsystem(true, "sftp").await?;
-    let sftp = SftpSession::new(channel.into_stream()).await?;
+    let sftp = crate::sessions::sftp_ops::open_channel(&chain.session).await?;
 
     let result: Result<String, ToolError> = async {
         match tool {

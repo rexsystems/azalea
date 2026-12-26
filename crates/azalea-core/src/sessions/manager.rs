@@ -2400,9 +2400,7 @@ pub async fn install_authorized_key(
     let _jumps = chain.jumps;
     let session = chain.session;
 
-    let channel = session.channel_open_session().await?;
-    channel.request_subsystem(true, "sftp").await?;
-    let sftp = SftpSession::new(channel.into_stream()).await?;
+    let sftp = super::sftp_ops::open_channel(&session).await?;
 
     let home = sftp
         .canonicalize(".")

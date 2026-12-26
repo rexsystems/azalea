@@ -305,6 +305,8 @@ impl AppState {
         }
         if self.tabs.is_empty() {
             self.viewing_terminal = false;
+            // It was about a connection that is gone.
+            self.status_message = "Ready".into();
         }
         self.drop_terminal(tab_id, cx);
         self.after_tabs_changed(cx);
@@ -721,18 +723,16 @@ impl AppState {
                 tab.had_connected = true;
             }
             self.after_tabs_changed(cx);
-            let fallback = self
-                .tabs
-                .iter()
-                .find(|t| t.id == session_id)
-                .and_then(|t| {
-                    t.logs
-                        .iter()
-                        .rev()
-                        .find(|l| l.ends_with("Using SSH instead."))
-                })
-                .cloned();
-            self.set_status(fallback.unwrap_or_else(|| "Connected".into()), cx);
+            let tab = self.tabs.iter().find(|t| t.id == session_id);
+            let fallback = tab.and_then(|t| {
+                let mut logs = t.logs.iter().rev();
+                logs.find(|l| l.ends_with("Using SSH instead.")).cloned()
+            });
+            let connected = || match tab {
+                Some(tab) => format!("Connected to {}", tab.title),
+                None => "Connected".into(),
+            };
+            self.set_status(fallback.unwrap_or_else(connected), cx);
             return;
         }
 

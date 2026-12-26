@@ -39,6 +39,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 ### Fixed
 
 - Connecting works the first time in cases where it failed now and then: names with both an IPv6 and an IPv4 address, busy servers that hang up at first, servers that allow few sign-in tries, agents with many keys (the one that worked is tried first), and servers with several host keys.
+- A double click on a host connects. Its second half used to cancel the question about the server's key or your password that was already there.
 - A connection lost during sign-in was shown as a wrong password. A locked system keychain was taken for "no password saved", and a backup or sync made at that moment left the passwords out.
 - Closing or retrying a tab that was still connecting left the old attempt running, and its late failure could end the new one.
 - One stuck server no longer holds up typing in the other terminals, and big pastes no longer hang.
@@ -47,6 +48,9 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - A changed host address or user is used on the next reconnect.
 - When the server signs you in but gives no shell, the tab says so instead of closing. Its files still open.
 - Saving a shorter text over a longer one in Files left the end of the old text in the file.
+- Unpacking an archive in Files asks before it replaces what is there. It used to write over it.
+- Files opens on servers whose sshd isn't set up for SFTP, and says at once when there is none.
+- With many tabs open their names stay readable, and the one you go to comes into view.
 - Questions like "Delete it?" take Escape and Enter. Keys used to reach the list behind them.
 
 ## 0.4.0

@@ -474,6 +474,10 @@ impl AppState {
                 TabStatus::Disconnected => t.text_muted,
             };
             let filled = is_active || in_split;
+            // The name needs the room more than the button, which comes with
+            // the pointer then.
+            let crowded = inline && tabs.len() > 4;
+            let tuck_close = crowded && !is_active;
             let radius = crate::ui::rpx(0.4375);
             let id = tab.id.clone();
             let close_id = tab.id.clone();
@@ -525,7 +529,8 @@ impl AppState {
                 .on_mouse_down(gpui::MouseButton::Left, crate::app::shell::keep_click)
                 .map(|d| {
                     if inline {
-                        d.min_w(crate::ui::r(6.5)).flex_shrink_1()
+                        let least = if is_active { 9. } else { 7. };
+                        d.min_w(crate::ui::r(least)).flex_shrink_1()
                     } else {
                         d.flex_none()
                     }
@@ -554,6 +559,9 @@ impl AppState {
                         .pl_3()
                         .pr_1p5()
                         .map(|d| if inline { d.py_1() } else { d.py_2() })
+                        .when(crowded, |d| {
+                            d.tooltip(crate::ui::tooltip::text(tab.title.clone()))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| this.select_tab(&id, cx)))
                         .child(if local {
                             div()
@@ -610,11 +618,16 @@ impl AppState {
                 .child(
                     div()
                         .id(ElementId::Name(format!("tab-close-{}", tab.id).into()))
-                        .mr_1p5()
                         .flex_none()
                         .rounded_sm_tw()
                         .p_0p5()
-                        .opacity(0.5)
+                        .map(|d| {
+                            if tuck_close {
+                                d.absolute().right_1().bg(t.bg_card_hover).opacity(0.)
+                            } else {
+                                d.mr_1p5().opacity(0.5)
+                            }
+                        })
                         .group_hover(group, |s| s.opacity(0.8))
                         .text_color(t.text_muted)
                         .hover(move |s| s.bg(t.bg_card_hover))
@@ -626,6 +639,13 @@ impl AppState {
                         .child(icon(IconName::X).size(14.)),
                 );
             items.push(el.into_any_element());
+        }
+        // With more tabs than room, the one you went to comes into view.
+        if active_id.is_some() && active_id != self.tab_scrolled_to {
+            if let Some(at) = tabs.iter().position(|t| Some(&t.id) == active_id.as_ref()) {
+                self.tab_scroll.scroll_to_item(at);
+            }
+            self.tab_scrolled_to = active_id.clone();
         }
         // In rems: what the nav and window buttons (or the sidebar) take, then
         // a readable width for up to four tabs.
@@ -650,6 +670,7 @@ impl AppState {
                         .items_center()
                         .gap_1()
                         .overflow_x_scroll()
+                        .track_scroll(&self.tab_scroll)
                         .children(items),
                 )
                 .child(
@@ -677,6 +698,7 @@ impl AppState {
                 .items_center()
                 .gap_1p5()
                 .overflow_x_scroll()
+                .track_scroll(&self.tab_scroll)
                 .border_b_1()
                 .px_2p5()
                 .py_2()

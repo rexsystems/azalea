@@ -28,6 +28,23 @@ pub(super) enum LookKind {
 impl AppState {
     /// Space, F3, or the eye.
     pub(super) fn fm_look(&mut self, side: Side, entry: Entry, cx: &mut Context<Self>) {
+        self.fm_look_after(Duration::ZERO, side, entry, cx);
+    }
+
+    /// Goes along with the selection while it is open.
+    pub(super) fn fm_look_follows(&mut self, side: Side, cx: &mut Context<Self>) {
+        let Some(look) = &self.fm().look else {
+            return;
+        };
+        let pane = self.fm_pane(side);
+        let at = |entry: &Entry| look.loc == pane.loc && look.path == pane.join(&entry.name);
+        if let Some(entry) = self.fm_current(side).filter(|entry| !at(entry)) {
+            // Not every file that is only passed on the way.
+            self.fm_look_after(Duration::from_millis(150), side, entry, cx);
+        }
+    }
+
+    fn fm_look_after(&mut self, wait: Duration, side: Side, entry: Entry, cx: &mut Context<Self>) {
         if entry.is_dir {
             return;
         }
@@ -52,6 +69,16 @@ impl AppState {
         let max = if picture.is_some() { PICTURE } else { TEXT };
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
+                let here = this.update(cx, |this, _| {
+                    let look = this.pages.files.as_ref().and_then(|f| f.look.as_ref());
+                    look.is_some_and(|look| look.path == path)
+                });
+                if !here.unwrap_or(false) {
+                    return;
+                }
+            }
             let from = path.clone();
             let bytes: Result<Vec<u8>, String> = match loc {
                 Loc::Remote(sid) => {
@@ -221,20 +248,21 @@ impl AppState {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let side = this.fm().active;
                                         this.fm_mut().look = None;
-                                        this.fm_extract(side, cx)
+                                        this.fm_unpack(side, cx)
                                     })),
                             )
                         })
                         .when(!text, |d| {
-                            d.child(
-                                button("fm-look-open")
-                                    .secondary()
-                                    .bar()
-                                    .label("Open in my app")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_with(loc.clone(), path.clone(), entry.size, cx)
-                                    })),
-                            )
+                            d.child(self.fm_icon_btn(
+                                "fm-look-open",
+                                IconName::ExternalLink,
+                                "Open in my app",
+                                true,
+                                cx,
+                                move |this, _, _, cx| {
+                                    this.open_with(loc.clone(), path.clone(), entry.size, cx)
+                                },
+                            ))
                         })
                         .child(self.fm_icon_btn(
                             "fm-look-close",

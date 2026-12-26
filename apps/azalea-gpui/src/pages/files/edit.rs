@@ -1,7 +1,8 @@
 //! Changes in place: delete and bring back, new, rename, archives.
 
-use super::conflicts::count;
+use super::conflicts::{count, Choice, Clash};
 use super::*;
+use crate::clipboard::unique_name;
 
 /// Moves files of this computer to its trash. Returns those that couldn't go.
 fn trash_local(paths: Vec<String>) -> Vec<String> {
@@ -297,15 +298,29 @@ impl AppState {
             return;
         }
         let dir = pane.path.clone();
-        let default = match names.as_slice() {
-            [one] => format!("{one}.tar.gz"),
-            _ => "archive.tar.gz".into(),
+        let stem = match names.as_slice() {
+            [one] => one.clone(),
+            _ => "archive".into(),
         };
+        // An archive that is there already keeps its name.
+        let there: BTreeSet<String> = pane.entries.iter().map(|e| e.name.clone()).collect();
+        let default = (1..)
+            .map(|n| match n {
+                1 => format!("{stem}.tar.gz"),
+                n => format!("{stem}-{n}.tar.gz"),
+            })
+            .find(|name| !there.contains(name))
+            .expect("a free name");
         self.prompt(
             PendingPrompt::new("Pack into one file", move |archive, this, _, cx| {
                 let archive = archive.trim().to_string();
                 if archive.is_empty() {
                     return;
+                }
+                if there.contains(&archive) {
+                    let why =
+                        format!("“{archive}” is already there. Give the new one another name");
+                    return this.fm_say(why, cx);
                 }
                 this.fm_say(format!("Packing {archive} on the server…"), cx);
                 let core = bridge::core(cx);
@@ -339,7 +354,9 @@ impl AppState {
         );
     }
 
-    pub(super) fn fm_extract(&mut self, side: Side, cx: &mut Context<Self>) {
+    /// Unpacks an archive where it is on the server. Nothing there is
+    /// replaced without asking.
+    pub(super) fn fm_unpack(&mut self, side: Side, cx: &mut Context<Self>) {
         let pane = self.fm_pane(side);
         let Loc::Remote(sid) = pane.loc.clone() else {
             return;
@@ -347,14 +364,110 @@ impl AppState {
         let Some(entry) = pane.targets().into_iter().find(|e| is_archive(&e.name)) else {
             return;
         };
-        let (dir, path, loc) = (pane.path.clone(), pane.join(&entry.name), pane.loc.clone());
+        let (path, loc) = (pane.join(&entry.name), pane.loc.clone());
+        let Some(dir) = loc.parent(&path) else {
+            return;
+        };
         let core = bridge::core(cx);
         self.fm_say(format!("Unpacking {} on the server…", entry.name), cx);
         cx.spawn(async move |this, cx| {
-            let done = bridge::run(async move { api::fm_extract(&core, sid, path).await }).await;
+            let (sid, to) = (sid.clone(), dir.clone());
+            let done = bridge::run(async move {
+                let unpacked = api::fm_unpack(&core, sid.clone(), path).await?;
+                let there = api::fm_list(&core, sid, Some(to)).await;
+                let (_, there) = there.map_err(|e| e.message)?;
+                Ok::<_, String>((unpacked, there))
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                let (unpacked, there) = match done {
+                    Ok(done) => done,
+                    Err(e) => return this.fm_say(format!("Unpacking failed: {e}"), cx),
+                };
+                let there: HashMap<String, Entry> = there
+                    .into_iter()
+                    .map(|e| (e.name.clone(), Entry::from(e)))
+                    .collect();
+                let new: Vec<Entry> = unpacked.entries.into_iter().map(Entry::from).collect();
+                let clashes: Vec<Clash> = new
+                    .iter()
+                    .filter_map(|new| {
+                        Some(Clash {
+                            old: there.get(&new.name)?.clone(),
+                            new: new.clone(),
+                        })
+                    })
+                    .collect();
+                let (name, folder) = (entry.name, unpacked.folder);
+                if clashes.is_empty() {
+                    let how = Some((Vec::new(), Conflict::Overwrite));
+                    return this.fm_put_unpacked(name, loc, folder, dir, how, cx);
+                }
+                let place = format!("{} on {}", dir, this.fm_loc_label(&loc));
+                let clashing: Vec<String> = clashes.iter().map(|c| c.new.name.clone()).collect();
+                this.fm_ask(
+                    clashes,
+                    place,
+                    move |this, choice, cx| {
+                        let mut taken: BTreeSet<String> = there.into_keys().collect();
+                        taken.extend(new.into_iter().map(|e| e.name));
+                        let mut both = || {
+                            let names = clashing.iter().map(|name| {
+                                let new = unique_name(name, |n| taken.contains(n));
+                                taken.insert(new.clone());
+                                (name.clone(), new)
+                            });
+                            names.collect()
+                        };
+                        let how = choice.map(|choice| match choice {
+                            Choice::KeepBoth => (both(), Conflict::Overwrite),
+                            Choice::OnlyNewer => (Vec::new(), Conflict::Newer),
+                            Choice::Skip => (Vec::new(), Conflict::Skip),
+                            Choice::Replace | Choice::Continue => (Vec::new(), Conflict::Overwrite),
+                        });
+                        this.fm_put_unpacked(name, loc, folder, dir, how, cx);
+                    },
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// Brings what was unpacked into `folder` to its place in `dir`, or
+    /// forgets it. `how`: the names that change, and what gives way.
+    fn fm_put_unpacked(
+        &mut self,
+        name: String,
+        loc: Loc,
+        folder: String,
+        dir: String,
+        how: Option<(Vec<(String, String)>, Conflict)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Loc::Remote(sid) = loc.clone() else {
+            return;
+        };
+        let core = bridge::core(cx);
+        cx.spawn(async move |this, cx| {
+            let (to, wanted) = (dir.clone(), how.is_some());
+            let done = bridge::run(async move {
+                match how {
+                    Some((renames, conflict)) => {
+                        let from = folder.clone();
+                        let (at, core) = (sid.clone(), core.clone());
+                        let put = api::fm_put_unpacked(&core, at, from, to, renames, conflict);
+                        put.await
+                            .map_err(|e| format!("{e}. What was unpacked is in {folder}"))
+                    }
+                    None => api::fm_drop_unpacked(&core, sid, folder).await,
+                }
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 match done {
-                    Ok(()) => this.fm_say(format!("Unpacked {}", entry.name), cx),
+                    Ok(()) if wanted => this.fm_say(format!("Unpacked {name}"), cx),
+                    Ok(()) => this.fm_say(format!("Didn't unpack {name}"), cx),
                     Err(e) => this.fm_say(format!("Unpacking failed: {e}"), cx),
                 }
                 this.fm_refresh_where(&loc, &dir, cx);

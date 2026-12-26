@@ -688,7 +688,8 @@ impl AppState {
                 this.set_status("That isn't a player's name", cx);
             }
         });
-        self.prompt(ask.placeholder("Name in the game"), cx);
+        let ask = ask.placeholder("Name in the game").confirm_label("Add");
+        self.prompt(ask, cx);
     }
 
     fn minecraft_back_up(&mut self, sid: String, what: WhatToPack, cx: &mut Context<Self>) {
@@ -744,7 +745,7 @@ impl AppState {
                 let given_up = matches!(game.doing, Some(Doing::Packing(_, None)));
                 game.doing = None;
                 match done {
-                    _ if given_up => this.set_status("The backup was given up", cx),
+                    _ if given_up => this.set_status("Backup cancelled", cx),
                     Ok(GameDone::Yes) => this.set_status("The backup is made", cx),
                     Ok(GameDone::NeedsRoot) => {
                         let s = sid.clone();

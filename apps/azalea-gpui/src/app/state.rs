@@ -266,6 +266,9 @@ pub struct AppState {
     pub ai_panel_session_id: Option<String>,
     pub server_panel: crate::components::server_panel::ServerPanel,
     pub tour: crate::components::tour::TourUi,
+    /// Where the tab bar is scrolled to, and the tab it last went to.
+    pub tab_scroll: gpui::ScrollHandle,
+    pub tab_scrolled_to: Option<String>,
     pub forwards_open: bool,
     pub forward_statuses: HashMap<String, HashMap<String, PortForwardStatus>>,
     /// Server keys the user has to look at, one dialog at a time.
@@ -368,6 +371,8 @@ impl AppState {
             ai_panel_session_id: None,
             server_panel: Default::default(),
             tour: Default::default(),
+            tab_scroll: Default::default(),
+            tab_scrolled_to: None,
             forwards_open: false,
             forward_statuses: HashMap::new(),
             key_mismatches: Vec::new(),
@@ -668,6 +673,11 @@ impl Render for AppState {
             crate::app::shell::render_shell(self, main, window, cx)
         };
         let overlays = crate::app::dialogs::render_dialogs(self, window, cx);
+        let connecting = self.viewing_terminal
+            && self
+                .active_tab()
+                .is_some_and(|tab| tab.status != TabStatus::Connected);
+        crate::app::double_click::shows(overlays.len(), connecting);
         let menu = self.render_context_menu(window, cx);
         let tour = self.render_tour(window, cx);
         div()
@@ -707,6 +717,7 @@ impl Render for AppState {
             .font_family("Inter")
             .text_color(t.text)
             .bg(t.bg_base)
+            .child(crate::app::double_click::guard())
             .child(shell)
             .children(self.render_update_toast(cx))
             .children(overlays)

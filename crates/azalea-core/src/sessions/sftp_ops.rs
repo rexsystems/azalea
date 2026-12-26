@@ -82,13 +82,42 @@ pub fn parent(path: &str) -> String {
     }
 }
 
-/// Starts SFTP on a signed-in connection.
-pub(super) async fn open_channel(
-    session: &client::Handle<SshClientHandler>,
+/// Starts SFTP on a signed-in connection. Where sshd isn't set up for it, the
+/// program may be there all the same, and is started like any other.
+pub(crate) async fn open_channel<H: client::Handler>(
+    session: &client::Handle<H>,
 ) -> anyhow::Result<SftpSession> {
-    let channel = session.channel_open_session().await?;
+    let mut channel = session.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
+    if agreed(&mut channel).await {
+        return start_sftp(channel).await;
+    }
+    let mut channel = session.channel_open_session().await?;
+    let run = format!("sh -c {}", sh_quote(&files::run_sftp_server()));
+    channel.exec(true, run).await?;
+    anyhow::ensure!(agreed(&mut channel).await, NO_SFTP);
     start_sftp(channel).await
+}
+
+const NO_SFTP: &str =
+    "This server has no SFTP, which Files needs. On Linux it comes with the package openssh-sftp-server.";
+
+/// Whether the server does what was just asked for on this channel. It says
+/// so before anything else; one that never does is believed to agree.
+async fn agreed(channel: &mut russh::Channel<client::Msg>) -> bool {
+    let answer = async {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => return true,
+                Some(ChannelMsg::Failure | ChannelMsg::Close | ChannelMsg::Eof) | None => {
+                    return false
+                }
+                Some(_) => {}
+            }
+        }
+    };
+    let patience = std::time::Duration::from_secs(15);
+    tokio::time::timeout(patience, answer).await.unwrap_or(true)
 }
 
 pub(super) async fn start_sftp(
@@ -106,9 +135,7 @@ pub(super) async fn start_sftp(
         .await
         .map_err(|err| match err {
             SftpError::Status(_) => err.into(),
-            _ => anyhow::anyhow!(
-                "This server has no SFTP. Its sshd_config needs a \"Subsystem sftp\" line."
-            ),
+            _ => anyhow::anyhow!(NO_SFTP),
         })
 }
 
@@ -578,6 +605,12 @@ pub async fn chown(
         Err(err) if err.to_string().contains("not permitted") => {
             anyhow::bail!("{DENIED}: only root can give files to somebody else")
         }
+        // GNU says "invalid user", busybox and the BSDs "unknown user".
+        Err(err)
+            if err.to_string().contains("invalid ") || err.to_string().contains("unknown ") =>
+        {
+            anyhow::bail!("This server has no user or group called that: {owner}")
+        }
         Err(err) => Err(err),
     }
 }
@@ -987,7 +1020,12 @@ pub async fn compress(
     let to = sh_quote(archive);
     let cmd = if archive.ends_with(".zip") {
         let items = quoted(names);
-        format!("cd {} && zip -qr {to} -- {items}", sh_quote(dir))
+        format!(
+            "cd {} || exit 1; if command -v zip >/dev/null; then zip -qr {to} -- {items}; \
+             elif command -v python3 >/dev/null; then python3 -m zipfile -c {to} {items}; \
+             else echo 'This server has no zip. A name ending in .tar.gz works' >&2; false; fi",
+            sh_quote(dir)
+        )
     } else {
         tar_into(&to, dir, names)
     };
@@ -1034,32 +1072,131 @@ fn tar_into(to: &str, dir: &str, names: &[String]) -> String {
     )
 }
 
-/// Unpacks an archive next to itself on the server.
-pub async fn extract(
+/// The command that unpacks `archive`, a shell word, into the current folder.
+fn unpacker(archive: &str) -> Option<String> {
+    let from = sh_quote(archive);
+    let lower = archive.to_lowercase();
+    let is = |ends: &[&str]| ends.iter().any(|end| lower.ends_with(end));
+    Some(if is(&[".zip"]) {
+        // unzip answers 1 when it only had a remark. Small servers often have
+        // Python and no unzip.
+        format!(
+            "if command -v unzip >/dev/null; then unzip -q {from}; [ $? -le 1 ]; \
+             elif command -v bsdtar >/dev/null; then bsdtar -xf {from}; \
+             elif command -v python3 >/dev/null; then python3 -m zipfile -e {from} .; \
+             else echo 'This server has no unzip. Install it there first' >&2; false; fi"
+        )
+    } else if is(&[".tar.gz", ".tgz"]) {
+        format!("tar -xzf {from}")
+    } else if is(&[".tar.xz", ".txz"]) {
+        format!("tar -xJf {from}")
+    } else if is(&[".tar.bz2", ".tbz2"]) {
+        format!("tar -xjf {from}")
+    } else if is(&[".tar.zst"]) {
+        format!("tar --zstd -xf {from}")
+    } else if is(&[".tar"]) {
+        format!("tar -xf {from}")
+    } else if is(&[".gz"]) {
+        let name = archive.rsplit('/').next().unwrap_or(archive);
+        format!("gzip -dc {from} > {}", sh_quote(&name[..name.len() - 3]))
+    } else {
+        return None;
+    })
+}
+
+/// What was in an archive, in a folder of its own for now.
+#[derive(Debug, Clone)]
+pub struct Unpacked {
+    pub folder: String,
+    pub entries: Vec<RemoteEntry>,
+}
+
+/// How the folders begin that [`unpack`] makes.
+const APART: &str = ".azalea-unpack-";
+
+/// Unpacks an archive into a new folder beside it, so that nothing already
+/// there is touched. [`put_unpacked`] brings the things to their place.
+pub async fn unpack(
     manager: &SharedSshSessionManager,
     sid: &str,
     archive: &str,
-) -> anyhow::Result<()> {
-    let dir = parent(archive);
-    let lower = archive.to_lowercase();
-    let tool = if lower.ends_with(".zip") {
-        format!("unzip -oq {}", sh_quote(archive))
-    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        format!("tar -xzf {}", sh_quote(archive))
-    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
-        format!("tar -xJf {}", sh_quote(archive))
-    } else if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") {
-        format!("tar -xjf {}", sh_quote(archive))
-    } else if lower.ends_with(".tar.zst") {
-        format!("tar --zstd -xf {}", sh_quote(archive))
-    } else if lower.ends_with(".tar") {
-        format!("tar -xf {}", sh_quote(archive))
-    } else if lower.ends_with(".gz") {
-        format!("gunzip -k {}", sh_quote(archive))
-    } else {
+) -> anyhow::Result<Unpacked> {
+    let Some(tool) = unpacker(archive) else {
         anyhow::bail!("Not an archive Azalea knows how to unpack");
     };
-    exec_ok(manager, sid, &format!("cd {} && {tool}", sh_quote(&dir))).await?;
+    // What a dropped connection left behind goes after a day.
+    let command = format!(
+        "cd {dir} || exit 1; \
+         find . -maxdepth 1 -name '{APART}*' -mmin +1440 -exec rm -rf {{}} + 2>/dev/null; \
+         f=$(mktemp -d ./{APART}XXXXXXXX) && cd \"$f\" || exit 1; \
+         if ({tool}); then pwd; else cd ..; rm -rf \"$f\"; exit 1; fi",
+        dir = sh_quote(&parent(archive)),
+    );
+    let (status, out, err) = exec(manager, sid, &command).await?;
+    if status != 0 {
+        // The last line of tar only says that it gave up.
+        let why = err.lines().map(str::trim).find(|line| !line.is_empty());
+        anyhow::bail!("{}", why.unwrap_or("the archive can't be read"));
+    }
+    let folder = out.trim().to_string();
+    let (_, entries) = list(manager, sid, Some(folder.clone())).await?;
+    Ok(Unpacked { folder, entries })
+}
+
+/// Moves what [`unpack`] left in `folder` into `dir`, and removes the folder.
+/// `renames` get another name on the way. Folders that are already there are
+/// added to; `conflict` says what happens to files that are.
+pub async fn put_unpacked(
+    manager: &SharedSshSessionManager,
+    sid: &str,
+    folder: &str,
+    dir: &str,
+    renames: &[(String, String)],
+    conflict: Conflict,
+) -> anyhow::Result<()> {
+    let renames: String = renames
+        .iter()
+        .map(|(from, to)| format!("mv -- {} {} || exit 1; ", sh_quote(from), sh_quote(to)))
+        .collect();
+    let cp = match conflict {
+        Conflict::Newer => "cp -au",
+        Conflict::Skip => "cp -an",
+        // -f: also over a program that is running.
+        Conflict::Overwrite | Conflict::Resume => "cp -af",
+    };
+    // Some versions of cp count what they left alone as a failure.
+    let command = format!(
+        "cd {folder} || exit 1; to={dir}; {renames}\
+         for f in * .[!.]* ..?*; do \
+           [ -e \"$f\" ] || [ -L \"$f\" ] || continue; \
+           if [ ! -e \"$to/$f\" ] && [ ! -L \"$to/$f\" ]; then \
+             mv -- \"$f\" \"$to/\" || exit 1; continue; fi; \
+           if [ -d \"$f\" ] && [ ! -L \"$f\" ] && [ -d \"$to/$f\" ]; \
+           then said=$({cp} -- \"$f/.\" \"$to/$f/\" 2>&1); \
+           elif [ -d \"$to/$f\" ]; then \
+             printf '%s is a folder there and a file in the archive\\n' \"$f\" >&2; exit 1; \
+           else said=$({cp} -- \"$f\" \"$to/$f\" 2>&1); fi || \
+             case $said in *'not replacing'*) ;; *) printf '%s\\n' \"$said\" >&2; exit 1;; esac; \
+         done; cd / && rm -rf {folder}",
+        folder = sh_quote(folder),
+        dir = sh_quote(dir),
+    );
+    exec_ok(manager, sid, &command).await?;
+    Ok(())
+}
+
+/// Forgets what [`unpack`] left in `folder`.
+pub async fn drop_unpacked(
+    manager: &SharedSshSessionManager,
+    sid: &str,
+    folder: &str,
+) -> anyhow::Result<()> {
+    let ours = folder
+        .rsplit('/')
+        .next()
+        .is_some_and(|n| n.starts_with(APART));
+    anyhow::ensure!(ours, "not a folder of an archive");
+    exec_ok(manager, sid, &format!("rm -rf {}", sh_quote(folder))).await?;
     Ok(())
 }
 
