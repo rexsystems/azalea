@@ -118,6 +118,8 @@ pub struct AgentChat {
     stopping: bool,
     /// How the last answer went, for the usage tooltip.
     last_turn: Option<String>,
+    /// The model that answers, as the program reports it.
+    using: Option<String>,
 }
 
 fn model_key(kind: AgentKind) -> String {
@@ -264,6 +266,20 @@ fn model_label(model: &ModelInfo) -> String {
     }
 }
 
+/// A model in the menu with the version it stands for: "Opus 5.6", or
+/// "Default · Opus 5.6".
+fn menu_label(model: &ModelInfo) -> String {
+    let Some(resolved) = model.resolved.as_deref() else {
+        return model.name.clone();
+    };
+    let named = agent_chat::model_name(resolved);
+    if model.id == "default" {
+        format!("Default · {named}")
+    } else {
+        named
+    }
+}
+
 /// `+3 −1` for a change shown as `-`/`+` lines.
 fn change_count(body: &str) -> Option<(usize, usize)> {
     let (mut added, mut removed) = (0, 0);
@@ -316,6 +332,7 @@ impl AgentChat {
             keys: None,
             stopping: false,
             last_turn: None,
+            using: None,
         }
     }
 
@@ -496,6 +513,7 @@ impl AgentChat {
             }
             ChatEvent::Commands(list) => self.commands = list,
             ChatEvent::Mode(mode) => self.mode = mode,
+            ChatEvent::Using(model) => self.using = Some(model),
             ChatEvent::Effort(effort) => {
                 if self.effort.is_none() {
                     self.effort = Some(effort);
@@ -589,6 +607,7 @@ impl AgentChat {
                     | ChatEvent::Usage(_)
                     | ChatEvent::Mode(_)
                     | ChatEvent::Effort(_)
+                    | ChatEvent::Using(_)
             ),
         );
         self.show(event);
@@ -789,6 +808,11 @@ impl AgentChat {
 
     fn choose_model(&mut self, model: String, cx: &mut Context<Self>) {
         kv::set(&model_key(self.kind), &model);
+        // Until the next answer says which one wrote it.
+        let resolved = self.models.iter().find(|m| m.id == model);
+        if let Some(resolved) = resolved.and_then(|m| m.resolved.clone()) {
+            self.using = Some(resolved);
+        }
         if let Some(chat) = &self.chat {
             chat.set_model(&model);
         }
@@ -821,6 +845,17 @@ impl AgentChat {
         self.choose_mode(next, cx);
     }
 
+    /// The model in use by its name and version, such as "Opus 5.6".
+    fn using_label(&self) -> Option<String> {
+        let id = self.using.as_ref()?;
+        let named = agent_chat::model_name(id);
+        if &named != id {
+            return Some(named);
+        }
+        let listed = self.models.iter().find(|m| &m.id == id);
+        Some(listed.map_or_else(|| id.clone(), |m| m.name.clone()))
+    }
+
     fn current_model(&self) -> Option<&ModelInfo> {
         let model = self.model.as_ref()?;
         self.models.iter().find(|m| &m.id == model)
@@ -847,7 +882,7 @@ impl AgentChat {
                 let (this, model) = (this.clone(), m.id.clone());
                 MenuItem {
                     id: format!("model-{}", m.id).into(),
-                    label: m.name.clone().into(),
+                    label: menu_label(m).into(),
                     icon: (self.model.as_ref() == Some(&m.id)).then_some(IconName::Tick),
                     danger: false,
                     disabled: false,
@@ -1968,8 +2003,8 @@ impl AgentChat {
         let t = cx.az().clone();
         let ready = (!typed.trim().is_empty() || !self.attached.is_empty()) && self.chat.is_some();
         let model = self
-            .current_model()
-            .map(model_label)
+            .using_label()
+            .or_else(|| self.current_model().map(model_label))
             .or_else(|| self.model.clone());
         let takes_effort = self.current_model().is_some_and(|m| !m.efforts.is_empty());
         let effort = self
@@ -2096,6 +2131,19 @@ impl AgentChat {
             tip.push_str(". /compact makes room.");
             tip
         });
+        // The model's full id first, then how the conversation goes.
+        let chip_tip = [
+            self.using.clone(),
+            Some(
+                usage_tip
+                    .clone()
+                    .unwrap_or_else(|| "Model, effort and mode".into()),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
         // Only once it starts to matter.
         let usage = usage.filter(|u| u.percent >= 50);
         // The mode shows only when it isn't the usual one.
@@ -2205,11 +2253,7 @@ impl AgentChat {
                                     .when(!settings.is_empty(), |d| {
                                         d.child(
                                             chip("agent-model")
-                                                .tooltip(crate::ui::tooltip::text(
-                                                    usage_tip.clone().unwrap_or_else(|| {
-                                                        "Model, effort and mode".into()
-                                                    }),
-                                                ))
+                                                .tooltip(crate::ui::tooltip::text(chip_tip))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.model_menu(window, cx)
                                                 }))

@@ -27,6 +27,42 @@ pub struct ModelInfo {
     /// From least to most. Empty when the model has no such setting.
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
+    /// The model an alias such as `default` or `opus` stands for now, such
+    /// as `claude-opus-5-6`.
+    pub resolved: Option<String>,
+}
+
+/// `claude-opus-5-6` → `Opus 5.6`, `claude-sonnet-4-5-20250929` → `Sonnet
+/// 4.5`. Anything else stays as it is.
+pub fn model_name(id: &str) -> String {
+    let base = id.split('[').next().unwrap_or(id);
+    let Some(rest) = base.strip_prefix("claude-") else {
+        return id.to_string();
+    };
+    let mut parts: Vec<&str> = rest.split('-').collect();
+    // A date at the end.
+    if parts
+        .last()
+        .is_some_and(|p| p.len() == 8 && p.chars().all(|c| c.is_ascii_digit()))
+    {
+        parts.pop();
+    }
+    let Some((family, version)) = parts.split_first() else {
+        return id.to_string();
+    };
+    if family.is_empty()
+        || version
+            .iter()
+            .any(|v| !v.chars().all(|c| c.is_ascii_digit()))
+    {
+        return id.to_string();
+    }
+    let mut name = family[..1].to_uppercase() + &family[1..];
+    if !version.is_empty() {
+        name.push(' ');
+        name.push_str(&version.join("."));
+    }
+    name
 }
 
 /// A slash command the agent takes, as `/name`.
@@ -105,6 +141,8 @@ pub enum ChatEvent {
     Mode(String),
     /// The effort level in force when none was picked.
     Effort(String),
+    /// The model that answers, as the program names it: `claude-opus-5-6`.
+    Using(String),
     /// What it thinks before it answers, where the model shows that.
     /// `fresh` starts a new block.
     Thinking {
@@ -596,6 +634,10 @@ fn claude_models(list: &Value) -> Vec<ModelInfo> {
                 strings(&m["supportedEffortLevels"])
             },
             default_effort: None,
+            resolved: m["resolvedModel"]
+                .as_str()
+                .filter(|r| !r.is_empty())
+                .map(Into::into),
         })
         .collect()
 }
@@ -685,6 +727,13 @@ struct Claude {
     pending: HashMap<String, Pending>,
     /// The cost of the session, kept until the size comes with it.
     cost: Option<f64>,
+    /// The model last said to answer.
+    using: Option<String>,
+}
+
+/// A model's id, not a placeholder such as `<synthetic>` for its own notes.
+fn real_model(model: &str) -> bool {
+    !model.is_empty() && !model.starts_with('<')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -777,6 +826,9 @@ impl Claude {
                 if let Some(effort) = body["applied"]["effort"].as_str() {
                     out.push(Out::Event(ChatEvent::Effort(effort.into())));
                 }
+                if let Some(model) = body["applied"]["model"].as_str().filter(|m| real_model(m)) {
+                    out.push(Out::Event(ChatEvent::Using(model.into())));
+                }
             }
             // The mode stays as it was: say so, so the switch goes back.
             Pending::Mode if failed => {
@@ -843,6 +895,12 @@ impl Claude {
         }
         let id = text_of(&message["message"], "id");
         let streamed = self.streamed.contains(id);
+        // Who wrote this answer: the model in use, also after a switch.
+        let model = text_of(&message["message"], "model");
+        if real_model(model) && self.using.as_deref() != Some(model) {
+            self.using = Some(model.into());
+            out.push(Out::Event(ChatEvent::Using(model.into())));
+        }
         for part in message["message"]["content"]
             .as_array()
             .into_iter()
@@ -992,6 +1050,9 @@ impl Wire for Claude {
                 }
                 if let Some(mode) = message["permissionMode"].as_str() {
                     out.push(Out::Event(ChatEvent::Mode(mode.into())));
+                }
+                if let Some(model) = message["model"].as_str().filter(|m| real_model(m)) {
+                    out.push(Out::Event(ChatEvent::Using(model.into())));
                 }
             }
             "system" if message["subtype"] == "status" => {
@@ -1297,6 +1358,7 @@ impl Codex {
                                 .map(Into::into)
                                 .collect(),
                             default_effort: m["defaultReasoningEffort"].as_str().map(Into::into),
+                            resolved: None,
                         })
                         .collect(),
                 );
@@ -1308,6 +1370,9 @@ impl Codex {
                     out.push(Out::Event(ChatEvent::Started(thread.into())));
                     if self.model.is_none() {
                         self.model = result["model"].as_str().map(Into::into);
+                    }
+                    if let Some(model) = result["model"].as_str() {
+                        out.push(Out::Event(ChatEvent::Using(model.into())));
                     }
                     out.extend(self.models_event());
                     for (text, pictures) in std::mem::take(&mut self.waiting) {
@@ -1998,6 +2063,7 @@ mod tests {
                         about: String::new(),
                         efforts: vec!["low".into(), "high".into()],
                         default_effort: Some("low".into()),
+                        resolved: None,
                     }
                 ],
                 current: Some("gpt-x".into()),
@@ -2233,5 +2299,22 @@ mod tests {
     fn transcripts_are_found_by_folder() {
         let dir = claude_transcripts(std::path::Path::new("/home/a/.local/share/x y")).unwrap();
         assert!(dir.ends_with("projects/-home-a--local-share-x-y"));
+    }
+
+    #[test]
+    fn models_read_by_their_name_and_version() {
+        assert_eq!(model_name("claude-opus-5-6"), "Opus 5.6");
+        assert_eq!(model_name("claude-sonnet-4-5-20250929"), "Sonnet 4.5");
+        assert_eq!(model_name("claude-opus-5-5[1m]"), "Opus 5.5");
+        assert_eq!(model_name("gpt-5.1-codex"), "gpt-5.1-codex");
+        let mut claude = Claude::new(None);
+        let answer = json!({ "type": "assistant", "message": { "id": "m",
+            "model": "claude-fable-5-2", "content": [] } });
+        assert_eq!(
+            events(&mut claude, answer.clone()),
+            [ChatEvent::Using("claude-fable-5-2".into())]
+        );
+        // Said once.
+        assert_eq!(events(&mut claude, answer), []);
     }
 }
