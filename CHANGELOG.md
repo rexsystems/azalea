@@ -2,7 +2,7 @@
 
 What changed in each stable release. Nightly builds list their commits on the [releases page](https://github.com/rexsystems/azalea/releases).
 
-## Unreleased
+## 0.5.0
 
 ### New
 
@@ -51,7 +51,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Unpacking an archive in Files asks before it replaces what is there. It used to write over it.
 - Files opens on servers whose sshd isn't set up for SFTP, and says at once when there is none.
 - With many tabs open their names stay readable, and the one you go to comes into view.
-- Questions like "Delete it?" take Escape and Enter. Keys used to reach the list behind them.
+- Questions like "Delete it?" and the one about a new server's key take Escape and Enter. Keys used to reach what was behind them.
 
 ## 0.4.0
 
