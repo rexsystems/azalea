@@ -9,7 +9,27 @@ installed and you have not turned AI off.
 Azalea starts the `claude` or `codex` program you installed, unchanged, and shows
 the conversation as a chat: answers as they are written, each command with its
 output, and a card with **Allow**, **Don't allow** and, where the program offers
-it, **Always allow** when it asks. The model is picked under the message box.
+it, **Always allow** when it asks.
+
+### The chat
+
+| What | How |
+| --- | --- |
+| Model and effort | The button under the message box. Effort goes from low to max where the model has it; Claude starts with its own default. |
+| Mode (Claude) | **Ask first** asks before each change and command. **Edit freely** changes files without asking and still asks before commands. **Plan first** looks around and writes a plan, changing nothing. **Auto** lets Claude decide what is safe. Shift+Tab goes to the next one. Each chat starts asking first. |
+| Commands | Type `/`: Claude's own commands (`/compact`, `/review`, `/init`, `/context` …) with arrow keys, Tab or Enter. Azalea adds `/new`, `/model`, `/mode` and `/resume`. |
+| Thinking | Shown while it thinks; click it to read all of it. |
+| To-dos | Its list stays above the message box while it works. |
+| Changes | A file change shows as a diff with how many lines came and went, also in the card that asks first. |
+| Plans | A plan reads as a page, with **Start, ask before edits**, **Start, edit freely** and **Keep planning**. |
+| Pictures and files | Paste (Ctrl+V), drop or attach (**+**). Pictures go with the message, up to 5 MB each; other files are named for the agent to read from your computer. |
+| How full it is | The bar beside the model: tokens used of what the model holds, and on an API key what the session cost. `/compact` makes room. Each answer ends with how long it took and the tokens it used. |
+| Earlier conversations | The clock at the top lists Claude's conversations beside this server; one opens with what was said and goes on. |
+| Stop | Esc, or the square button. |
+
+Codex has the model, effort, thinking, its plan, pictures and how full it is.
+Its modes follow your Codex settings, and its earlier conversations are on its
+own screen (`/resume`).
 
 "…" at the top → **Show its own screen** switches to the program as it looks in a
 terminal, with everything it can do there (`/resume`, Shift+Tab and so on), and

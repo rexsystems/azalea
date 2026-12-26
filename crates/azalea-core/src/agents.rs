@@ -175,6 +175,9 @@ pub enum Mode<'a> {
     Chat {
         resume: Option<&'a str>,
         model: Option<&'a str>,
+        effort: Option<&'a str>,
+        /// Claude Code's permission mode to start in.
+        mode: Option<&'a str>,
     },
 }
 
@@ -208,20 +211,7 @@ pub(crate) fn set_up(
             kind.label()
         )
     })?;
-    // A folder per host: the agent keeps its earlier conversations by folder,
-    // and one server's don't belong with another's.
-    let agents = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("agents");
-    let folder = host_folder(
-        &agents,
-        session
-            .host_id
-            .as_deref()
-            .map(|id| (session.name.as_str(), id)),
-    );
+    let folder = agent_folder(app, &session)?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
 
     let server = app.state::<McpServer>();
@@ -231,6 +221,42 @@ pub(crate) fn set_up(
         server.close_agent(agent_id);
     }
     result
+}
+
+/// A folder per host: the agent keeps its earlier conversations by folder,
+/// and one server's don't belong with another's.
+fn agent_folder(app: &AppHandle, session: &AgentSession) -> Result<PathBuf, String> {
+    let agents = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("agents");
+    Ok(host_folder(
+        &agents,
+        session
+            .host_id
+            .as_deref()
+            .map(|id| (session.name.as_str(), id)),
+    ))
+}
+
+/// Where the agent for `session` works, which is also where it keeps its
+/// conversations.
+pub fn work_folder(app: &AppHandle, session: &AgentSession) -> Result<PathBuf, String> {
+    let folder = agent_folder(app, session)?;
+    let shim =
+        find(AgentKind::Claude).is_some_and(|cli| cli.extension().is_some_and(|e| e == "cmd"));
+    Ok(cwd_for(session, &folder, shim))
+}
+
+/// An agent for a local terminal works where that terminal is.
+fn cwd_for(session: &AgentSession, folder: &Path, shim: bool) -> PathBuf {
+    session
+        .cwd
+        .as_ref()
+        .map(PathBuf::from)
+        .filter(|dir| session.local && !shim && dir.is_dir())
+        .unwrap_or_else(|| folder.to_path_buf())
 }
 
 /// The agent is gone: its token stops working.
@@ -298,13 +324,7 @@ fn program(
     } else {
         cli.to_string_lossy().into_owned()
     };
-    // An agent for a local terminal works where that terminal is.
-    let cwd = session
-        .cwd
-        .as_ref()
-        .map(PathBuf::from)
-        .filter(|dir| session.local && !shim && dir.is_dir())
-        .unwrap_or_else(|| folder.to_path_buf());
+    let cwd = cwd_for(session, folder, shim);
 
     let mut env = vec![(TOKEN_ENV.to_string(), token.to_string())];
     // The CLI may be a script that needs the `node` next to it.
@@ -382,7 +402,15 @@ fn mode_args(kind: AgentKind, mode: Mode, args: &mut Vec<String>) {
                 args.splice(0..0, ["resume".to_string(), id.to_string()]);
             }
         }
-        (AgentKind::Claude, Mode::Chat { resume, model }) => {
+        (
+            AgentKind::Claude,
+            Mode::Chat {
+                resume,
+                model,
+                effort,
+                mode,
+            },
+        ) => {
             args.extend(
                 [
                     "--print",
@@ -396,6 +424,15 @@ fn mode_args(kind: AgentKind, mode: Mode, args: &mut Vec<String>) {
             );
             args.extend(resume.map(|id| format!("--resume={id}")));
             args.extend(model.map(|id| format!("--model={id}")));
+            args.extend(effort.map(|level| format!("--effort={level}")));
+            // Only the modes the chat offers; anything else keeps the default.
+            if let Some(mode) = mode.filter(|m| crate::agent_chat::MODES.contains(m)) {
+                for arg in args.iter_mut() {
+                    if arg.starts_with("--permission-mode=") {
+                        *arg = format!("--permission-mode={mode}");
+                    }
+                }
+            }
         }
         // The rest is said once it runs.
         (AgentKind::Codex, Mode::Chat { .. }) => args.insert(0, "app-server".into()),
@@ -570,10 +607,32 @@ mod tests {
         let chat = Mode::Chat {
             resume,
             model: None,
+            effort: None,
+            mode: None,
         };
         assert_eq!(args(AgentKind::Codex, chat), "app-server -c");
         let claude = args(AgentKind::Claude, chat);
         assert!(claude.contains("--permission-prompt-tool=stdio"));
         assert!(claude.ends_with("--resume=abc"));
+    }
+
+    #[test]
+    fn the_chat_starts_with_its_effort_and_mode() {
+        let run = |mode: Option<&str>| {
+            let mut args = vec!["--permission-mode=default".to_string()];
+            let chat = Mode::Chat {
+                resume: None,
+                model: Some("opus"),
+                effort: Some("high"),
+                mode,
+            };
+            mode_args(AgentKind::Claude, chat, &mut args);
+            args.join(" ")
+        };
+        let plan = run(Some("plan"));
+        assert!(plan.contains("--permission-mode=plan"));
+        assert!(plan.contains("--effort=high") && plan.contains("--model=opus"));
+        // Nothing that skips the questions gets in this way.
+        assert!(run(Some("bypassPermissions")).contains("--permission-mode=default"));
     }
 }

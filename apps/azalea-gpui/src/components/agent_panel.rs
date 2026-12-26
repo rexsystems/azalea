@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use azalea_core::agents::{self, AgentKind, AgentSession};
 use gpui::{
     canvas, div, prelude::*, px, AnyElement, ClipboardItem, Context, DispatchPhase, Entity,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Window,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window,
 };
 
 use crate::ai;
@@ -15,7 +15,7 @@ use crate::api;
 use crate::app::AppState;
 use crate::bridge;
 use crate::components::agent_chat::{self, AgentChat};
-use crate::components::context_menu::{item, MenuSection};
+use crate::components::context_menu::{item, MenuItem, MenuSection};
 use crate::kv;
 use crate::terminal::{self, agent};
 use crate::theme::ActiveAz;
@@ -244,7 +244,7 @@ impl AppState {
         }
     }
 
-    fn new_agent_chat(&mut self, cx: &mut Context<Self>) {
+    pub fn new_agent_chat(&mut self, cx: &mut Context<Self>) {
         let Some(tab_id) = self.ai_panel_session_id.clone() else {
             return;
         };
@@ -254,6 +254,73 @@ impl AppState {
         let kind = pane.kind;
         if let Some(chat) = pane.chat.clone() {
             chat.update(cx, |chat, _| chat.clear());
+        }
+        self.run_agent(&tab_id, kind, false, cx);
+    }
+
+    /// Earlier conversations beside this server, to go on with one.
+    pub fn past_agent_chats(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.ai_panel_session_id.clone() else {
+            return;
+        };
+        let Some(chat) = self
+            .agent_panel
+            .panes
+            .get(&tab_id)
+            .and_then(|p| p.chat.clone())
+        else {
+            return;
+        };
+        let (kind, session) = {
+            let chat = chat.read(cx);
+            (chat.kind(), chat.session().clone())
+        };
+        let past = azalea_core::agent_chat::past_chats(&bridge::core(cx), kind, &session);
+        let current = chat.read(cx).thread();
+        let items: Vec<MenuItem> = if past.is_empty() {
+            vec![MenuItem {
+                id: "agent-past-none".into(),
+                label: "No earlier conversations here yet".into(),
+                icon: None,
+                danger: false,
+                disabled: true,
+                action: std::rc::Rc::new(|_, _, _| {}),
+            }]
+        } else {
+            past.into_iter()
+                .map(|past| {
+                    let id = past.id.clone();
+                    let on = current.as_deref() == Some(id.as_str());
+                    MenuItem {
+                        id: format!("agent-past-{}", past.id).into(),
+                        label: format!("{} · {}", past.title, ago(past.when)).into(),
+                        icon: Some(if on {
+                            IconName::Tick
+                        } else {
+                            IconName::Message
+                        }),
+                        danger: false,
+                        disabled: false,
+                        action: std::rc::Rc::new(move |this: &mut Self, _, cx| {
+                            this.resume_agent_chat(&id, cx)
+                        }),
+                    }
+                })
+                .collect()
+        };
+        self.open_menu(at, vec![MenuSection(items)], cx);
+    }
+
+    fn resume_agent_chat(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.ai_panel_session_id.clone() else {
+            return;
+        };
+        let Some(pane) = self.agent_panel.panes.get(&tab_id) else {
+            return;
+        };
+        let kind = pane.kind;
+        if let Some(chat) = pane.chat.clone() {
+            chat.update(cx, |chat, cx| chat.load_past(id, cx));
         }
         self.run_agent(&tab_id, kind, false, cx);
     }
@@ -524,6 +591,17 @@ impl AppState {
                     .flex_none()
                     .items_center()
                     .gap_0p5()
+                    .when(
+                        chat.is_some() && matches!(pane, Some((AgentKind::Claude, ..))),
+                        |d| {
+                            d.child(
+                                head_button("agent-past", IconName::Clock, "Earlier conversations")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.past_agent_chats(window.mouse_position(), cx)
+                                    })),
+                            )
+                        },
+                    )
                     .when(chat.is_some(), |d| {
                         d.child(
                             head_button("agent-new", IconName::Plus, "New chat")
@@ -829,6 +907,18 @@ impl AppState {
             });
         })
         .detach();
+    }
+}
+
+/// `5 min ago`, `3 h ago`, `2 days ago`.
+fn ago(when: std::time::SystemTime) -> String {
+    let secs = when.elapsed().map(|d| d.as_secs()).unwrap_or_default();
+    match secs {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86_399 => format!("{} h ago", secs / 3600),
+        86_400..=172_799 => "yesterday".into(),
+        _ => format!("{} days ago", secs / 86_400),
     }
 }
 

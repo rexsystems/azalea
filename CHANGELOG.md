@@ -25,7 +25,13 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Services that take root to start or stop ask for the password right there. They used to open another tab for it.
 - A short look around for whoever starts Azalea the first time: four cards on the first page, three beside the first terminal. "Show me around" in the commands (Ctrl+/) brings them back.
 - Settings → Accessibility: a bigger or smaller interface (90% to 150%), high contrast for every theme, and a switch that stops all animations.
-- Claude and Codex are a chat in Azalea's own look: answers appear as they are written, every command shows with its output, and a card asks before it runs something in the terminal. Pick the model under the message box, or start with one of four suggestions. "…" → "Show its own screen" brings back the program as it was. [How it works](docs/ai.md)
+- Claude and Codex are a chat in Azalea's own look: answers appear as they are written, every command shows with its output, and a card asks before it runs something in the terminal. "…" → "Show its own screen" brings back the program as it was. [How it works](docs/ai.md)
+  - Under the message box: the model and its effort (low to max), and for Claude the mode: ask first, edit freely, plan first or auto. Shift+Tab switches the mode, as in Claude Code.
+  - Type `/` for Claude's commands (`/compact`, `/review`, `/init` and the rest), with arrow keys and Tab.
+  - What it thinks, as it thinks it. Its to-do list stays above the box. A file change shows as a diff with `+3 −1`, also in the card that asks first. A plan comes as a page to read, with "Start, ask before edits", "Start, edit freely" or "Keep planning".
+  - Paste, drop or attach pictures and files. A bar shows how full the conversation is, and each answer how long it took and the tokens it used.
+  - Earlier conversations beside the same server open again from the clock at the top, with what was said, and go on there.
+  - Esc stops it.
 - Things move when they open: menus and lists come in row by row, pages and server cards rise into place, panels slide in beside the terminal, a new tab grows into the bar, dialogs drop in and settle. Settings → Accessibility stops all of it.
 
 ### Changed

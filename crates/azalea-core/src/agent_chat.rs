@@ -18,22 +18,115 @@ use crate::host::{async_runtime, AppHandle};
 /// Of one tool's output. The rest is only for the agent.
 const OUTPUT_MAX: usize = 20_000;
 
+/// A model the agent offers, and the effort levels it takes.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    /// From least to most. Empty when the model has no such setting.
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
+}
+
+/// A slash command the agent takes, as `/name`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    pub name: String,
+    pub about: String,
+    /// What goes after the name, such as `[model]`.
+    pub hint: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TodoState {
+    Waiting,
+    Doing,
+    Done,
+}
+
+/// A step of the agent's own to-do list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Todo {
+    pub text: String,
+    pub state: TodoState,
+}
+
+/// A picture sent with a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+}
+
+impl Picture {
+    fn base64(&self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+    }
+}
+
+/// How one answer went.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TurnStats {
+    pub seconds: f64,
+    /// Read, including what came from the cache.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+/// How full the conversation is, and what it cost so far.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Usage {
+    pub used_tokens: u64,
+    pub max_tokens: u64,
+    pub percent: u32,
+    /// What the session cost on an API key. None on a subscription.
+    pub cost_usd: Option<f64>,
+}
+
+/// How much the agent may do without asking. Claude Code's names.
+pub const MODES: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatEvent {
     /// The conversation's id, to pick it up again.
     Started(String),
-    /// `(id, name)` of each model, and the one in use.
+    /// Each model, and the one in use.
     Models {
-        list: Vec<(String, String)>,
+        list: Vec<ModelInfo>,
         current: Option<String>,
     },
-    Thinking,
+    /// The slash commands it takes.
+    Commands(Vec<Command>),
+    /// The permission mode now in force (one of [`MODES`] or another the
+    /// program has).
+    Mode(String),
+    /// The effort level in force when none was picked.
+    Effort(String),
+    /// What it thinks before it answers, where the model shows that.
+    /// `fresh` starts a new block.
+    Thinking {
+        text: String,
+        fresh: bool,
+    },
     /// More of the answer. `fresh` starts a new part of it.
     Text {
         text: String,
         fresh: bool,
     },
+    /// Something the user said, read back from an earlier conversation.
+    You(String),
     Tool(ToolUse),
+    /// Its to-do list, whole, each time it changes.
+    Todos(Vec<Todo>),
+    /// The conversation was summed up to make room.
+    Compacted,
+    Turn(TurnStats),
+    Usage(Usage),
+    /// Something it could not do, while the conversation goes on.
+    Trouble(String),
     ToolDone {
         id: String,
         ok: bool,
@@ -57,6 +150,8 @@ pub struct ToolUse {
     pub words: ToolWords,
     /// The command, path or search.
     pub detail: String,
+    /// What a file change writes: `-` and `+` lines, or the whole file.
+    pub body: Option<String>,
 }
 
 /// How a tool is called while it runs, after, and when it asks.
@@ -78,6 +173,9 @@ pub struct Ask {
     pub always: bool,
     /// Questions to the user instead of a yes or no.
     pub questions: Vec<Question>,
+    /// It asks to go ahead with a plan: yes, yes and edit on its own, or
+    /// keep planning.
+    pub plan: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,10 +197,12 @@ pub enum Answer {
 
 #[derive(Debug)]
 enum Input {
-    Say(String),
+    Say(String, Vec<Picture>),
     Answer(String, Answer),
     Interrupt,
     Model(String),
+    Effort(String),
+    Mode(String),
 }
 
 /// A running agent. Dropping it ends the program.
@@ -112,7 +212,10 @@ pub struct Chat {
 
 impl Chat {
     pub fn say(&self, text: impl Into<String>) {
-        let _ = self.tx.send(Input::Say(text.into()));
+        self.say_with(text, Vec::new());
+    }
+    pub fn say_with(&self, text: impl Into<String>, pictures: Vec<Picture>) {
+        let _ = self.tx.send(Input::Say(text.into(), pictures));
     }
     pub fn answer(&self, id: &str, answer: Answer) {
         let _ = self.tx.send(Input::Answer(id.into(), answer));
@@ -123,19 +226,42 @@ impl Chat {
     pub fn set_model(&self, model: &str) {
         let _ = self.tx.send(Input::Model(model.into()));
     }
+    pub fn set_effort(&self, effort: &str) {
+        let _ = self.tx.send(Input::Effort(effort.into()));
+    }
+    /// One of [`MODES`]. Codex has no such modes and ignores it.
+    pub fn set_mode(&self, mode: &str) {
+        let _ = self.tx.send(Input::Mode(mode.into()));
+    }
 }
 
-/// Starts `kind` beside the terminal in `session`. `resume` is the id from
-/// [`ChatEvent::Started`]. `on_event` is called off the UI thread.
+/// How a chat starts.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// The id from [`ChatEvent::Started`], to go on with that conversation.
+    pub resume: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// One of [`MODES`]; Claude starts in `default` without it.
+    pub mode: Option<String>,
+}
+
+/// Starts `kind` beside the terminal in `session`. `on_event` is called off
+/// the UI thread.
 pub fn start(
     app: &AppHandle,
     kind: AgentKind,
     agent_id: &str,
     session: AgentSession,
-    resume: Option<String>,
-    model: Option<String>,
+    options: Options,
     on_event: impl Fn(ChatEvent) + Send + Sync + 'static,
 ) -> Result<Chat, String> {
+    let Options {
+        resume,
+        model,
+        effort,
+        mode,
+    } = options;
     let program = agents::set_up(
         app,
         kind,
@@ -144,6 +270,8 @@ pub fn start(
         Mode::Chat {
             resume: resume.as_deref(),
             model: model.as_deref(),
+            effort: effort.as_deref(),
+            mode: mode.as_deref(),
         },
     )?;
     let (tx, rx) = mpsc::unbounded_channel();
@@ -153,6 +281,7 @@ pub fn start(
             program.cwd.to_string_lossy().into_owned(),
             resume,
             model,
+            effort,
         )),
     };
     async_runtime::spawn(async move {
@@ -389,8 +518,16 @@ fn tool_detail(input: &Value) -> String {
     if let Some(text) = KEYS.iter().find_map(|key| input[*key].as_str()) {
         return text.to_string();
     }
+    // Otherwise each setting as `name: value`.
     match input.as_object() {
-        Some(map) if !map.is_empty() => input.to_string(),
+        Some(map) if !map.is_empty() => map
+            .iter()
+            .map(|(key, value)| match value {
+                Value::String(text) => format!("{key}: {text}"),
+                other => format!("{key}: {other}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
         _ => String::new(),
     }
 }
@@ -399,13 +536,92 @@ fn tool_body(input: &Value) -> Option<String> {
     if let Some(content) = input["content"].as_str() {
         return Some(cut(content));
     }
-    let (old, new) = (input["old_string"].as_str()?, input["new_string"].as_str()?);
     let marked = |mark: &str, text: &str| -> Vec<String> {
         text.lines().map(|line| format!("{mark} {line}")).collect()
     };
-    Some(cut(&[marked("-", old), marked("+", new)]
-        .concat()
-        .join("\n")))
+    let change = |edit: &Value| -> Option<Vec<String>> {
+        let (old, new) = (edit["old_string"].as_str()?, edit["new_string"].as_str()?);
+        Some([marked("-", old), marked("+", new)].concat())
+    };
+    if let Some(edits) = input["edits"].as_array() {
+        let parts: Vec<String> = edits.iter().filter_map(change).flatten().collect();
+        return (!parts.is_empty()).then(|| cut(&parts.join("\n")));
+    }
+    Some(cut(&change(input)?.join("\n")))
+}
+
+/// `TodoWrite`'s list.
+fn todos(input: &Value) -> Vec<Todo> {
+    let list = input["todos"].as_array().into_iter().flatten();
+    list.map(|todo| Todo {
+        // The step as it reads while it is being done, where there is one.
+        text: match (text_of(todo, "status"), todo["activeForm"].as_str()) {
+            ("in_progress", Some(doing)) if !doing.is_empty() => doing.into(),
+            _ => text_of(todo, "content").into(),
+        },
+        state: match text_of(todo, "status") {
+            "in_progress" => TodoState::Doing,
+            "completed" => TodoState::Done,
+            _ => TodoState::Waiting,
+        },
+    })
+    .collect()
+}
+
+/// Models as Claude Code lists them when it starts.
+fn claude_models(list: &Value) -> Vec<ModelInfo> {
+    let strings = |value: &Value| -> Vec<String> {
+        let list = value.as_array().into_iter().flatten();
+        list.filter_map(Value::as_str).map(Into::into).collect()
+    };
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| ModelInfo {
+            id: text_of(m, "value").into(),
+            name: text_of(m, "displayName").into(),
+            about: text_of(m, "description").into(),
+            efforts: if m["supportsEffort"] == false {
+                Vec::new()
+            } else {
+                strings(&m["supportedEffortLevels"])
+            },
+            default_effort: None,
+        })
+        .collect()
+}
+
+/// The first sentence, which is what fits in a list.
+fn first_sentence(text: &str) -> String {
+    let text = text.trim();
+    match text.find(". ") {
+        Some(at) if at < 140 => text[..at + 1].to_string(),
+        _ => text.chars().take(140).collect(),
+    }
+}
+
+fn claude_commands(list: &Value) -> Vec<Command> {
+    let mut commands: Vec<Command> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        // Inner ones, and ones it keeps only to say they are gone.
+        .filter(|c| {
+            !text_of(c, "name").starts_with('_')
+                && !text_of(c, "description").starts_with("(removed)")
+        })
+        .map(|c| Command {
+            name: text_of(c, "name").into(),
+            about: first_sentence(
+                c["menuDescription"]
+                    .as_str()
+                    .unwrap_or_else(|| text_of(c, "description")),
+            ),
+            hint: text_of(c, "argumentHint").into(),
+        })
+        .collect();
+    commands.sort_by(|a, b| a.name.cmp(&b.name));
+    commands
 }
 
 /// Text out of a tool's answer. Ours are JSON with an output and exit code.
@@ -451,10 +667,23 @@ struct Claude {
     message: String,
     fresh: bool,
     hidden: HashSet<String>,
-    /// What was asked, to answer it: the input and the rules on offer.
-    asked: HashMap<String, (Value, Value)>,
+    /// What was asked, to answer it: the tool, its input and the rules on
+    /// offer.
+    asked: HashMap<String, (String, Value, Value)>,
     stopping: bool,
     count: u64,
+    /// Control requests whose answer is wanted, by id.
+    pending: HashMap<String, Pending>,
+    /// The cost of the session, kept until the size comes with it.
+    cost: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pending {
+    Size,
+    Cost,
+    Mode,
+    Settings,
 }
 
 impl Claude {
@@ -472,6 +701,85 @@ impl Claude {
             "request_id": format!("azalea-{}", self.count),
             "request": request,
         })
+    }
+
+    /// A control request whose answer becomes an event.
+    fn control_for(&mut self, pending: Pending, request: Value) -> Value {
+        let message = self.control(request);
+        self.pending
+            .insert(text_of(&message, "request_id").into(), pending);
+        message
+    }
+
+    /// After each answer: how full the conversation is and what it cost.
+    fn usage_requests(&mut self) -> Vec<Value> {
+        vec![
+            self.control_for(Pending::Cost, json!({ "subtype": "get_usage" })),
+            self.control_for(Pending::Size, json!({ "subtype": "get_context_usage" })),
+        ]
+    }
+
+    fn answered(&mut self, response: &Value, out: &mut Vec<Out>) {
+        let id = text_of(response, "request_id");
+        if id == "hello" {
+            let body = &response["response"];
+            let list = claude_models(&body["models"]);
+            let current = self
+                .model
+                .clone()
+                .or_else(|| list.first().map(|m| m.id.clone()));
+            out.push(Out::Event(ChatEvent::Models { list, current }));
+            let commands = claude_commands(&body["commands"]);
+            if !commands.is_empty() {
+                out.push(Out::Event(ChatEvent::Commands(commands)));
+            }
+            if let Some(mode) = body["current_permission_mode"].as_str() {
+                out.push(Out::Event(ChatEvent::Mode(mode.into())));
+            }
+            // Which effort it uses by itself.
+            let settings =
+                self.control_for(Pending::Settings, json!({ "subtype": "get_settings" }));
+            out.push(Out::Send(settings));
+            return;
+        }
+        let Some(pending) = self.pending.remove(id) else {
+            return;
+        };
+        let body = &response["response"];
+        let failed = response["subtype"] == "error";
+        match pending {
+            Pending::Cost if !failed => {
+                // A plan has no bill per session.
+                self.cost = body["subscription_type"]
+                    .is_null()
+                    .then(|| body["session"]["total_cost_usd"].as_f64())
+                    .flatten();
+            }
+            Pending::Size if !failed => {
+                let number = |key: &str| body[key].as_u64().unwrap_or_default();
+                out.push(Out::Event(ChatEvent::Usage(Usage {
+                    used_tokens: number("totalTokens"),
+                    max_tokens: number("maxTokens"),
+                    percent: number("percentage").min(100) as u32,
+                    cost_usd: self.cost,
+                })));
+            }
+            Pending::Settings if !failed => {
+                if let Some(effort) = body["applied"]["effort"].as_str() {
+                    out.push(Out::Event(ChatEvent::Effort(effort.into())));
+                }
+            }
+            // The mode stays as it was: say so, so the switch goes back.
+            Pending::Mode if failed => {
+                let why = text_of(response, "error");
+                out.push(Out::Event(ChatEvent::Trouble(if why.is_empty() {
+                    "That mode is not available.".into()
+                } else {
+                    why.into()
+                })));
+            }
+            _ => {}
+        }
     }
 
     fn ask(&mut self, id: &str, request: &Value) -> Ask {
@@ -496,7 +804,8 @@ impl Claude {
         } else {
             Vec::new()
         };
-        let plan = input["plan"].as_str().map(cut);
+        let plan =
+            (name == "ExitPlanMode").then(|| input["plan"].as_str().map(cut).unwrap_or_default());
         let ask = Ask {
             id: id.into(),
             words: if plan.is_some() {
@@ -509,11 +818,12 @@ impl Claude {
             } else {
                 tool_detail(&input)
             },
-            body: plan.or_else(|| tool_body(&input)),
-            always: rules.as_array().is_some_and(|rules| !rules.is_empty()),
+            body: plan.clone().or_else(|| tool_body(&input)),
+            always: plan.is_some() || rules.as_array().is_some_and(|rules| !rules.is_empty()),
             questions,
+            plan: plan.is_some(),
         };
-        self.asked.insert(id.into(), (input, rules));
+        self.asked.insert(id.into(), (name.into(), input, rules));
         ask
     }
 
@@ -534,10 +844,29 @@ impl Claude {
                     text: text_of(part, "text").into(),
                     fresh: true,
                 })),
+                "thinking" if !streamed && !text_of(part, "thinking").is_empty() => {
+                    out.push(Out::Event(ChatEvent::Thinking {
+                        text: text_of(part, "thinking").into(),
+                        fresh: true,
+                    }))
+                }
                 "tool_use" => {
                     let (id, name) = (text_of(part, "id"), text_of(part, "name"));
-                    // Looking up its own tools, and what shows as a question.
-                    if ["ToolSearch", "AskUserQuestion"].contains(&name) {
+                    if name == "TodoWrite" {
+                        self.hidden.insert(id.into());
+                        out.push(Out::Event(ChatEvent::Todos(todos(&part["input"]))));
+                        continue;
+                    }
+                    // Looking up its own tools, and what shows as a question
+                    // or a plan to approve.
+                    if [
+                        "ToolSearch",
+                        "AskUserQuestion",
+                        "ExitPlanMode",
+                        "EnterPlanMode",
+                    ]
+                    .contains(&name)
+                    {
                         self.hidden.insert(id.into());
                         continue;
                     }
@@ -546,6 +875,7 @@ impl Claude {
                         id: id.into(),
                         words: tool_words(server, tool),
                         detail: tool_detail(&part["input"]),
+                        body: tool_body(&part["input"]),
                     })));
                 }
                 _ => {}
@@ -558,17 +888,72 @@ impl Claude {
             "message_start" => self.message = text_of(&event["message"], "id").into(),
             "content_block_start" => match text_of(&event["content_block"], "type") {
                 "text" => self.fresh = true,
-                "thinking" => out.push(Out::Event(ChatEvent::Thinking)),
+                "thinking" => {
+                    self.streamed.insert(self.message.clone());
+                    out.push(Out::Event(ChatEvent::Thinking {
+                        text: String::new(),
+                        fresh: true,
+                    }))
+                }
                 _ => {}
             },
             "content_block_delta" => {
-                if let Some(text) = event["delta"]["text"].as_str().filter(|t| !t.is_empty()) {
+                let delta = &event["delta"];
+                if let Some(text) = delta["thinking"].as_str().filter(|t| !t.is_empty()) {
+                    self.streamed.insert(self.message.clone());
+                    out.push(Out::Event(ChatEvent::Thinking {
+                        text: text.into(),
+                        fresh: false,
+                    }));
+                } else if let Some(text) = delta["text"].as_str().filter(|t| !t.is_empty()) {
                     self.streamed.insert(self.message.clone());
                     out.push(Out::Event(ChatEvent::Text {
                         text: text.into(),
                         fresh: std::mem::take(&mut self.fresh),
                     }));
                 }
+            }
+            _ => {}
+        }
+    }
+
+    /// A line of an earlier conversation's transcript, as Claude Code keeps
+    /// it on disk.
+    fn replay(&mut self, line: &Value, out: &mut Vec<Out>) {
+        if line["isMeta"] == true || line["isSidechain"] == true {
+            return;
+        }
+        match text_of(line, "type") {
+            "user" => {
+                let content = &line["message"]["content"];
+                let said = match content {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Array(parts) if !parts.iter().any(|p| p["type"] == "tool_result") => {
+                        let mut words: Vec<String> = parts
+                            .iter()
+                            .filter_map(|p| p["text"].as_str().map(Into::into))
+                            .collect();
+                        let pictures = parts.iter().filter(|p| p["type"] == "image").count();
+                        if pictures > 0 {
+                            words.push(format!("[{pictures} picture(s)]"));
+                        }
+                        Some(words.join("\n"))
+                    }
+                    _ => None,
+                };
+                match said {
+                    // What the program wraps a slash command in.
+                    Some(text) if text.trim_start().starts_with('<') => {}
+                    Some(text) if !text.trim().is_empty() => {
+                        out.push(Out::Event(ChatEvent::You(text)))
+                    }
+                    Some(_) => {}
+                    None => out.extend(self.read(line)),
+                }
+            }
+            "assistant" => out.extend(self.read(line)),
+            "system" if line["subtype"] == "compact_boundary" => {
+                out.push(Out::Event(ChatEvent::Compacted))
             }
             _ => {}
         }
@@ -589,23 +974,24 @@ impl Wire for Claude {
         // What a helper agent does shows as the one step that started it.
         let nested = message["parent_tool_use_id"].is_string();
         match text_of(message, "type") {
-            "control_response" if message["response"]["request_id"] == "hello" => {
-                let models = message["response"]["response"]["models"].as_array();
-                let list: Vec<(String, String)> = models
-                    .into_iter()
-                    .flatten()
-                    .map(|m| (text_of(m, "value").into(), text_of(m, "displayName").into()))
-                    .collect();
-                let current = self
-                    .model
-                    .clone()
-                    .or_else(|| list.first().map(|(id, _)| id.clone()));
-                out.push(Out::Event(ChatEvent::Models { list, current }));
+            "control_response" => self.answered(&message["response"], &mut out),
+            "system" if message["subtype"] == "init" => {
+                if !self.started {
+                    self.started = true;
+                    let id = text_of(message, "session_id").into();
+                    out.push(Out::Event(ChatEvent::Started(id)));
+                }
+                if let Some(mode) = message["permissionMode"].as_str() {
+                    out.push(Out::Event(ChatEvent::Mode(mode.into())));
+                }
             }
-            "system" if message["subtype"] == "init" && !self.started => {
-                self.started = true;
-                let id = text_of(message, "session_id").into();
-                out.push(Out::Event(ChatEvent::Started(id)));
+            "system" if message["subtype"] == "status" => {
+                if let Some(mode) = message["permissionMode"].as_str() {
+                    out.push(Out::Event(ChatEvent::Mode(mode.into())));
+                }
+            }
+            "system" if message["subtype"] == "compact_boundary" => {
+                out.push(Out::Event(ChatEvent::Compacted));
             }
             "stream_event" if !nested => self.stream(&message["event"], &mut out),
             "assistant" if !nested => self.assistant(message, &mut out),
@@ -657,12 +1043,25 @@ impl Wire for Claude {
                         .unwrap_or_default()
                         .to_string()
                 });
+                let usage = &message["usage"];
+                let tokens = |key: &str| usage[key].as_u64().unwrap_or_default();
+                let read = tokens("input_tokens")
+                    + tokens("cache_read_input_tokens")
+                    + tokens("cache_creation_input_tokens");
+                if read + tokens("output_tokens") > 0 {
+                    out.push(Out::Event(ChatEvent::Turn(TurnStats {
+                        seconds: message["duration_ms"].as_f64().unwrap_or_default() / 1000.,
+                        input_tokens: read,
+                        output_tokens: tokens("output_tokens"),
+                    })));
+                }
                 if error.as_ref().is_some_and(|e| e.contains("/login")) {
                     out.push(Out::Event(ChatEvent::SignIn));
                     out.push(Out::Event(ChatEvent::Done { error: None }));
                 } else {
                     out.push(Out::Event(ChatEvent::Done { error }));
                 }
+                out.extend(self.usage_requests().into_iter().map(Out::Send));
             }
             _ => {}
         }
@@ -671,11 +1070,27 @@ impl Wire for Claude {
 
     fn write(&mut self, input: Input) -> Vec<Value> {
         match input {
-            Input::Say(text) => {
+            Input::Say(text, pictures) => {
                 self.stopping = false;
+                let content = if pictures.is_empty() {
+                    Value::String(text)
+                } else {
+                    let mut parts: Vec<Value> = pictures
+                        .iter()
+                        .map(|p| {
+                            json!({ "type": "image", "source": {
+                                "type": "base64", "media_type": p.media_type, "data": p.base64(),
+                            } })
+                        })
+                        .collect();
+                    if !text.trim().is_empty() {
+                        parts.push(json!({ "type": "text", "text": text }));
+                    }
+                    Value::Array(parts)
+                };
                 vec![json!({
                     "type": "user",
-                    "message": { "role": "user", "content": text },
+                    "message": { "role": "user", "content": content },
                 })]
             }
             Input::Interrupt => {
@@ -686,16 +1101,37 @@ impl Wire for Claude {
             Input::Model(model) => {
                 vec![self.control(json!({ "subtype": "set_model", "model": model }))]
             }
+            Input::Effort(effort) => vec![self.control(json!({
+                "subtype": "apply_flag_settings",
+                "settings": { "effortLevel": effort },
+            }))],
+            Input::Mode(mode) => vec![self.control_for(
+                Pending::Mode,
+                json!({ "subtype": "set_permission_mode", "mode": mode }),
+            )],
             Input::Answer(id, answer) => {
-                let Some((mut input, rules)) = self.asked.remove(&id) else {
+                let Some((tool, mut input, rules)) = self.asked.remove(&id) else {
                     return Vec::new();
                 };
+                let plan = tool == "ExitPlanMode";
                 let response = match answer {
+                    Answer::No if plan => json!({
+                        "behavior": "deny",
+                        "message": "The user wants to keep planning. Ask what to change in the plan.",
+                    }),
                     Answer::No => json!({
                         "behavior": "deny",
                         "message": "The user said no. Ask what they want instead.",
                     }),
                     Answer::Yes => json!({ "behavior": "allow", "updatedInput": input }),
+                    // From the plan straight to changing files without asking.
+                    Answer::Always if plan => json!({
+                        "behavior": "allow",
+                        "updatedInput": input,
+                        "updatedPermissions": [{
+                            "type": "setMode", "mode": "acceptEdits", "destination": "session",
+                        }],
+                    }),
                     Answer::Always => json!({
                         "behavior": "allow",
                         "updatedInput": input,
@@ -733,24 +1169,31 @@ struct Codex {
     cwd: String,
     resume: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     count: u64,
     thread: Option<String>,
     turn: Option<String>,
     /// Said before the conversation was open.
-    waiting: Vec<String>,
+    waiting: Vec<(String, Vec<Picture>)>,
     streamed: HashSet<String>,
     /// File changes, as the question about them has only their id.
     changes: HashMap<String, (String, String)>,
     asked: HashMap<String, (String, Value, Value)>,
-    models: Option<Vec<(String, String)>>,
+    models: Option<Vec<ModelInfo>>,
 }
 
 impl Codex {
-    fn new(cwd: String, resume: Option<String>, model: Option<String>) -> Self {
+    fn new(
+        cwd: String,
+        resume: Option<String>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Self {
         Self {
             cwd,
             resume,
             model,
+            effort,
             count: THREAD,
             ..Default::default()
         }
@@ -761,13 +1204,22 @@ impl Codex {
         json!({ "id": self.count, "method": method, "params": params })
     }
 
-    fn turn(&mut self, text: &str) -> Value {
-        let mut params = json!({
-            "threadId": self.thread,
-            "input": [{ "type": "text", "text": text }],
-        });
+    fn turn(&mut self, text: &str, pictures: &[Picture]) -> Value {
+        let mut input: Vec<Value> = pictures
+            .iter()
+            .map(|p| {
+                json!({ "type": "image", "url": format!("data:{};base64,{}", p.media_type, p.base64()) })
+            })
+            .collect();
+        if !text.trim().is_empty() || input.is_empty() {
+            input.push(json!({ "type": "text", "text": text }));
+        }
+        let mut params = json!({ "threadId": self.thread, "input": input });
         if let Some(model) = &self.model {
             params["model"] = model.clone().into();
+        }
+        if let Some(effort) = &self.effort {
+            params["effort"] = effort.clone().into();
         }
         self.request("turn/start", params)
     }
@@ -775,8 +1227,15 @@ impl Codex {
     fn models_event(&self) -> Option<Out> {
         let mut list = self.models.clone()?;
         let current = self.model.clone()?;
-        if !list.iter().any(|(id, _)| *id == current) {
-            list.insert(0, (current.clone(), current.clone()));
+        if !list.iter().any(|m| m.id == current) {
+            list.insert(
+                0,
+                ModelInfo {
+                    id: current.clone(),
+                    name: current.clone(),
+                    ..Default::default()
+                },
+            );
         }
         Some(Out::Event(ChatEvent::Models {
             list,
@@ -817,7 +1276,19 @@ impl Codex {
                 self.models = Some(
                     models
                         .filter(|m| m["hidden"] != true)
-                        .map(|m| (text_of(m, "model").into(), text_of(m, "displayName").into()))
+                        .map(|m| ModelInfo {
+                            id: text_of(m, "model").into(),
+                            name: text_of(m, "displayName").into(),
+                            about: text_of(m, "description").into(),
+                            efforts: m["supportedReasoningEfforts"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|e| e["reasoningEffort"].as_str().or(e.as_str()))
+                                .map(Into::into)
+                                .collect(),
+                            default_effort: m["defaultReasoningEffort"].as_str().map(Into::into),
+                        })
                         .collect(),
                 );
                 out.extend(self.models_event());
@@ -830,8 +1301,8 @@ impl Codex {
                         self.model = result["model"].as_str().map(Into::into);
                     }
                     out.extend(self.models_event());
-                    for text in std::mem::take(&mut self.waiting) {
-                        let turn = self.turn(&text);
+                    for (text, pictures) in std::mem::take(&mut self.waiting) {
+                        let turn = self.turn(&text, &pictures);
                         out.push(Out::Send(turn));
                     }
                 }
@@ -854,6 +1325,7 @@ impl Codex {
     fn item(&mut self, item: &Value, over: bool, out: &mut Vec<Out>) {
         let id = text_of(item, "id").to_string();
         let kind = text_of(item, "type");
+        let mut body = None;
         let (words, detail, output, ok) = match kind {
             "agentMessage" | "plan" => {
                 // Usually it came in pieces.
@@ -867,7 +1339,10 @@ impl Codex {
             }
             "reasoning" => {
                 if !over {
-                    out.push(Out::Event(ChatEvent::Thinking));
+                    out.push(Out::Event(ChatEvent::Thinking {
+                        text: String::new(),
+                        fresh: true,
+                    }));
                 }
                 return;
             }
@@ -891,6 +1366,7 @@ impl Codex {
                 let (paths, diff) = (part("path"), cut(&part("diff")));
                 self.changes
                     .insert(id.clone(), (paths.clone(), diff.clone()));
+                body = Some(diff.clone()).filter(|diff| !diff.is_empty());
                 let ok = item["status"] == "completed";
                 (tool_words(None, "Edit"), paths, diff, ok)
             }
@@ -918,6 +1394,7 @@ impl Codex {
                 id: id.clone(),
                 words,
                 detail,
+                body,
             })));
         }
         if over {
@@ -936,6 +1413,7 @@ impl Codex {
             body: None,
             always: true,
             questions: Vec::new(),
+            plan: false,
         };
         match method {
             "item/commandExecution/requestApproval" => {
@@ -1062,6 +1540,37 @@ impl Wire for Codex {
                     fresh,
                 }));
             }
+            "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" if ours => {
+                out.push(Out::Event(ChatEvent::Thinking {
+                    text: text_of(params, "delta").into(),
+                    fresh: false,
+                }));
+            }
+            "turn/plan/updated" if ours => {
+                let steps = params["plan"].as_array().into_iter().flatten();
+                let list = steps.map(|step| Todo {
+                    text: text_of(step, "step").into(),
+                    state: match text_of(step, "status") {
+                        "inProgress" | "in_progress" => TodoState::Doing,
+                        "completed" => TodoState::Done,
+                        _ => TodoState::Waiting,
+                    },
+                });
+                out.push(Out::Event(ChatEvent::Todos(list.collect())));
+            }
+            "thread/tokenUsage/updated" if ours => {
+                let usage = &params["tokenUsage"];
+                let used = usage["last"]["totalTokens"].as_u64().unwrap_or_default();
+                let max = usage["modelContextWindow"].as_u64().unwrap_or_default();
+                if max > 0 {
+                    out.push(Out::Event(ChatEvent::Usage(Usage {
+                        used_tokens: used,
+                        max_tokens: max,
+                        percent: (used * 100 / max).min(100) as u32,
+                        cost_usd: None,
+                    })));
+                }
+            }
             "turn/started" if ours => {
                 self.turn = params["turn"]["id"].as_str().map(Into::into);
             }
@@ -1088,15 +1597,21 @@ impl Wire for Codex {
 
     fn write(&mut self, input: Input) -> Vec<Value> {
         match input {
-            Input::Say(text) if self.thread.is_none() => {
-                self.waiting.push(text);
+            Input::Say(text, pictures) if self.thread.is_none() => {
+                self.waiting.push((text, pictures));
                 Vec::new()
             }
-            Input::Say(text) => vec![self.turn(&text)],
+            Input::Say(text, pictures) => vec![self.turn(&text, &pictures)],
             Input::Model(model) => {
                 self.model = Some(model);
                 Vec::new()
             }
+            // Said with the next message.
+            Input::Effort(effort) => {
+                self.effort = Some(effort);
+                Vec::new()
+            }
+            Input::Mode(_) => Vec::new(),
             Input::Interrupt => match self.turn.clone() {
                 Some(turn) => {
                     let params = json!({ "threadId": self.thread, "turnId": turn });
@@ -1143,15 +1658,154 @@ impl Wire for Codex {
     }
 }
 
+/// An earlier conversation beside the same server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PastChat {
+    pub id: String,
+    pub title: String,
+    pub when: std::time::SystemTime,
+}
+
+/// Claude Code keeps each folder's conversations in a folder of its own.
+fn claude_transcripts(folder: &std::path::Path) -> Option<std::path::PathBuf> {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".claude")))?;
+    let name: String = folder
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    Some(config.join("projects").join(name))
+}
+
+/// A conversation's title: its summary, or what was asked first.
+fn transcript_title(path: &std::path::Path) -> Option<String> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).ok()?;
+    let mut first = None;
+    for line in std::io::BufReader::new(file).lines().take(400) {
+        let Ok(line) = serde_json::from_str::<Value>(&line.ok()?) else {
+            continue;
+        };
+        match text_of(&line, "type") {
+            "summary" | "custom-title" | "ai-title" => {
+                let title = ["summary", "customTitle", "aiTitle", "title"]
+                    .iter()
+                    .find_map(|key| line[*key].as_str().filter(|t| !t.trim().is_empty()));
+                if let Some(title) = title {
+                    return Some(title.trim().to_string());
+                }
+            }
+            "user" if first.is_none() && line["isMeta"] != true => {
+                let content = &line["message"]["content"];
+                let text = content.as_str().map(Into::into).or_else(|| {
+                    let parts = content.as_array()?;
+                    if parts.iter().any(|p| p["type"] == "tool_result") {
+                        return None;
+                    }
+                    parts
+                        .iter()
+                        .find_map(|p| p["text"].as_str().map(String::from))
+                });
+                first = text.filter(|t| !t.trim().is_empty() && !t.trim_start().starts_with('<'));
+            }
+            _ => {}
+        }
+    }
+    first.map(|text| {
+        let line = text.lines().next().unwrap_or_default().trim().to_string();
+        match line.char_indices().nth(80) {
+            Some((at, _)) => format!("{}…", &line[..at]),
+            None => line,
+        }
+    })
+}
+
+/// Earlier conversations beside the server in `session`, newest first.
+/// Only Claude keeps them where Azalea can read them; Codex lists none.
+pub fn past_chats(app: &AppHandle, kind: AgentKind, session: &AgentSession) -> Vec<PastChat> {
+    if kind != AgentKind::Claude {
+        return Vec::new();
+    }
+    let Some(dir) = agents::work_folder(app, session)
+        .ok()
+        .and_then(|folder| claude_transcripts(&folder))
+    else {
+        return Vec::new();
+    };
+    past_in(&dir)
+}
+
+fn past_in(dir: &std::path::Path) -> Vec<PastChat> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut chats: Vec<PastChat> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "jsonl") {
+                return None;
+            }
+            let when = entry.metadata().ok()?.modified().ok()?;
+            let id = path.file_stem()?.to_string_lossy().into_owned();
+            let title = transcript_title(&path)?;
+            Some(PastChat { id, title, when })
+        })
+        .collect();
+    chats.sort_by_key(|c| std::cmp::Reverse(c.when));
+    chats.truncate(40);
+    chats
+}
+
+/// What was said in an earlier conversation, to show before it goes on.
+pub fn replay(
+    app: &AppHandle,
+    kind: AgentKind,
+    session: &AgentSession,
+    id: &str,
+) -> Vec<ChatEvent> {
+    // An id is a file name, never a path.
+    if kind != AgentKind::Claude || id.contains(['/', '\\', '.']) {
+        return Vec::new();
+    }
+    let Some(dir) = agents::work_folder(app, session)
+        .ok()
+        .and_then(|folder| claude_transcripts(&folder))
+    else {
+        return Vec::new();
+    };
+    std::fs::read_to_string(dir.join(format!("{id}.jsonl")))
+        .map(|text| replay_text(&text))
+        .unwrap_or_default()
+}
+
+fn replay_text(text: &str) -> Vec<ChatEvent> {
+    let mut claude = Claude::default();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if let Ok(line) = serde_json::from_str::<Value>(line) {
+            claude.replay(&line, &mut out);
+        }
+    }
+    out.into_iter()
+        .filter_map(|out| match out {
+            Out::Event(event) => Some(event),
+            Out::Send(_) => None,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn events(wire: &mut dyn Wire, message: Value) -> Vec<ChatEvent> {
         let out = wire.read(&message).into_iter();
-        out.map(|out| match out {
-            Out::Event(event) => event,
-            Out::Send(message) => panic!("sent {message}"),
+        out.filter_map(|out| match out {
+            Out::Event(event) => Some(event),
+            Out::Send(_) => None,
         })
         .collect()
     }
@@ -1267,15 +1921,16 @@ mod tests {
     }
 
     fn codex() -> Codex {
-        let mut codex = Codex::new("/tmp".into(), None, None);
+        let mut codex = Codex::new("/tmp".into(), None, None, Some("high".into()));
         codex.hello();
         // Said before it was ready.
-        assert!(codex.write(Input::Say("hi".into())).is_empty());
+        assert!(codex.write(Input::Say("hi".into(), Vec::new())).is_empty());
         let out = codex.read(&json!({ "id": THREAD, "result": {
             "thread": { "id": "th" }, "model": "gpt-x" } }));
         assert!(matches!(&out[0], Out::Event(ChatEvent::Started(id)) if id == "th"));
         assert!(matches!(out.last(), Some(Out::Send(turn))
-            if turn["method"] == "turn/start" && turn["params"]["input"][0]["text"] == "hi"));
+            if turn["method"] == "turn/start" && turn["params"]["input"][0]["text"] == "hi"
+                && turn["params"]["effort"] == "high"));
         codex
     }
 
@@ -1312,13 +1967,25 @@ mod tests {
     fn codex_errors_are_readable_and_its_model_is_listed() {
         let mut codex = codex();
         let models = json!({ "id": MODELS, "result": { "data": [
-            { "model": "gpt-y", "displayName": "GPT Y" } ] } });
+            { "model": "gpt-y", "displayName": "GPT Y",
+              "supportedReasoningEfforts": [{ "reasoningEffort": "low" }, { "reasoningEffort": "high" }],
+              "defaultReasoningEffort": "low" } ] } });
         assert_eq!(
             events(&mut codex, models),
             [ChatEvent::Models {
                 list: vec![
-                    ("gpt-x".into(), "gpt-x".into()),
-                    ("gpt-y".into(), "GPT Y".into())
+                    ModelInfo {
+                        id: "gpt-x".into(),
+                        name: "gpt-x".into(),
+                        ..Default::default()
+                    },
+                    ModelInfo {
+                        id: "gpt-y".into(),
+                        name: "GPT Y".into(),
+                        about: String::new(),
+                        efforts: vec!["low".into(), "high".into()],
+                        default_effort: Some("low".into()),
+                    }
                 ],
                 current: Some("gpt-x".into()),
             }]
@@ -1335,5 +2002,223 @@ mod tests {
             events(&mut codex, failed("th")),
             [ChatEvent::Done { error }]
         );
+    }
+
+    #[test]
+    fn claude_lists_models_efforts_commands_and_its_mode() {
+        let mut claude = Claude::new(None);
+        // As Claude Code 2.1.358 answers.
+        let hello = json!({ "type": "control_response", "response": {
+            "subtype": "success", "request_id": "hello", "response": {
+                "commands": [
+                    { "name": "compact", "description": "Free up context by summarizing the conversation so far", "argumentHint": "<optional custom summarization instructions>" },
+                    { "name": "__hidden", "description": "x" },
+                ],
+                "models": [{ "value": "default", "displayName": "Default (recommended)",
+                    "description": "Use the default model", "supportsEffort": true,
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] }],
+                "current_permission_mode": "default",
+            } } });
+        let out = events(&mut claude, hello);
+        assert!(matches!(&out[0], ChatEvent::Models { list, current }
+            if list[0].efforts.len() == 5 && current.as_deref() == Some("default")));
+        assert!(matches!(&out[1], ChatEvent::Commands(list)
+            if list.len() == 1 && list[0].name == "compact"));
+        assert_eq!(out[2], ChatEvent::Mode("default".into()));
+    }
+
+    #[test]
+    fn claude_changes_effort_and_mode_while_it_runs() {
+        let mut claude = Claude::new(None);
+        let sent = claude.write(Input::Effort("max".into()));
+        assert_eq!(sent[0]["request"]["subtype"], "apply_flag_settings");
+        assert_eq!(sent[0]["request"]["settings"]["effortLevel"], "max");
+        let sent = claude.write(Input::Mode("plan".into()));
+        assert_eq!(sent[0]["request"]["mode"], "plan");
+        let id = sent[0]["request_id"].as_str().unwrap().to_string();
+        let refused = json!({ "type": "control_response", "response": {
+            "subtype": "error", "request_id": id, "error": "Not now." } });
+        assert_eq!(
+            events(&mut claude, refused),
+            [ChatEvent::Trouble("Not now.".into())]
+        );
+        let status = json!({ "type": "system", "subtype": "status", "permissionMode": "plan" });
+        assert_eq!(
+            events(&mut claude, status),
+            [ChatEvent::Mode("plan".into())]
+        );
+    }
+
+    #[test]
+    fn claude_streams_its_thinking() {
+        let mut claude = Claude::new(None);
+        let stream = |event: Value| json!({ "type": "stream_event", "event": event });
+        events(
+            &mut claude,
+            stream(json!({ "type": "message_start", "message": { "id": "m1" } })),
+        );
+        let start =
+            json!({ "type": "content_block_start", "content_block": { "type": "thinking" } });
+        assert_eq!(
+            events(&mut claude, stream(start)),
+            [ChatEvent::Thinking {
+                text: String::new(),
+                fresh: true
+            }]
+        );
+        let delta = json!({ "type": "content_block_delta",
+            "delta": { "type": "thinking_delta", "thinking": "The disk is full" } });
+        assert_eq!(
+            events(&mut claude, stream(delta)),
+            [ChatEvent::Thinking {
+                text: "The disk is full".into(),
+                fresh: false
+            }]
+        );
+        // Not again when the whole message comes.
+        let whole = json!({ "type": "assistant", "message": { "id": "m1",
+            "content": [{ "type": "thinking", "thinking": "The disk is full" }] } });
+        assert_eq!(events(&mut claude, whole), []);
+    }
+
+    #[test]
+    fn claude_todos_edits_and_usage() {
+        let mut claude = Claude::new(None);
+        let uses = events(
+            &mut claude,
+            json!({ "type": "assistant", "message": { "id": "m", "content": [
+                { "type": "tool_use", "id": "a", "name": "TodoWrite", "input": { "todos": [
+                    { "content": "Look", "status": "completed", "activeForm": "Looking" },
+                    { "content": "Fix", "status": "in_progress", "activeForm": "Fixing" },
+                ] } },
+                { "type": "tool_use", "id": "b", "name": "MultiEdit", "input": {
+                    "file_path": "/a.rs",
+                    "edits": [{ "old_string": "x", "new_string": "y" }] } },
+            ] } }),
+        );
+        assert_eq!(
+            uses[0],
+            ChatEvent::Todos(vec![
+                Todo {
+                    text: "Look".into(),
+                    state: TodoState::Done
+                },
+                Todo {
+                    text: "Fixing".into(),
+                    state: TodoState::Doing
+                },
+            ])
+        );
+        assert!(matches!(&uses[1], ChatEvent::Tool(tool)
+            if tool.detail == "/a.rs" && tool.body.as_deref() == Some("- x\n+ y")));
+
+        let result = json!({ "type": "result", "subtype": "success", "duration_ms": 2500,
+            "usage": { "input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5 } });
+        let out = claude.read(&result);
+        assert!(out.iter().any(|o| *o
+            == Out::Event(ChatEvent::Turn(TurnStats {
+                seconds: 2.5,
+                input_tokens: 100,
+                output_tokens: 5
+            }))));
+        let asked: Vec<Value> = out
+            .into_iter()
+            .filter_map(|o| match o {
+                Out::Send(m) => Some(m),
+                Out::Event(_) => None,
+            })
+            .collect();
+        assert_eq!(asked.len(), 2);
+        let answer = |m: &Value, body: Value| {
+            json!({ "type": "control_response", "response": {
+                "subtype": "success", "request_id": m["request_id"], "response": body } })
+        };
+        let cost = answer(
+            &asked[0],
+            json!({ "session": { "total_cost_usd": 0.25 }, "subscription_type": null }),
+        );
+        assert_eq!(events(&mut claude, cost), []);
+        let size = answer(
+            &asked[1],
+            json!({ "totalTokens": 50000, "maxTokens": 200000, "percentage": 25 }),
+        );
+        assert_eq!(
+            events(&mut claude, size),
+            [ChatEvent::Usage(Usage {
+                used_tokens: 50000,
+                max_tokens: 200000,
+                percent: 25,
+                cost_usd: Some(0.25),
+            })]
+        );
+    }
+
+    #[test]
+    fn a_plan_is_started_with_or_without_asking_before_edits() {
+        let mut claude = Claude::new(None);
+        let asked = events(
+            &mut claude,
+            json!({ "type": "control_request", "request_id": "p", "request": {
+                "subtype": "can_use_tool", "tool_name": "ExitPlanMode",
+                "input": { "plan": "1. Look\n2. Fix" } } }),
+        );
+        assert!(matches!(&asked[..], [ChatEvent::Ask(ask)]
+            if ask.plan && ask.always && ask.body.as_deref() == Some("1. Look\n2. Fix")));
+        let sent = claude.write(Input::Answer("p".into(), Answer::Always));
+        let permissions = &sent[0]["response"]["response"]["updatedPermissions"];
+        assert_eq!(permissions[0]["mode"], "acceptEdits");
+    }
+
+    #[test]
+    fn pictures_go_with_the_message() {
+        let mut claude = Claude::new(None);
+        let picture = Picture {
+            media_type: "image/png".into(),
+            bytes: vec![1, 2, 3],
+        };
+        let sent = claude.write(Input::Say("what is this".into(), vec![picture]));
+        let content = &sent[0]["message"]["content"];
+        assert_eq!(content[0]["source"]["data"], "AQID");
+        assert_eq!(content[1]["text"], "what is this");
+    }
+
+    #[test]
+    fn an_earlier_conversation_reads_back() {
+        let transcript = [
+            json!({ "type": "user", "message": { "role": "user", "content": "<command-name>/clear</command-name>" } }),
+            json!({ "type": "user", "message": { "role": "user", "content": "Why is the disk full?" } }),
+            json!({ "type": "assistant", "message": { "id": "m", "content": [
+                { "type": "text", "text": "Let me look." },
+                { "type": "tool_use", "id": "t", "name": "Bash", "input": { "command": "df -h" } } ] } }),
+            json!({ "type": "user", "message": { "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "t", "content": "100%" } ] } }),
+            json!({ "type": "user", "isMeta": true, "message": { "content": "meta" } }),
+        ]
+        .map(|line| line.to_string())
+        .join("\n");
+        let events = replay_text(&transcript);
+        assert_eq!(events[0], ChatEvent::You("Why is the disk full?".into()));
+        assert_eq!(events[1], text("Let me look.", true));
+        assert!(matches!(&events[2], ChatEvent::Tool(tool) if tool.detail == "df -h"));
+        assert!(matches!(&events[3], ChatEvent::ToolDone { output, .. } if output == "100%"));
+        assert_eq!(events.len(), 4);
+
+        let dir = std::env::temp_dir().join(format!("azalea-past-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("abc.jsonl"), &transcript).unwrap();
+        std::fs::write(dir.join("empty.jsonl"), "").unwrap();
+        let past = past_in(&dir);
+        assert_eq!(past.len(), 1);
+        assert_eq!(
+            (past[0].id.as_str(), past[0].title.as_str()),
+            ("abc", "Why is the disk full?")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transcripts_are_found_by_folder() {
+        let dir = claude_transcripts(std::path::Path::new("/home/a/.local/share/x y")).unwrap();
+        assert!(dir.ends_with("projects/-home-a--local-share-x-y"));
     }
 }
