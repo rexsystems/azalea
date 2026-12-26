@@ -10,6 +10,7 @@ use crate::api;
 use crate::app::{AppState, TabStatus};
 use crate::components::context_menu::{MenuItem, MenuSection};
 use crate::components::host_status::host_color;
+use crate::components::tour::{mark, Mark};
 use crate::theme::{css, ActiveAz};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::{rpx, Tw};
@@ -374,6 +375,12 @@ impl AppState {
             .is_some_and(|id| self.agent_waiting(id));
         acts.into_iter()
             .map(|(name, title, active, f)| {
+                let what = match name {
+                    IconName::Gauge => Some(Mark::Server),
+                    IconName::Message => Some(Mark::Agent),
+                    IconName::Columns2 if title.starts_with("Split") => Some(Mark::Split),
+                    _ => None,
+                };
                 div()
                     .relative()
                     .id(ElementId::Name(format!("tab-action-{title}").into()))
@@ -413,6 +420,7 @@ impl AppState {
                         },
                     )
                     .child(icon(name).size(15.))
+                    .children(what.map(mark))
                     .when(waiting && title == "AI", |d| {
                         d.child(
                             div()

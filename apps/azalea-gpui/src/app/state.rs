@@ -265,6 +265,7 @@ pub struct AppState {
     pub share_ui: crate::app::share_ui::ShareUi,
     pub ai_panel_session_id: Option<String>,
     pub server_panel: crate::components::server_panel::ServerPanel,
+    pub tour: crate::components::tour::TourUi,
     pub forwards_open: bool,
     pub forward_statuses: HashMap<String, HashMap<String, PortForwardStatus>>,
     /// Server keys the user has to look at, one dialog at a time.
@@ -366,6 +367,7 @@ impl AppState {
             share_ui: Default::default(),
             ai_panel_session_id: None,
             server_panel: Default::default(),
+            tour: Default::default(),
             forwards_open: false,
             forward_statuses: HashMap::new(),
             key_mismatches: Vec::new(),
@@ -667,6 +669,7 @@ impl Render for AppState {
         };
         let overlays = crate::app::dialogs::render_dialogs(self, window, cx);
         let menu = self.render_context_menu(window, cx);
+        let tour = self.render_tour(window, cx);
         div()
             .id("app-root")
             .key_context("Azalea")
@@ -708,5 +711,6 @@ impl Render for AppState {
             .children(self.render_update_toast(cx))
             .children(overlays)
             .children(menu)
+            .children(tour)
     }
 }

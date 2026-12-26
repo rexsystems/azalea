@@ -54,6 +54,7 @@ impl AppState {
     /// onDone
     fn first_run_done(&mut self, cx: &mut Context<Self>) {
         self.onboarded = Some(true);
+        self.tour_due();
         self.refresh_profile_data(cx);
         cx.notify();
     }

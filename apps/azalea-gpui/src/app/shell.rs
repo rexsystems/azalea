@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::app::AppState;
+use crate::components::tour::{mark, Mark};
 use crate::pages::NavPage;
 use crate::prefs::{self, LayoutId};
 use crate::theme::{css, ActiveAz};
@@ -104,6 +105,7 @@ fn nav_button(item: &NavItem, active: bool, cx: &mut Context<AppState>) -> AnyEl
                 .stroke(if active { 2. } else { 1.5 }),
         )
         .child(item.label)
+        .when(item.id == NavPage::Files, |d| d.child(mark(Mark::Files)))
         .into_any_element()
 }
 
@@ -144,6 +146,7 @@ fn command_nav_link(
                 .stroke(if active { 2. } else { 1.5 }),
         )
         .when(!icon_only, |d| d.child(item.label))
+        .when(item.id == NavPage::Files, |d| d.child(mark(Mark::Files)))
         .into_any_element()
 }
 
@@ -171,6 +174,7 @@ fn rail_button(item: &NavItem, active: bool, cx: &mut Context<AppState>) -> AnyE
                 .size(19.)
                 .stroke(if active { 2. } else { 1.5 }),
         )
+        .when(item.id == NavPage::Files, |d| d.child(mark(Mark::Files)))
         .into_any_element()
 }
 
@@ -215,7 +219,8 @@ fn status_bar(message: &SharedString, cx: &mut Context<AppState>) -> AnyElement 
                         } else {
                             "Ctrl /"
                         }),
-                ),
+                )
+                .child(mark(Mark::Commands)),
         )
         .child(div().flex_none().child(format!("v{}", crate::APP_VERSION)))
         .into_any_element()

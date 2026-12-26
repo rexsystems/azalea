@@ -774,6 +774,9 @@ impl AppState {
                 tab.had_connected = true;
             }
         }
+        if st == TabStatus::Connected {
+            self.tour_after_connect(cx);
+        }
         // The server's shell history, once per host, for suggestions.
         if st == TabStatus::Connected {
             let host_id = self

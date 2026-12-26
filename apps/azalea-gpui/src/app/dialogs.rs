@@ -390,7 +390,7 @@ fn render_select_key(
                 .text_sm_tw()
                 .text_color(t.text_muted)
                 .child(format!(
-                    "How does {} sign in? It is saved on this host, so you're asked once.",
+                    "How does {} sign in? Azalea keeps it with this host, so you're asked once.",
                     host.username
                 )),
         )

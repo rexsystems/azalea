@@ -9,6 +9,7 @@ use gpui::{
 use crate::app::AppState;
 use crate::components::context_menu::{item, MenuSection};
 use crate::components::host_status::{host_avatar, host_color_edge, host_tags_text};
+use crate::components::tour::{mark, Mark};
 use crate::pages::NavPage;
 use crate::prefs;
 use crate::theme::{home_action_primary, ActiveAz};
@@ -513,7 +514,8 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                     .hover(move |s| s.bg(primary_hover))
                     .on_click(cx.listener(|this, _, _, cx| this.open_add_drawer(None, None, cx)))
                     .child(icon(IconName::Plus).size(16.))
-                    .child("New host"),
+                    .child("New host")
+                    .child(mark(Mark::NewHost)),
             ),
     );
 
@@ -581,7 +583,8 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 )
                 .child(crate::ui::field::input_slot(
                     bare_input(&search, false).text_sm_tw(),
-                )),
+                ))
+                .child(mark(Mark::Search)),
         );
     let _ = placeholder_color(cx);
 

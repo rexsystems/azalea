@@ -10,3 +10,4 @@ pub mod host_status;
 pub mod server_panel;
 pub mod sync_resolution;
 pub mod tab_bar;
+pub mod tour;

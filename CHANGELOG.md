@@ -23,6 +23,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
   - **Minecraft**: shows up where a Minecraft server is. Its console with colors and commands, who plays (kick, ban, operators, whitelist), TPS, start, stop and restart, and backups of the world while people play, which one click restores.
 - A link to `localhost` in an SSH terminal opens the server's page, not one of your own computer.
 - Services that take root to start or stop ask for the password right there. They used to open another tab for it.
+- A short look around for whoever starts Azalea the first time: four cards on the first page, three beside the first terminal. "Show me around" in the commands (Ctrl+/) brings them back.
 
 ### Changed
 

@@ -53,6 +53,18 @@ pub struct SyncDialogs {
     consent_checked: bool,
 }
 
+impl SyncDialogs {
+    /// One of them is open, or about to be.
+    pub fn asks(&self) -> bool {
+        !self.consent_checked
+            || self.show_telemetry_consent
+            || self.show_ai_consent
+            || self.post_connect.is_some()
+            || self.auto_prompt.is_some()
+            || self.auto_preview.is_some()
+    }
+}
+
 fn clean(err: &str) -> String {
     err.strip_prefix("Error:")
         .map(|s| s.trim_start().to_string())

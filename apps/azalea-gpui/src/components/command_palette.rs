@@ -32,6 +32,7 @@ pub enum PaletteAction {
     CycleLayout,
     Recordings,
     SignIn,
+    Tour,
     Server(ServerTab),
     Host(String),
     Workspace(String),
@@ -206,6 +207,14 @@ impl AppState {
                 "record replay asciicast cast playback",
             ),
         ];
+        actions.push(item(
+            PaletteAction::Tour,
+            "Show me around",
+            "Points at what is on this page",
+            "Actions",
+            IconName::HelpCircle,
+            "tour help start guide tutorial learn",
+        ));
         if let Some(name) = self.server_name() {
             for tab in self.server_tabs() {
                 let (label, about, icon, words) = tab.in_palette();
@@ -403,6 +412,7 @@ impl AppState {
                 self.type_shell_integration_installer(cx);
             }
             PaletteAction::Recordings => self.open_recordings(cx),
+            PaletteAction::Tour => self.tour_start(window, cx),
             PaletteAction::Server(tab) => {
                 self.viewing_terminal = true;
                 self.after_view_change(cx);
