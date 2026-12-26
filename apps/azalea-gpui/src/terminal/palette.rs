@@ -63,9 +63,9 @@ pub fn palette(theme: &str) -> Palette {
             cursor: "#000000",
             selection: "#00000022",
             ansi: [
-                "#000000", "#dc2626", "#16a34a", "#ca8a04", "#2563eb", "#9333ea", "#0891b2",
-                "#404040", "#737373", "#ef4444", "#22c55e", "#eab308", "#3b82f6", "#a855f7",
-                "#06b6d4", "#111111",
+                "#000000", "#dc2626", "#15803d", "#a16207", "#2563eb", "#9333ea", "#0e7490",
+                "#404040", "#737373", "#ef4444", "#16a34a", "#ca8a04", "#3b82f6", "#a855f7",
+                "#0891b2", "#111111",
             ],
         },
         "snow" => Palette {
@@ -74,8 +74,8 @@ pub fn palette(theme: &str) -> Palette {
             selection: "#1d4ed833",
             ansi: [
                 "#0b1f3a", "#dc2626", "#15803d", "#a16207", "#1d4ed8", "#7e22ce", "#0e7490",
-                "#35527a", "#6b86a8", "#ef4444", "#22c55e", "#eab308", "#3b82f6", "#a855f7",
-                "#06b6d4", "#0b1f3a",
+                "#35527a", "#6b86a8", "#ef4444", "#16a34a", "#ca8a04", "#3b82f6", "#a855f7",
+                "#0891b2", "#0b1f3a",
             ],
         },
         "pearl" => Palette {
@@ -84,8 +84,8 @@ pub fn palette(theme: &str) -> Palette {
             selection: "#0f766e33",
             ansi: [
                 "#2a1f18", "#b91c1c", "#15803d", "#a16207", "#1d4ed8", "#9d174d", "#0f766e",
-                "#6a5346", "#9a8172", "#ef4444", "#22c55e", "#eab308", "#3b82f6", "#db2777",
-                "#14b8a6", "#2a1f18",
+                "#6a5346", "#9a8172", "#ef4444", "#16a34a", "#ca8a04", "#3b82f6", "#db2777",
+                "#0d9488", "#2a1f18",
             ],
         },
         _ => Palette {
@@ -98,5 +98,37 @@ pub fn palette(theme: &str) -> Palette {
                 "#67e8f9", "#ffffff",
             ],
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{css, tokens_for, THEMES};
+
+    /// How bright a color looks, 0 to 1.
+    fn light(c: gpui::Hsla) -> f32 {
+        let c = c.to_rgb();
+        let part = |v: f32| match v {
+            v if v <= 0.04045 => v / 12.92,
+            v => ((v + 0.055) / 1.055).powf(2.4),
+        };
+        0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    }
+
+    #[test]
+    fn text_reads_well_in_every_theme() {
+        for theme in THEMES {
+            let p = palette(theme.id.as_str());
+            let on = light(tokens_for(theme.id).terminal_bg);
+            let contrast = |c: &str| {
+                let of = light(css(c));
+                (of.max(on) + 0.05) / (of.min(on) + 0.05)
+            };
+            assert!(contrast(p.foreground) > 7., "{}", theme.name);
+            for (i, c) in p.ansi.iter().enumerate().skip(1) {
+                assert!(contrast(c) > 2.3, "{} {i}: {}", theme.name, contrast(c));
+            }
+        }
     }
 }

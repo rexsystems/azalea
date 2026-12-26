@@ -95,8 +95,6 @@ pub struct TermShared {
     /// Set when the shell reported something new (cwd, a finished command).
     pub shell_dirty: AtomicBool,
     dirty: AtomicBool,
-    /// The xterm palette is read once, when the terminal is created.
-    pub theme: String,
 }
 
 static TERMS: OnceLock<Mutex<HashMap<String, Arc<TermShared>>>> = OnceLock::new();
@@ -124,7 +122,7 @@ pub fn prompt_at_cursor(id: &str) -> Option<String> {
     (!end.is_empty() && !end.ends_with([':', '?', ']'])).then(|| prompt.clone())
 }
 
-fn create(id: &str, theme: &str) -> Arc<TermShared> {
+fn create(id: &str) -> Arc<TermShared> {
     let config = Config {
         scrolling_history: SCROLLBACK,
         ..Default::default()
@@ -141,7 +139,6 @@ fn create(id: &str, theme: &str) -> Arc<TermShared> {
         shell: Mutex::new(shell::ShellInfo::default()),
         shell_dirty: AtomicBool::new(false),
         dirty: AtomicBool::new(false),
-        theme: theme.to_string(),
     });
     terms().lock().insert(id.to_string(), shared.clone());
     shared
@@ -216,8 +213,7 @@ pub fn on_event(id: &str, event: Event, cx: &mut App) {
             }
         }
         Event::ColorRequest(index, format) => {
-            let Some(shared) = shared(id) else { return };
-            let rgb = rgb_of(view::palette_color(&shared.theme, index, cx));
+            let rgb = rgb_of(view::palette_color(index, cx));
             let reply = format(rgb);
             write_raw(id, reply.as_bytes(), cx);
         }
@@ -430,8 +426,7 @@ fn replay_term(id: &str, cols: usize, rows: usize) -> Term<Listener> {
 
 /// A read-only terminal of a fixed size for playing a recording.
 pub fn mount_replay(id: &str, cols: usize, rows: usize, cx: &mut App) -> Entity<TerminalView> {
-    let theme = crate::theme::current_theme_id(cx).as_str().to_string();
-    let shared = create(id, &theme);
+    let shared = create(id);
     *shared.term.lock() = replay_term(id, cols, rows);
     let id_owned = id.to_string();
     let view = cx.new(|cx| {
@@ -562,8 +557,7 @@ impl AppState {
         if self.terminal_views.contains_key(id) {
             return;
         }
-        let theme = crate::theme::current_theme_id(cx).as_str().to_string();
-        let shared = shared(id).unwrap_or_else(|| create(id, &theme));
+        let shared = shared(id).unwrap_or_else(|| create(id));
         // Suggestions come from this host's history ("local" for this computer).
         let host_key = if local {
             "local".to_string()

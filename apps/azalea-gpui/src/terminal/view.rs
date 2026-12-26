@@ -309,10 +309,10 @@ fn xterm_256(index: u8) -> Hsla {
     }
 }
 
-/// A color from the palette the terminal was created with; 256 is the
-/// foreground, 257 the background and 258 the cursor.
-pub fn palette_color(theme: &str, index: usize, cx: &App) -> Hsla {
-    let p = palette::palette(theme);
+/// A color of the theme's palette; 256 is the foreground, 257 the background
+/// and 258 the cursor.
+pub fn palette_color(index: usize, cx: &App) -> Hsla {
+    let p = palette::palette(crate::theme::current_theme_id(cx).as_str());
     match index {
         0..=15 => css(p.ansi[index]),
         16..=255 => xterm_256(index as u8),
@@ -331,8 +331,8 @@ struct Colors {
 }
 
 impl Colors {
-    fn new(theme: &str, cx: &App) -> Self {
-        let p = palette::palette(theme);
+    fn new(cx: &App) -> Self {
+        let p = palette::palette(crate::theme::current_theme_id(cx).as_str());
         let mut ansi = [Hsla::default(); 16];
         for (i, c) in p.ansi.iter().enumerate() {
             ansi[i] = css(c);
@@ -2020,7 +2020,7 @@ fn paint_grid(
     cx: &mut App,
 ) {
     let this = view.read(cx);
-    let mut colors = Colors::new(&this.shared.theme, cx);
+    let mut colors = Colors::new(cx);
     if let Some(c) = this.session_color {
         colors.bg = tinted(colors.bg, c);
     }
