@@ -51,13 +51,13 @@ pub fn render_dialogs(
     if let Some(el) = render_select_key(state, window, cx) {
         out.push(el);
     }
-    if let Some(el) = render_key_mismatch(state, cx) {
-        out.push(el);
+    let key = render_key_mismatch(state, window, cx);
+    let key = key.or_else(|| render_unknown_host_key(state, window, cx));
+    if key.is_none() {
+        state.pages.key_question = None;
     }
+    out.extend(key);
     if let Some(el) = render_auth_prompt(state, window, cx) {
-        out.push(el);
-    }
-    if let Some(el) = render_unknown_host_key(state, cx) {
         out.push(el);
     }
     if let Some(el) = crate::app::snippet_vars::render(state, window, cx) {
@@ -439,8 +439,71 @@ fn render_select_key(
     ))
 }
 
+/// How long a question about a key is there before Enter means yes: until
+/// then it was meant for something else.
+const TIME_TO_READ: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// A question about a server's key. It has the keyboard while it is open:
+/// Escape says no, Enter says yes unless that is dangerous. `answer` can be
+/// called twice, and only the first time counts.
+fn key_question(
+    state: &mut AppState,
+    session: &str,
+    confirm: &crate::ui::overlay::Confirm,
+    answer: impl Fn(bool, &mut AppState, &mut Context<AppState>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let focus = state.pages.key_focus.clone();
+    let focus = focus.unwrap_or_else(|| cx.focus_handle());
+    state.pages.key_focus = Some(focus.clone());
+    let new = !matches!(&state.pages.key_question, Some((asked, _)) if asked == session);
+    if new {
+        let before = window.focused(cx).filter(|before| *before != focus);
+        state.pages.key_before = before.or(state.pages.key_before.take());
+        state.pages.key_question = Some((session.to_string(), std::time::Instant::now()));
+        window.focus(&focus, cx);
+    }
+    let asked = state.pages.key_question.as_ref().map(|(_, at)| *at);
+    let (weak, before) = (cx.entity().downgrade(), state.pages.key_before.clone());
+    let answer = std::rc::Rc::new(move |yes: bool, window: &mut Window, cx: &mut gpui::App| {
+        let _ = weak.update(cx, |this, cx| answer(yes, this, cx));
+        if let Some(before) = &before {
+            window.focus(before, cx);
+        }
+    });
+    let (yes, no, key) = (answer.clone(), answer.clone(), answer);
+    let danger = confirm.danger;
+    let dialog = confirm_dialog(
+        confirm,
+        move |window, cx| yes(true, window, cx),
+        move |window, cx| no(false, window, cx),
+        cx,
+    );
+    div()
+        .absolute()
+        .inset_0()
+        .track_focus(&focus)
+        .on_key_down(move |ev, window, cx| {
+            let read = asked.is_some_and(|at| at.elapsed() > TIME_TO_READ);
+            match ev.keystroke.key.as_str() {
+                "escape" => key(false, window, cx),
+                "enter" if read && !ev.is_held && !danger => key(true, window, cx),
+                "enter" => {}
+                _ => return,
+            }
+            cx.stop_propagation();
+        })
+        .child(dialog)
+        .into_any_element()
+}
+
 /// The "Server key changed" confirm.
-fn render_key_mismatch(state: &mut AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+fn render_key_mismatch(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     let m = state.key_mismatches.first()?.clone();
     let confirm = crate::ui::overlay::Confirm::new(
         "Server key changed",
@@ -451,35 +514,34 @@ fn render_key_mismatch(state: &mut AppState, cx: &mut Context<AppState>) -> Opti
     )
     .confirm_label("Replace & connect")
     .danger();
-    let weak = cx.entity().downgrade();
-    let weak2 = weak.clone();
-    let sid = m.session_id.clone();
-    Some(confirm_dialog(
+    let session = m.session_id.clone();
+    let answer = move |yes: bool, this: &mut AppState, cx: &mut Context<AppState>| {
+        this.key_mismatches.retain(|k| k.session_id != session);
+        cx.notify();
+        if yes {
+            let core = crate::bridge::core(cx);
+            match crate::api::trust_host_key(&core, session.clone()) {
+                Ok(_) => this.restart_session(&session, cx),
+                Err(e) => this.set_status(e, cx),
+            }
+        }
+    };
+    Some(key_question(
+        state,
+        &m.session_id,
         &confirm,
-        move |_, cx| {
-            let session_id = m.session_id.clone();
-            let _ = weak.update(cx, |this, cx| {
-                this.key_mismatches.retain(|k| k.session_id != session_id);
-                let core = crate::bridge::core(cx);
-                if let Err(e) = crate::api::trust_host_key(&core, session_id.clone()) {
-                    this.set_status(e, cx);
-                    return;
-                }
-                this.restart_session(&session_id, cx);
-            });
-        },
-        move |_, cx| {
-            let _ = weak2.update(cx, |this, cx| {
-                this.key_mismatches.retain(|k| k.session_id != sid);
-                cx.notify();
-            });
-        },
+        answer,
+        window,
         cx,
     ))
 }
 
 /// The "Unknown server key" confirm.
-fn render_unknown_host_key(state: &mut AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+fn render_unknown_host_key(
+    state: &mut AppState,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
     let k = state.unknown_host_keys.first()?.clone();
     let confirm = crate::ui::overlay::Confirm::new(
         format!("First time on {}", k.hostname),
@@ -489,38 +551,24 @@ fn render_unknown_host_key(state: &mut AppState, cx: &mut Context<AppState>) -> 
         ),
     )
     .confirm_label("Trust & connect");
-    let weak = cx.entity().downgrade();
-    let weak2 = weak.clone();
-    let sid = k.session_id.clone();
-    // ConfirmDialog calls onConfirm and then onCancel; only answer once.
-    let answered = std::rc::Rc::new(std::cell::Cell::new(false));
-    let a2 = answered.clone();
-    Some(confirm_dialog(
-        &confirm,
-        move |_, cx| {
-            answered.set(true);
-            let _ = weak.update(cx, |this, cx| {
-                this.unknown_host_keys
-                    .retain(|x| x.session_id != k.session_id);
-                if let Err(e) = crate::api::respond_host_key(k.session_id.clone(), true) {
-                    this.set_status(e, cx);
-                }
-                cx.notify();
-            });
-        },
-        move |_, cx| {
-            if a2.get() {
-                return;
+    let session = k.session_id.clone();
+    let answer = move |yes: bool, this: &mut AppState, cx: &mut Context<AppState>| {
+        let before = this.unknown_host_keys.len();
+        this.unknown_host_keys.retain(|x| x.session_id != session);
+        if this.unknown_host_keys.len() != before {
+            let told = crate::api::respond_host_key(session.clone(), yes);
+            if let (Err(e), true) = (told, yes) {
+                this.set_status(e, cx);
             }
-            let _ = weak2.update(cx, |this, cx| {
-                let before = this.unknown_host_keys.len();
-                this.unknown_host_keys.retain(|x| x.session_id != sid);
-                if this.unknown_host_keys.len() != before {
-                    let _ = crate::api::respond_host_key(sid.clone(), false);
-                }
-                cx.notify();
-            });
-        },
+        }
+        cx.notify();
+    };
+    Some(key_question(
+        state,
+        &k.session_id,
+        &confirm,
+        answer,
+        window,
         cx,
     ))
 }

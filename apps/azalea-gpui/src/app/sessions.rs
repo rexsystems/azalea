@@ -228,6 +228,11 @@ impl AppState {
     pub fn select_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.active_tab_id = Some(tab_id.to_string());
         self.viewing_terminal = true;
+        // The bar below says "Connected to" the one before.
+        let tab = self.active_tab().filter(|_| !api::is_local_session(tab_id));
+        if let Some(tab) = tab.filter(|tab| tab.status == TabStatus::Connected) {
+            self.status_message = format!("Connected to {}", tab.title).into();
+        }
         self.after_view_change(cx);
         self.focus_active_terminal(cx);
         cx.notify();

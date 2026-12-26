@@ -67,6 +67,11 @@ pub struct Pages {
     pub prompt_seq: usize,
     /// Has the keyboard while a question is open, and who had it before.
     pub confirm_focus: Option<gpui::FocusHandle>,
+    /// The question about a server's key: whose, and since when it is open.
+    pub key_question: Option<(String, std::time::Instant)>,
+    pub key_focus: Option<gpui::FocusHandle>,
+    /// What had the keyboard before it.
+    pub key_before: Option<gpui::FocusHandle>,
     pub confirm_before: Option<gpui::FocusHandle>,
     pub confirm_opened: bool,
     /// Bumped for every question.
