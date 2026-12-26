@@ -44,8 +44,6 @@ pub struct AgentPanelUi {
     pub panes: HashMap<String, AgentPane>,
     /// Terminals whose panel shows the choice of agents.
     choosing: Option<String>,
-    /// Terminals whose panel shows Azalea's own chat.
-    chat: std::collections::HashSet<String>,
     error: Option<String>,
     width: Option<f32>,
     resizing: Option<(f32, f32)>,
@@ -53,21 +51,9 @@ pub struct AgentPanelUi {
     found: HashMap<AgentKind, bool>,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Choice {
-    Agent(AgentKind),
-    Chat,
-}
-
-fn choice() -> Option<Choice> {
-    parse_choice(kv::get(CHOICE_KEY).as_deref())
-}
-
-fn parse_choice(saved: Option<&str>) -> Option<Choice> {
-    match saved? {
-        "chat" => Some(Choice::Chat),
-        id => AgentKind::from_id(id).map(Choice::Agent),
-    }
+/// The one that was used last.
+fn choice() -> Option<AgentKind> {
+    AgentKind::from_id(&kv::get(CHOICE_KEY)?)
 }
 
 fn stored_width() -> f32 {
@@ -115,16 +101,8 @@ impl AppState {
             pane.waiting = false;
             let id = pane.id.clone();
             self.focus_agent(&id, cx);
-        } else {
-            match choice() {
-                Some(Choice::Agent(kind)) if self.agent_found(kind) => {
-                    self.start_agent(&tab_id, kind, cx)
-                }
-                Some(Choice::Chat) if ai::is_enabled() => {
-                    self.agent_panel.chat.insert(tab_id);
-                }
-                _ => {}
-            }
+        } else if let Some(kind) = choice().filter(|kind| self.agent_found(*kind)) {
+            self.start_agent(&tab_id, kind, cx);
         }
         cx.notify();
     }
@@ -157,7 +135,6 @@ impl AppState {
         self.stop_agent(tab_id, cx);
         self.agent_panel.error = None;
         self.agent_panel.choosing = None;
-        self.agent_panel.chat.remove(tab_id);
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
             return;
         };
@@ -206,7 +183,6 @@ impl AppState {
 
     /// Ends a terminal's agent and forgets its panel.
     pub fn stop_agent(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.agent_panel.chat.remove(tab_id);
         agent::unbind(tab_id);
         let Some(pane) = self.agent_panel.panes.remove(tab_id) else {
             return;
@@ -307,8 +283,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// The panel beside the active terminal: an agent, the choice of one, or
-    /// Azalea's own chat.
+    /// The panel beside the active terminal: an agent, or the choice of one.
     pub fn render_ai_side_panel(
         &mut self,
         window: &mut Window,
@@ -318,15 +293,9 @@ impl AppState {
             self.viewing_terminal && Some(id) == self.active_tab_id.as_ref() && available()
         });
         let choosing = tab_id.is_some() && self.agent_panel.choosing == tab_id;
-        let chat = tab_id
-            .as_ref()
-            .is_some_and(|id| self.agent_panel.chat.contains(id))
-            && !choosing;
-        // The chat also hears that it is hidden, to stop what it runs.
-        let chat_panel = self.render_ai_panel(chat, window, cx);
         let shown = tab_id
             .as_ref()
-            .filter(|_| !choosing && !chat)
+            .filter(|_| !choosing)
             .and_then(|id| self.agent_panel.panes.get(id))
             .map(|pane| pane.id.clone());
         for pane in self.agent_panel.panes.values() {
@@ -340,10 +309,6 @@ impl AppState {
             }
         }
         let tab_id = tab_id?;
-        if chat {
-            return chat_panel;
-        }
-
         let t = cx.az().clone();
         let pane = self
             .agent_panel
@@ -676,24 +641,6 @@ impl AppState {
                     }),
             );
         }
-        if ai::is_enabled() {
-            let tab = tab_id.to_string();
-            list = list.child(
-                div()
-                    .id("agent-chat")
-                    .cursor_pointer()
-                    .text_xs_tw()
-                    .text_color(t.text_muted)
-                    .hover(|s| s.text_color(t.text))
-                    .child("Use Azalea's own chat, with an API key or a local model")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        kv::set(CHOICE_KEY, "chat");
-                        this.agent_panel.choosing = None;
-                        this.agent_panel.chat.insert(tab.clone());
-                        cx.notify();
-                    })),
-            );
-        }
         if current.is_some() {
             list = list.child(
                 div()
@@ -751,21 +698,6 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_last_choice_comes_back() {
-        assert_eq!(
-            parse_choice(Some("claude")),
-            Some(Choice::Agent(AgentKind::Claude))
-        );
-        assert_eq!(
-            parse_choice(Some("codex")),
-            Some(Choice::Agent(AgentKind::Codex))
-        );
-        assert_eq!(parse_choice(Some("chat")), Some(Choice::Chat));
-        assert_eq!(parse_choice(Some("other")), None);
-        assert_eq!(parse_choice(None), None);
-    }
 
     #[test]
     fn the_terminal_keeps_some_room() {

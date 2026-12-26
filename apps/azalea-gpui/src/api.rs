@@ -615,11 +615,8 @@ pub async fn voice_test_reply(app: &AppHandle) -> R<()> {
 
 // ---------- AI ----------
 
-pub use c::ai::{AiModelInfo, AiWebSource};
+pub use c::ai::AiModelInfo;
 
-fn ai_cancels(app: &AppHandle) -> azalea_core::host::State<'static, c::ai::AiCancelMap> {
-    app.state::<c::ai::AiCancelMap>()
-}
 fn accounts(app: &AppHandle) -> azalea_core::host::State<'static, SharedAccountRegistry> {
     app.state::<SharedAccountRegistry>()
 }
@@ -633,9 +630,6 @@ pub fn ai_clear_api_key(provider_id: String) -> R<()> {
 pub fn ai_api_key_present(provider_id: String) -> R<bool> {
     c::ai::ai_api_key_present(provider_id)
 }
-pub fn ai_chat_cancel(app: &AppHandle, request_id: String) -> R<()> {
-    c::ai::ai_chat_cancel(request_id, ai_cancels(app))
-}
 pub async fn ai_list_models(
     app: &AppHandle,
     provider_id: String,
@@ -645,15 +639,6 @@ pub async fn ai_list_models(
 }
 pub async fn ai_server_config(app: &AppHandle) -> R<serde_json::Value> {
     c::ai::ai_server_config(sync(app), accounts(app)).await
-}
-pub async fn ai_web_search(
-    app: &AppHandle,
-    request_id: String,
-    provider: String,
-    query: String,
-    base_url: String,
-) -> R<Vec<AiWebSource>> {
-    c::ai::ai_web_search(request_id, provider, query, base_url, ai_cancels(app)).await
 }
 /// `aiChat`: one non-streamed reply. `messages` are (role, content).
 pub async fn ai_chat(
@@ -674,70 +659,6 @@ pub async fn ai_chat(
     .map_err(|e| e.to_string())?;
     let result = c::ai::ai_chat(input, sync(app), accounts(app)).await?;
     Ok(result.content)
-}
-
-/// A picture sent with a chat message: MIME type and base64 bytes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AiImage {
-    pub mime: String,
-    pub data: String,
-}
-
-/// One message of a chat request.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AiTurn {
-    pub role: String,
-    pub content: String,
-    pub images: Vec<AiImage>,
-}
-
-impl AiTurn {
-    pub fn new(role: impl Into<String>, content: impl Into<String>) -> Self {
-        Self {
-            role: role.into(),
-            content: content.into(),
-            images: Vec::new(),
-        }
-    }
-
-    fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "role": self.role,
-            "content": self.content,
-            "images": self.images.iter().map(|i| serde_json::json!({"mime": i.mime, "data": i.data})).collect::<Vec<_>>(),
-        })
-    }
-}
-
-/// `aiChatStream`: deltas arrive on `on_event` until done or error.
-#[allow(clippy::too_many_arguments)]
-pub async fn ai_chat_stream(
-    app: &AppHandle,
-    request_id: String,
-    provider_id: String,
-    dialect: String,
-    base_url: String,
-    model: String,
-    messages: Vec<AiTurn>,
-    on_event: impl Fn(c::ai::AiStreamEvent) + Send + Sync + 'static,
-) -> R<()> {
-    let input: c::ai::AiChatInput = serde_json::from_value(serde_json::json!({
-        "providerId": provider_id,
-        "dialect": dialect,
-        "baseUrl": base_url,
-        "model": model,
-        "messages": messages.iter().map(AiTurn::to_json).collect::<Vec<_>>(),
-    }))
-    .map_err(|e| e.to_string())?;
-    c::ai::ai_chat_stream(
-        request_id,
-        input,
-        azalea_core::host::ipc::Channel::new(on_event),
-        ai_cancels(app),
-        sync(app),
-        accounts(app),
-    )
-    .await
 }
 
 // ---------- MCP (AI tools) ----------

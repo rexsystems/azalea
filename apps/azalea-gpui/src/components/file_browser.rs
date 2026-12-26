@@ -493,7 +493,7 @@ impl AppState {
         ) else {
             return;
         };
-        let prepared = match clipboard::prepare_image(&img, None) {
+        let prepared = match clipboard::prepare_image(&img) {
             Ok(p) => p,
             Err(e) => {
                 self.file_browser.notice = Some(e);

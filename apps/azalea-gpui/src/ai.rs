@@ -1,5 +1,5 @@
-//! lib/ai.ts: providers, the stored AI preferences and the on/off switch.
-//! Chats and memory live in `ai_chats`.
+//! lib/ai.ts: the on/off switch for AI, and the provider and model the voice
+//! assistant answers with.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -330,15 +330,6 @@ pub struct AiPrefs {
     pub model: String,
     pub custom_base_url: String,
     pub region: String,
-    /// "ask" | "agent"
-    pub mode: String,
-    /// "confirm" | "full"
-    pub access: String,
-    pub include_terminal_context: bool,
-    pub web_search_enabled: bool,
-    /// "mwmbl" | "duckduckgo" | "tavily" | "brave" | "searxng"
-    pub web_search_provider: String,
-    pub web_search_url: String,
     pub custom_models: BTreeMap<String, Vec<String>>,
     /// Kept as stored: the web keeps whatever object it finds here.
     pub provider_settings: Map<String, Value>,
@@ -365,13 +356,6 @@ fn default_prefs() -> AiPrefs {
         model: "gpt-6.1-terra".into(),
         custom_base_url: String::new(),
         region: "us-east-1".into(),
-        mode: "ask".into(),
-        access: "confirm".into(),
-        include_terminal_context: true,
-        web_search_enabled: true,
-        // DuckDuckGo covers niche product docs better than Mwmbl's sparse index.
-        web_search_provider: "duckduckgo".into(),
-        web_search_url: String::new(),
         custom_models: BTreeMap::new(),
         provider_settings: Map::new(),
     }
@@ -454,10 +438,6 @@ fn from_object(parsed: &Map<String, Value>) -> AiPrefs {
         Some(m) => m.to_string(),
         None => provider(&provider_id).default_model.to_string(),
     };
-    let web = match str_of("webSearchProvider") {
-        Some(p @ ("duckduckgo" | "tavily" | "brave" | "searxng")) => p.to_string(),
-        _ => "mwmbl".to_string(),
-    };
     AiPrefs {
         provider_id,
         model,
@@ -466,22 +446,6 @@ fn from_object(parsed: &Map<String, Value>) -> AiPrefs {
             .filter(|r| !r.is_empty())
             .unwrap_or("us-east-1")
             .to_string(),
-        mode: if str_of("mode") == Some("agent") {
-            "agent"
-        } else {
-            "ask"
-        }
-        .into(),
-        access: if str_of("access") == Some("full") {
-            "full"
-        } else {
-            "confirm"
-        }
-        .into(),
-        include_terminal_context: parsed.get("includeTerminalContext") != Some(&Value::Bool(false)),
-        web_search_enabled: parsed.get("webSearchEnabled") != Some(&Value::Bool(false)),
-        web_search_provider: web,
-        web_search_url: str_of("webSearchUrl").unwrap_or("").to_string(),
         custom_models: sanitize_custom_models(parsed.get("customModels")),
         provider_settings: parsed
             .get("providerSettings")

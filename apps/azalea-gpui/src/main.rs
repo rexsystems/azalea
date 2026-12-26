@@ -12,7 +12,6 @@
 )]
 
 mod ai;
-mod ai_chats;
 mod ai_command;
 mod analytics;
 mod api;
@@ -24,6 +23,7 @@ mod components;
 mod custom_css;
 mod integrations;
 mod kv;
+mod old_chats;
 mod pages;
 mod prefs;
 mod selfhost_url;

@@ -791,7 +791,6 @@ dependencies = [
  "include_dir",
  "ksni",
  "libc",
- "markdown",
  "minisign-verify",
  "notify-rust",
  "objc2-foundation 0.3.2",

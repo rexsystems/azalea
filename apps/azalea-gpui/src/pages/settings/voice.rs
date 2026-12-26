@@ -388,7 +388,9 @@ pub(super) fn render(
             .child("“Hey Azalea, wake up server [saved host name]”")
             .child("“Hei Azalea, pornește serverul [numele salvat]”")
             .child("“Hey Azalea, open Azalea” · “Hey Azalea, status”")
-            .child("“Hey Azalea, ask ai [question]” (uses Settings → AI when configured)"),
+            .child(
+                "“Hey Azalea, ask AI [question]” (answers with the provider from Settings → AI)",
+            ),
     );
     if let Some(cmd) = status.last_command.clone() {
         out = out.child(

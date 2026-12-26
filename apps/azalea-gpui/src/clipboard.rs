@@ -1,5 +1,5 @@
-//! What a paste holds, and turning pasted pictures into files a model or a
-//! server can take. Shared by the terminal, the file browser and the AI chat.
+//! What a paste holds, and turning pasted pictures into files a server can
+//! take. Shared by the terminal and the file browser.
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -39,27 +39,20 @@ pub fn classify(item: &ClipboardItem) -> Option<Pasted> {
     image.map(Pasted::Image)
 }
 
-/// A picture ready to send or save.
+/// A picture ready to save.
 #[derive(Clone, Debug)]
 pub struct PreparedImage {
-    pub mime: &'static str,
     pub ext: &'static str,
     pub bytes: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
 }
 
-/// Limits for pictures sent to a model: Anthropic scales anything over 1568
-/// pixels down anyway and refuses files over 5 MB; OpenAI's limits are wider.
-pub const MODEL_MAX_SIDE: u32 = 1568;
-pub const MODEL_MAX_BYTES: usize = 4_500_000;
-
-fn kept_format(format: ImageFormat) -> Option<(&'static str, &'static str, image::ImageFormat)> {
+/// The extension of a picture that is saved as it is.
+fn kept_format(format: ImageFormat) -> Option<&'static str> {
     match format {
-        ImageFormat::Png => Some(("image/png", "png", image::ImageFormat::Png)),
-        ImageFormat::Jpeg => Some(("image/jpeg", "jpg", image::ImageFormat::Jpeg)),
-        ImageFormat::Webp => Some(("image/webp", "webp", image::ImageFormat::WebP)),
-        ImageFormat::Gif => Some(("image/gif", "gif", image::ImageFormat::Gif)),
+        ImageFormat::Png => Some("png"),
+        ImageFormat::Jpeg => Some("jpg"),
+        ImageFormat::Webp => Some("webp"),
+        ImageFormat::Gif => Some("gif"),
         _ => None,
     }
 }
@@ -78,91 +71,29 @@ fn decoder_format(format: ImageFormat) -> Option<image::ImageFormat> {
     })
 }
 
-/// Makes a pasted picture into PNG, JPEG, WebP or GIF bytes. With `limit`
-/// (longest side, bytes) a larger picture is scaled down and, if PNG is
-/// still too big, saved as JPEG. Other formats (BMP, TIFF, ...) become PNG.
-pub fn prepare_image(img: &Image, limit: Option<(u32, usize)>) -> Result<PreparedImage, String> {
+/// Makes a pasted picture into PNG, JPEG, WebP or GIF bytes: other formats
+/// (BMP, TIFF, …) become PNG.
+pub fn prepare_image(img: &Image) -> Result<PreparedImage, String> {
     let Some(format) = decoder_format(img.format) else {
         return Err("This kind of picture can't be pasted. Copy it as PNG or JPEG.".into());
     };
-    let (width, height) = image::ImageReader::with_format(Cursor::new(&img.bytes), format)
-        .into_dimensions()
-        .map_err(|e| format!("Couldn't read the pasted picture: {e}"))?;
-    let fits =
-        limit.is_none_or(|(side, bytes)| width.max(height) <= side && img.bytes.len() <= bytes);
-    if let (true, Some((mime, ext, _))) = (fits, kept_format(img.format)) {
+    if let Some(ext) = kept_format(img.format) {
+        // Its start says whether it is a picture at all.
+        image::ImageReader::with_format(Cursor::new(&img.bytes), format)
+            .into_dimensions()
+            .map_err(|e| format!("Couldn't read the pasted picture: {e}"))?;
         return Ok(PreparedImage {
-            mime,
             ext,
             bytes: img.bytes.clone(),
-            width,
-            height,
         });
     }
-    let mut decoded = image::load_from_memory_with_format(&img.bytes, format)
+    let decoded = image::load_from_memory_with_format(&img.bytes, format)
         .map_err(|e| format!("Couldn't read the pasted picture: {e}"))?;
-    if let Some((side, _)) = limit {
-        if decoded.width().max(decoded.height()) > side {
-            decoded = decoded.resize(side, side, image::imageops::FilterType::Triangle);
-        }
-    }
-    let (w, h) = (decoded.width(), decoded.height());
-    let mut png = Vec::new();
+    let mut bytes = Vec::new();
     decoded
-        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
         .map_err(|e| format!("Couldn't convert the pasted picture: {e}"))?;
-    if limit.is_none_or(|(_, bytes)| png.len() <= bytes) {
-        return Ok(PreparedImage {
-            mime: "image/png",
-            ext: "png",
-            bytes: png,
-            width: w,
-            height: h,
-        });
-    }
-    let mut jpeg = Vec::new();
-    let rgb = decoded.to_rgb8();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut Cursor::new(&mut jpeg), 85)
-        .encode_image(&rgb)
-        .map_err(|e| format!("Couldn't convert the pasted picture: {e}"))?;
-    Ok(PreparedImage {
-        mime: "image/jpeg",
-        ext: "jpg",
-        bytes: jpeg,
-        width: w,
-        height: h,
-    })
-}
-
-/// Most bytes read from a picture file someone attaches.
-const MAX_PICTURE_FILE: u64 = 40 * 1024 * 1024;
-
-/// Reads a picture file (by its extension) for attaching. None when the file
-/// isn't a picture Azalea can read.
-pub fn image_from_path(path: &std::path::Path) -> Option<Result<Image, String>> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let format = match ext.as_str() {
-        "png" => ImageFormat::Png,
-        "jpg" | "jpeg" => ImageFormat::Jpeg,
-        "webp" => ImageFormat::Webp,
-        "gif" => ImageFormat::Gif,
-        "bmp" => ImageFormat::Bmp,
-        "tif" | "tiff" => ImageFormat::Tiff,
-        _ => return None,
-    };
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let read = || -> Result<Image, String> {
-        let size = std::fs::metadata(path).map_err(|e| format!("Couldn't open {name}: {e}"))?;
-        if size.len() > MAX_PICTURE_FILE {
-            return Err(format!("{name} is too big to attach."));
-        }
-        let bytes = std::fs::read(path).map_err(|e| format!("Couldn't open {name}: {e}"))?;
-        Ok(Image::from_bytes(format, bytes))
-    };
-    Some(read())
+    Ok(PreparedImage { ext: "png", bytes })
 }
 
 /// `paste-20261212-153012.png`, from the local time.
@@ -332,18 +263,12 @@ mod tests {
     }
 
     #[test]
-    fn small_png_is_kept_as_is() {
+    fn a_png_is_kept_as_is() {
         let image = png(40, 30);
-        let p = prepare_image(&image, Some((MODEL_MAX_SIDE, MODEL_MAX_BYTES))).unwrap();
-        assert_eq!((p.mime, p.width, p.height), ("image/png", 40, 30));
-        assert_eq!(p.bytes, image.bytes);
-    }
-
-    #[test]
-    fn large_picture_is_scaled_down() {
-        let p = prepare_image(&png(3000, 1500), Some((1000, MODEL_MAX_BYTES))).unwrap();
-        assert_eq!((p.width, p.height), (1000, 500));
-        assert_eq!(p.mime, "image/png");
+        let p = prepare_image(&image).unwrap();
+        assert_eq!((p.ext, p.bytes), ("png", image.bytes));
+        let broken = Image::from_bytes(ImageFormat::Png, b"nothing".to_vec());
+        assert!(prepare_image(&broken).is_err());
     }
 
     #[test]
@@ -353,14 +278,14 @@ mod tests {
         image::DynamicImage::ImageRgb8(img)
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Bmp)
             .unwrap();
-        let p = prepare_image(&Image::from_bytes(ImageFormat::Bmp, bytes), None).unwrap();
-        assert_eq!((p.mime, p.ext, p.width), ("image/png", "png", 5));
+        let p = prepare_image(&Image::from_bytes(ImageFormat::Bmp, bytes)).unwrap();
+        assert!(p.ext == "png" && p.bytes.starts_with(b"\x89PNG"));
     }
 
     #[test]
     fn svg_is_refused() {
         let svg = Image::from_bytes(ImageFormat::Svg, b"<svg/>".to_vec());
-        assert!(prepare_image(&svg, None).is_err());
+        assert!(prepare_image(&svg).is_err());
     }
 
     #[test]

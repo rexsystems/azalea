@@ -151,41 +151,11 @@ fn remove(id: &str) {
     terms().lock().remove(id);
 }
 
-// ---------- AI context ----------
-
-/// terminalContextRef in App.tsx: the last 8000 characters each session printed.
-static CONTEXT: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-
-fn context_map() -> &'static Mutex<HashMap<String, String>> {
-    CONTEXT.get_or_init(Default::default)
-}
-
-pub fn terminal_context(id: &str) -> String {
-    context_map().lock().get(id).cloned().unwrap_or_default()
-}
-
-fn push_context(id: &str, bytes: &[u8]) {
-    let chunk = String::from_utf8_lossy(bytes);
-    let mut map = context_map().lock();
-    let entry = map.entry(id.to_string()).or_default();
-    entry.push_str(&chunk);
-    let count = entry.chars().count();
-    if count > 8000 {
-        let cut = entry
-            .char_indices()
-            .nth(count - 8000)
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        entry.drain(..cut);
-    }
-}
-
 // ---------- output ----------
 
 /// Feeds backend output into the session's terminal. Runs on the backend
 /// thread. Returns true when the UI should be told to repaint.
 pub fn feed(id: &str, bytes: &[u8]) -> bool {
-    push_context(id, bytes);
     crate::ai_command::tap_output(id, bytes);
     let shown = crate::ai_command::through_veil(id, bytes);
     let bytes = shown.as_ref();

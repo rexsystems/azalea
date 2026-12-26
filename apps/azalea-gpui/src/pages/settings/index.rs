@@ -170,10 +170,10 @@ pub static SETTINGS_INDEX: &[Entry] = &[
     ),
     e(
         "Terminal AI",
-        "Provider, model, mode and terminal context.",
+        "Claude Code or Codex beside a terminal, and what the voice assistant answers with.",
         Tab::Ai,
         Some("Terminal AI"),
-        "ai assistant agent ask provider model api key openai anthropic claude code codex bedrock",
+        "ai assistant agent chat provider model api key openai anthropic claude code codex bedrock ollama",
     ),
     e(
         "AI tools (MCP)",

@@ -66,7 +66,6 @@ Share a terminal as a link that opens in any browser. Viewers watch live, and ca
 ### AI and voice, if you turn them on
 
 - [Claude Code or Codex beside a terminal](docs/ai.md#claude-code-and-codex), installed and signed in by you. It sees the terminal and runs what you allow, on the server
-- [Azalea's own chat](docs/ai.md#azalea-chat) that answers questions or runs commands you approve, with the provider and model you pick
 - [MCP server](docs/mcp.md) so Claude Code, Codex or Cursor can work with your hosts, with a separate switch for each kind of access
 - [Voice assistant](docs/voice.md) with local "Hey Azalea" recognition
 

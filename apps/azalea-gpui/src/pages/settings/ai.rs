@@ -1,9 +1,9 @@
-//! AiSettingsSection.tsx (with hooks/useAiModels.ts) and AiWebSearchSettings.tsx.
+//! AI: the agents beside a terminal, and what the voice assistant answers with.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, IntoElement, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, IntoElement, Window};
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use serde_json::{json, Value};
 
@@ -11,13 +11,13 @@ use crate::ai::{self, AiPrefs, RegionKind};
 use crate::api;
 use crate::app::AppState;
 use crate::bridge;
-use crate::theme::{self, with_alpha, ActiveAz};
+use crate::old_chats;
+use crate::theme::ActiveAz;
 use crate::ui::controls::{button, setting_toggle};
 use crate::ui::field::{bare_input, input_slot, set_value, value};
+use crate::ui::overlay::Confirm;
 use crate::ui::select::{opt, select};
 use crate::ui::style::{r, Tw};
-
-use super::RowCtx;
 
 thread_local! {
     /// `useAiModels`' module-level cache: provider scope → models.
@@ -25,30 +25,15 @@ thread_local! {
 }
 
 #[derive(Default)]
-pub(crate) struct ModelsState {
+struct ModelsState {
     catalog: Option<(String, Vec<(String, String)>)>,
-    pub(crate) loading: bool,
-    pub(crate) error: Option<String>,
-    pub(crate) revision: u64,
+    loading: bool,
+    error: Option<String>,
+    revision: u64,
     server_config: Option<Value>,
     /// The inputs the load effect last ran with.
     effect_key: Option<String>,
     seq: u64,
-}
-
-#[derive(Default)]
-struct WebUi {
-    key: Option<Entity<InputState>>,
-    key_placeholder: String,
-    key_present: bool,
-    busy: bool,
-    status: Option<String>,
-    error: Option<String>,
-    results: Vec<(String, String)>,
-    request: Option<String>,
-    seen: Option<String>,
-    seq: u64,
-    url: Option<Entity<InputState>>,
 }
 
 #[derive(Default)]
@@ -65,10 +50,11 @@ pub struct AiSettingsUi {
     seen_provider: Option<String>,
     key_seq: u64,
     models: ModelsState,
-    web: WebUi,
+    /// Chats left from Azalea's own chat, counted once.
+    old_chats: Option<usize>,
 }
 
-pub(crate) fn models_for(prefs: &AiPrefs, m: &ModelsState) -> Vec<(String, String)> {
+fn models_for(prefs: &AiPrefs, m: &ModelsState) -> Vec<(String, String)> {
     let p = prefs.provider();
     let url = prefs.base_url();
     let scope = format!("{}:{}", prefs.provider_id, url);
@@ -148,16 +134,6 @@ impl AppState {
 
     /// The `useAiModels` load effect.
     fn ai_models_effect(&mut self, prefs: &AiPrefs, cx: &mut Context<Self>) {
-        self.ai_models_effect_for(prefs, |s| &mut s.pages.settings.ai.models, cx);
-    }
-
-    /// `useAiModels` for whichever view keeps `ModelsState` (settings, AI panel).
-    pub(crate) fn ai_models_effect_for(
-        &mut self,
-        prefs: &AiPrefs,
-        pick: fn(&mut AppState) -> &mut ModelsState,
-        cx: &mut Context<Self>,
-    ) {
         let p = prefs.provider();
         let url = prefs.base_url();
         let scope = format!("{}:{}", p.id, url);
@@ -170,7 +146,7 @@ impl AppState {
         } else {
             String::new()
         };
-        let m = pick(self);
+        let m = &mut self.pages.settings.ai.models;
         let key = format!(
             "{}|{}|{}|{}|{}",
             p.id, p.supports_model_list, scope, m.revision, account
@@ -208,13 +184,13 @@ impl AppState {
                 }
             };
             let _ = this.update(cx, |this, cx| {
-                if pick(this).seq != seq {
+                if this.pages.settings.ai.models.seq != seq {
                     return;
                 }
                 let mut result = result;
                 if let Ok((_, Some(config))) = &result {
                     let config = config.clone();
-                    pick(this).server_config = Some(config.clone());
+                    this.pages.settings.ai.models.server_config = Some(config.clone());
                     if config["enabled"].as_bool() != Some(true) {
                         result = Err(
                             "Error: AI is disabled on this server. Its administrator can enable it in the dashboard."
@@ -244,7 +220,7 @@ impl AppState {
                         result = Ok((models, None));
                     }
                 }
-                let m = pick(this);
+                let m = &mut this.pages.settings.ai.models;
                 match result {
                     Ok((models, _)) => {
                         if provider_id != "selfhost_server" {
@@ -387,135 +363,38 @@ impl AppState {
         .detach();
     }
 
-    // ----- web search -----
-
-    fn ai_web_reset(&mut self, provider: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let web = &mut self.pages.settings.ai.web;
-        web.key_present = false;
-        web.status = None;
-        web.error = None;
-        web.results.clear();
-        web.seq += 1;
-        let seq = web.seq;
-        if let Some(k) = web.key.clone() {
-            set_value(&k, "", window, cx);
-        }
-        if !["mwmbl", "searxng", "duckduckgo"].contains(&provider) {
-            let key_id = format!("web-search-{provider}");
-            cx.spawn(async move |this, cx| {
-                if let Ok(present) =
-                    bridge::run(async move { api::ai_api_key_present(key_id) }).await
-                {
-                    let _ = this.update(cx, |this, cx| {
-                        let web = &mut this.pages.settings.ai.web;
-                        if web.seq == seq {
-                            web.key_present = present;
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .detach();
-        }
-    }
-
-    fn ai_web_update_key(&mut self, remove: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let web = &mut self.pages.settings.ai.web;
-        let Some(input) = web.key.clone() else { return };
-        let draft = value(&input, cx).trim().to_string();
-        web.busy = true;
-        web.error = None;
-        web.status = None;
-        cx.notify();
-        let key_id = format!("web-search-{}", ai::prefs().web_search_provider);
-        let handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let result = bridge::run(async move {
-                if remove {
-                    api::ai_clear_api_key(key_id)
-                } else {
-                    api::ai_set_api_key(key_id, draft)
-                }
-            })
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.pages.settings.ai.web.key_present = !remove;
-                        if !remove {
-                            ai::set_prefs(json!({ "webSearchEnabled": true }), cx);
-                        }
-                        let _ =
-                            handle.update(cx, |_, window, cx| set_value(&input, "", window, cx));
-                        this.pages.settings.ai.web.status = Some(
-                            if remove {
-                                "Search key removed."
-                            } else {
-                                "Search key saved. Web search is enabled."
-                            }
-                            .into(),
-                        );
-                    }
-                    Err(e) => this.pages.settings.ai.web.error = Some(e),
-                }
-                this.pages.settings.ai.web.busy = false;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn ai_web_test(&mut self, cx: &mut Context<Self>) {
-        let request_id = format!("search-test-{}", uuid::Uuid::new_v4());
-        let web = &mut self.pages.settings.ai.web;
-        web.request = Some(request_id.clone());
-        web.busy = true;
-        web.error = None;
-        web.results.clear();
-        web.status = Some("Searching the web…".into());
-        cx.notify();
-        let prefs = ai::prefs();
+    fn ai_save_old_chats(&mut self, cx: &mut Context<Self>) {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
-            let result = bridge::run(async move {
-                api::ai_web_search(
-                    &core,
-                    request_id,
-                    prefs.web_search_provider,
-                    "Tauri".into(),
-                    prefs.web_search_url,
-                )
-                .await
+            let saved = bridge::run(async move {
+                let (text, kinds) = (old_chats::as_text(), vec![api::filter("Text", &["md"])]);
+                api::save_text_file(&core, "azalea-chats.md".into(), kinds, text).await
             })
             .await;
-            let _ = this.update(cx, |this, cx| {
-                let web = &mut this.pages.settings.ai.web;
-                match result {
-                    Ok(sources) => {
-                        let list: Vec<(String, String)> = sources
-                            .iter()
-                            .filter_map(|s| serde_json::to_value(s).ok())
-                            .map(|v| {
-                                (
-                                    v["title"].as_str().unwrap_or("").to_string(),
-                                    v["url"].as_str().unwrap_or("").to_string(),
-                                )
-                            })
-                            .collect();
-                        web.status = Some(format!("Connected · {} sources returned.", list.len()));
-                        web.results = list;
-                    }
-                    Err(e) => {
-                        web.status = None;
-                        web.error = Some(e);
-                    }
-                }
-                web.request = None;
-                web.busy = false;
-                cx.notify();
+            let _ = this.update(cx, |this, cx| match saved {
+                Ok(Some(_)) => this.set_status("The chats are saved", cx),
+                Ok(None) => {}
+                Err(why) => this.tell("The chats weren't saved", why, cx),
             });
         })
         .detach();
+    }
+
+    fn ai_ask_delete_old_chats(&mut self, cx: &mut Context<Self>) {
+        self.confirm(
+            Confirm::new(
+                "Delete your old chats?",
+                "They are only on this computer, and gone for good then.",
+            )
+            .confirm_label("Delete")
+            .danger(),
+            |this, _, cx| {
+                old_chats::delete();
+                this.pages.settings.ai.old_chats = Some(0);
+                this.set_status("The old chats are deleted", cx);
+            },
+            cx,
+        );
     }
 }
 
@@ -649,9 +528,52 @@ fn agents_card(cx: &mut Context<AppState>) -> gpui::Div {
     body
 }
 
+/// Azalea had a chat of its own before 0.5.0. What was said there isn't
+/// thrown away without asking.
+fn old_chats_card(count: usize, cx: &mut Context<AppState>) -> gpui::Div {
+    let t = cx.az().clone();
+    let count = match count {
+        1 => "1 chat is".to_string(),
+        n => format!("{n} chats are"),
+    };
+    card(cx)
+        .mb_6()
+        .child(
+            div()
+                .child(
+                    div()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child("Your old chats"),
+                )
+                .child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(format!(
+                    "Azalea's own chat made room for Claude Code and Codex. {count} still on this computer."
+                ))),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button("settings-ai-old-save")
+                        .secondary()
+                        .sm()
+                        .label("Save as a file…")
+                        .on_click(cx.listener(|this, _, _, cx| this.ai_save_old_chats(cx))),
+                )
+                .child(
+                    button("settings-ai-old-delete")
+                        .danger()
+                        .sm()
+                        .label("Delete…")
+                        .on_click(cx.listener(|this, _, _, cx| this.ai_ask_delete_old_chats(cx))),
+                ),
+        )
+}
+
 pub(super) fn render(
     state: &mut AppState,
-    ctx: &RowCtx,
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -665,11 +587,6 @@ pub(super) fn render(
         state.ai_settings_reset_for_provider(&prefs.provider_id, window, cx);
     }
     state.ai_models_effect(&prefs, cx);
-    let web_key = prefs.web_search_provider.clone();
-    if state.pages.settings.ai.web.seen.as_deref() != Some(web_key.as_str()) {
-        state.pages.settings.ai.web.seen = Some(web_key.clone());
-        state.ai_web_reset(&web_key, window, cx);
-    }
 
     let mut out = div().child(
         div().mb_6().flex().flex_col().gap_2().child(
@@ -680,18 +597,33 @@ pub(super) fn render(
     );
     if !enabled {
         return out
-            .child(div().text_sm_tw().text_color(t.text_muted).child(
-                "AI is off. Turn it on to use Claude Code or Codex beside a terminal, or a provider of your own.",
-            ))
+            .child(
+                div()
+                    .text_sm_tw()
+                    .text_color(t.text_muted)
+                    .child("AI is off. Turn it on to use Claude Code or Codex beside a terminal."),
+            )
             .into_any_element();
     }
-    out = out.child(agents_card(cx)).child(
-        div()
-            .mb_3()
-            .text_sm_tw()
-            .text_color(t.text_muted)
-            .child("The rest is for Azalea's own chat, with an API key or a local model."),
-    );
+    let old = &mut state.pages.settings.ai.old_chats;
+    let old = *old.get_or_insert_with(old_chats::count);
+    out = out
+        .child(agents_card(cx))
+        .when(old > 0, |d| d.child(old_chats_card(old, cx)))
+        .child(
+            div()
+                .mb_3()
+                .child(
+                    div()
+                        .text_sm_tw()
+                        .medium()
+                        .text_color(t.text)
+                        .child("Answers of the voice assistant"),
+                )
+                .child(div().mt_1().text_xs_tw().text_color(t.text_muted).child(
+                    "“Hey Azalea, ask AI …” answers with this provider or local model. Claude Code and Codex don't need it.",
+                )),
+        );
 
     let ui = &state.pages.settings.ai;
     let busy = ui.busy;
@@ -1124,81 +1056,13 @@ pub(super) fn render(
         }
     }
 
-    // ----- Agent behavior -----
-    let mode = select(
-        "settings-ai-mode",
-        prefs.mode.clone(),
-        vec![opt("ask", "Ask"), opt("agent", "Agent")],
-    )
-    .label("Default mode")
-    .on_change(|v, _, cx| ai::set_prefs(json!({ "mode": v.to_string() }), cx));
-    let access = select(
-        "settings-ai-access",
-        prefs.access.clone(),
-        vec![
-            opt("confirm", "Confirm each command"),
-            opt("full", "Full access (no approval)"),
-        ],
-    )
-    .label("Default access")
-    .on_change(|v, _, cx| ai::set_prefs(json!({ "access": v.to_string() }), cx));
-    let pair = if ctx.bp.sm {
-        div()
-            .flex()
-            .gap_3()
-            .child(div().flex_1().min_w_0().child(mode))
-            .child(div().flex_1().min_w_0().child(access))
-    } else {
-        div().flex().flex_col().gap_3().child(mode).child(access)
-    };
-    let mut agent = card(cx)
-        .child(
-            div()
-                .text_sm_tw()
-                .medium()
-                .text_color(t.text)
-                .child("Agent behavior"),
-        )
-        .child(pair)
-        .child(
-            setting_toggle(
-                "settings-ai-context",
-                "Include terminal context",
-                prefs.include_terminal_context,
-            )
-            .description("Send recent terminal output with your request.")
-            .on_change(|on, _, cx| ai::set_prefs(json!({ "includeTerminalContext": on }), cx)),
-        );
-    if prefs.access == "full" {
-        let red = theme::css("#f87171");
-        agent = agent.child(
-            div()
-                .rounded_xl_tw()
-                .border_1()
-                .border_color(with_alpha(red, 0.35))
-                .bg(with_alpha(red, 0.08))
-                .px(r(0.875))
-                .py_3()
-                .text_xs_tw()
-                .line_height(r(0.75 * 1.625))
-                .text_color(theme::css("#fca5a5"))
-                .child(
-                    "Full access runs Agent shell commands on the active session without asking. Destructive commands can wipe data. Prefer Confirm unless you trust the model and the host.",
-                ),
-        );
-    }
-
-    let web = web_search(state, &prefs, window, cx);
-
     let ui = &state.pages.settings.ai;
     let mut body = div()
         .flex()
         .flex_col()
         .gap_5()
         .child(conn)
-        .child(models_card)
-        .child(agent)
-        .child(web);
+        .child(models_card);
     if let Some(s) = ui.status.clone() {
         body = body.child(div().text_xs_tw().text_color(t.text_secondary).child(s));
     }
@@ -1207,194 +1071,5 @@ pub(super) fn render(
     }
     out = out.child(body);
     let _ = px(0.);
-    out.into_any_element()
-}
-
-/// AiWebSearchSettings.tsx.
-fn web_search(
-    state: &mut AppState,
-    prefs: &AiPrefs,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let t = cx.az().clone();
-    let provider = prefs.web_search_provider.as_str();
-    let name = match provider {
-        "mwmbl" => "Mwmbl",
-        "duckduckgo" => "DuckDuckGo",
-        "tavily" => "Tavily",
-        "brave" => "Brave",
-        _ => "SearXNG",
-    };
-    let busy = state.pages.settings.ai.web.busy;
-    let key_present = state.pages.settings.ai.web.key_present;
-    let mut out = card(cx)
-        .child(div().text_sm_tw().medium().text_color(t.text).child("Web search"))
-        .child(
-            setting_toggle("settings-ai-web", "Allow web search", prefs.web_search_enabled)
-                .description(
-                    "Ask and Agent can search the web and cite sources. Queries go to the search provider you select.",
-                )
-                .on_change(|on, _, cx| ai::set_prefs(json!({ "webSearchEnabled": on }), cx)),
-        )
-        .child(
-            select(
-                "settings-ai-web-provider",
-                prefs.web_search_provider.clone(),
-                vec![
-                    opt("duckduckgo", "DuckDuckGo (no key required)"),
-                    opt("mwmbl", "Mwmbl (no key, sparse index)"),
-                    opt("tavily", "Tavily"),
-                    opt("brave", "Brave Search"),
-                    opt("searxng", "SearXNG (your own instance)"),
-                ],
-            )
-            .label("Search provider")
-            .disabled(busy)
-            .on_change(|v, _, cx| ai::set_prefs(json!({ "webSearchProvider": v.to_string() }), cx)),
-        );
-    match provider {
-        "mwmbl" => {
-            out = out.child(div().text_xs_tw().text_color(t.text_muted).child(
-                "Works without a key or account. Mwmbl uses its own public index, with less coverage than larger engines.",
-            ));
-        }
-        "duckduckgo" => {
-            out = out.child(div().text_xs_tw().text_color(t.text_muted).child(
-                "Works without an API key. Uses DuckDuckGo public results; temporary limits or browser verification show up as errors.",
-            ));
-        }
-        "searxng" => {
-            let mut slot = state.pages.settings.ai.web.url.take();
-            let mut last = String::from("https://search.example.com");
-            let input = pref_input(
-                &mut slot,
-                "webSearchUrl",
-                &prefs.web_search_url,
-                "https://search.example.com",
-                &mut last,
-                window,
-                cx,
-            );
-            state.pages.settings.ai.web.url = slot;
-            input.update(cx, |s, cx| s.set_disabled(busy, cx));
-            out = out.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(r(0.375))
-                    .child(
-                        div()
-                            .text_xs_tw()
-                            .text_color(t.text_muted)
-                            .child("Instance URL · JSON search output must be enabled"),
-                    )
-                    .child(field(&input, false, cx)),
-            );
-        }
-        _ => {
-            let input = state
-                .pages
-                .settings
-                .ai
-                .web
-                .key
-                .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).masked(true)))
-                .clone();
-            let ph = if key_present {
-                "Replace saved search key".to_string()
-            } else {
-                format!("{name} search API key")
-            };
-            let mut last = std::mem::take(&mut state.pages.settings.ai.web.key_placeholder);
-            set_placeholder(&input, ph, &mut last, window, cx);
-            state.pages.settings.ai.web.key_placeholder = last;
-            let draft_empty = value(&input, cx).trim().is_empty();
-            let note: SharedString = if key_present {
-                format!("{name} search key is saved. Leave this blank to use it.").into()
-            } else {
-                format!("Use a {name} search API key. This is separate from your AI model key and stays in the OS keychain.")
-                    .into()
-            };
-            out = out.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().text_xs_tw().text_color(t.text_muted).child(note))
-                    .child(field(&input, true, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                button("settings-ai-web-save")
-                                    .sm()
-                                    .disabled(busy || draft_empty)
-                                    .label("Save search key")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.ai_web_update_key(false, window, cx)
-                                    })),
-                            )
-                            .child(
-                                button("settings-ai-web-clear")
-                                    .sm()
-                                    .ghost()
-                                    .disabled(busy || !key_present)
-                                    .label("Clear key")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.ai_web_update_key(true, window, cx)
-                                    })),
-                            ),
-                    ),
-            );
-        }
-    }
-    let test_disabled = busy
-        || match provider {
-            "mwmbl" | "duckduckgo" => false,
-            "searxng" => prefs.web_search_url.trim().is_empty(),
-            _ => !key_present,
-        };
-    out = out.child(
-        div().flex().child(
-            button("settings-ai-web-test")
-                .sm()
-                .secondary()
-                .disabled(test_disabled)
-                .label(if busy {
-                    "Working…"
-                } else {
-                    "Test web search"
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.ai_web_test(cx))),
-        ),
-    );
-    let web = &state.pages.settings.ai.web;
-    if let Some(s) = web.status.clone() {
-        out = out.child(div().text_xs_tw().text_color(t.text_secondary).child(s));
-    }
-    if let Some(e) = web.error.clone() {
-        out = out.child(div().text_xs_tw().text_color(t.danger).child(e));
-    }
-    if !web.results.is_empty() {
-        let mut list = div().flex().flex_col().gap_1();
-        for (i, (title, url)) in web.results.iter().enumerate() {
-            let url = url.clone();
-            let accent = t.accent;
-            list = list.child(
-                div()
-                    .id(("settings-ai-web-result", i))
-                    .truncate()
-                    .text_xs_tw()
-                    .underline()
-                    .text_color(accent)
-                    .cursor_pointer()
-                    .child(title.clone())
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
-        }
-        out = out.child(list);
-    }
     out.into_any_element()
 }

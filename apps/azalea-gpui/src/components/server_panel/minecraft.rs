@@ -133,6 +133,13 @@ fn own(text: String) -> LogLine {
     }
 }
 
+/// Writes only what is new: each time takes the whole file.
+fn remember(key: &str, value: String) {
+    if kv::get(key).as_ref() != Some(&value) {
+        kv::set(key, value);
+    }
+}
+
 /// `26 Dec, 01:20`
 fn day(time: i64) -> String {
     use chrono::TimeZone;
@@ -204,10 +211,10 @@ impl AppState {
             let key = self.minecraft_key(sid, "ran", &server.folder);
             match (&server.running, &server.keeper) {
                 (Some(_), Some(GameKeeper::Service(name))) => {
-                    kv::set(&key, format!("service {name}"))
+                    remember(&key, format!("service {name}"))
                 }
                 (Some(running), None) if !running.command.is_empty() => {
-                    kv::set(&key, format!("command {}", running.command))
+                    remember(&key, format!("command {}", running.command))
                 }
                 (None, None) => {
                     let ran = kv::get(&key).unwrap_or_default();

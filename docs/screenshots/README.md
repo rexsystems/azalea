@@ -1,6 +1,6 @@
 # Azalea screenshot gallery
 
-79 screenshots of the desktop application and self-hosted web dashboard. Click any image to open the original PNG.
+75 screenshots of the desktop application and self-hosted web dashboard. Click any image to open the original PNG.
 
 Captured on the `dev` branch at `9248184`, with the sync plan type correction applied. Desktop captures are 1440 × 1000; web captures use the same viewport and include the full page when it scrolls. Browser controls and the surrounding desktop are excluded.
 
@@ -186,7 +186,7 @@ The web root redirects to sign-in; `/pending` redirects to Account and `/admin/p
 ## Terminal tools
 
 <details>
-<summary>Show 16 screenshots</summary>
+<summary>Show 12 screenshots</summary>
 
 ### Connection screen
 
@@ -219,22 +219,6 @@ The web root redirects to sign-in; `/pending` redirects to Account and `/admin/p
 ### New port forward
 
 [![New port forward](30-new-forward.png)](30-new-forward.png)
-
-### Terminal AI: Ask
-
-[![Terminal AI: Ask](31-terminal-ai.png)](31-terminal-ai.png)
-
-### AI chat history
-
-[![AI chat history](32-ai-chat-history.png)](32-ai-chat-history.png)
-
-### AI memory
-
-[![AI memory](33-ai-memory.png)](33-ai-memory.png)
-
-### AI chat settings
-
-[![AI chat settings](34-ai-chat-settings.png)](34-ai-chat-settings.png)
 
 ### Local terminal demonstration
 

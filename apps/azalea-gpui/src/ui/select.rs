@@ -39,19 +39,6 @@ impl SelectOption {
 
 type OnChange = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
-thread_local! {
-    /// Where an open menu was last painted (`[data-azalea-select-menu]`), so
-    /// a popover around a select can tell a click in the menu from one outside.
-    static MENU_BOUNDS: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
-}
-
-/// True when `point` falls inside an open select menu.
-pub fn menu_hit(point: gpui::Point<Pixels>) -> bool {
-    MENU_BOUNDS
-        .with(|m| m.get())
-        .is_some_and(|b| b.contains(&point))
-}
-
 #[derive(IntoElement)]
 pub struct Select {
     id: ElementId,
@@ -60,8 +47,6 @@ pub struct Select {
     options: Vec<SelectOption>,
     placeholder: Option<SharedString>,
     icon: Option<IconName>,
-    compact: bool,
-    prefer_top: bool,
     disabled: bool,
     muted: Option<Hsla>,
     on_change: Option<OnChange>,
@@ -79,8 +64,6 @@ pub fn select(
         options,
         placeholder: None,
         icon: None,
-        compact: false,
-        prefer_top: false,
         disabled: false,
         muted: None,
         on_change: None,
@@ -98,14 +81,6 @@ impl Select {
     }
     pub fn icon(mut self, i: IconName) -> Self {
         self.icon = Some(i);
-        self
-    }
-    pub fn small(mut self) -> Self {
-        self.compact = true;
-        self
-    }
-    pub fn menu_top(mut self) -> Self {
-        self.prefer_top = true;
         self
     }
     /// `[--text-muted:…]` on the control.
@@ -158,7 +133,6 @@ impl RenderOnce for Select {
         if self.disabled && *open_state.read(cx) {
             open_state.update(cx, |o, _| *o = false);
         }
-        let compact = self.compact;
         let selected = self.options.iter().find(|o| o.value == self.value).cloned();
         let display: SharedString = selected
             .as_ref()
@@ -173,14 +147,8 @@ impl RenderOnce for Select {
             .unwrap_or_else(|| "Select...".into());
         let lead_icon: Option<AnyElement> = selected
             .as_ref()
-            .and_then(|o| leading(o, if compact { 12. } else { 16. }, t.text_muted))
-            .or_else(|| {
-                self.icon.map(|i| {
-                    icon(i)
-                        .size(if compact { 12. } else { 16. })
-                        .into_any_element()
-                })
-            });
+            .and_then(|o| leading(o, 16., t.text_muted))
+            .or_else(|| self.icon.map(|i| icon(i).size(16.).into_any_element()));
         let has_lead = lead_icon.is_some();
 
         let cell = bounds_cell.read(cx).clone();
@@ -206,25 +174,13 @@ impl RenderOnce for Select {
             } else {
                 t.text_muted
             })
-            .pl(if has_lead {
-                if compact {
-                    r(1.75)
-                } else {
-                    r(2.5)
-                }
-            } else if compact {
-                r(0.625)
-            } else {
-                r(0.875)
-            })
-            .bg(if compact { t.bg_card } else { t.bg_input })
-            .border_color(if open {
-                t.accent
-            } else if compact {
-                t.border
-            } else {
-                t.border_subtle
-            })
+            .pl(if has_lead { r(2.5) } else { r(0.875) })
+            .pr(r(0.875))
+            .py(r(0.75))
+            .rounded_lg_tw()
+            .text_sm_tw()
+            .bg(t.bg_input)
+            .border_color(if open { t.accent } else { t.border_subtle })
             .child(tracker)
             .child(div().min_w_0().truncate().child(display))
             .child(
@@ -234,23 +190,9 @@ impl RenderOnce for Select {
                     } else {
                         IconName::ChevronDown
                     })
-                    .size(if compact { 12. } else { 16. }),
+                    .size(16.),
                 ),
             );
-        trigger = if compact {
-            trigger
-                .rounded_full()
-                .py(r(0.375))
-                .pr(r(0.5))
-                .text_px(12.)
-                .medium()
-        } else {
-            trigger
-                .rounded_lg_tw()
-                .py(r(0.75))
-                .pr(r(0.875))
-                .text_sm_tw()
-        };
         if self.disabled {
             trigger = trigger.opacity(0.5);
         } else {
@@ -269,7 +211,7 @@ impl RenderOnce for Select {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(if compact { r(0.625) } else { r(0.875) })
+                    .left(r(0.875))
                     .flex()
                     .items_center()
                     .text_color(t.text_muted)
@@ -277,17 +219,11 @@ impl RenderOnce for Select {
             );
         }
 
-        let mut root =
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .gap(if compact { r(0.125) } else { r(0.375) });
+        let mut root = div().relative().flex().flex_col().gap(r(0.375));
         if let Some(label) = self.label.clone() {
             root = root.child(
                 div()
-                    .when(compact, |d| d.text_px(11.))
-                    .when(!compact, |d| d.text_sm_tw())
+                    .text_sm_tw()
                     .medium()
                     .text_color(t.text_secondary)
                     .child(label),
@@ -302,22 +238,14 @@ impl RenderOnce for Select {
                 let pad = px(8.);
                 let below = viewport.height - b.bottom() - pad;
                 let above = b.top() - pad;
-                let place_top = if self.prefer_top {
-                    above >= px(96.) || above > below
-                } else {
-                    below < px(96.) && above > below
-                };
+                let place_top = below < px(96.) && above > below;
                 let max_h = (if place_top { above - gap } else { below - gap })
                     .min(px(208.))
                     .max(px(96.));
                 let width = b.size.width;
                 let left = b.left().min(viewport.width - width - pad);
-                let row_h = if compact {
-                    px(12. * 1.5) + r(1.).to_pixels(window.rem_size())
-                } else {
-                    r(0.9375 * 1.25 / 0.875).to_pixels(window.rem_size())
-                        + r(1.25).to_pixels(window.rem_size())
-                };
+                let row_h = r(0.9375 * 1.25 / 0.875).to_pixels(window.rem_size())
+                    + r(1.25).to_pixels(window.rem_size());
                 let est_h = (row_h * self.options.len() as f32 + px(10.)).min(max_h);
                 let top = if place_top {
                     b.top() - gap - est_h
@@ -352,21 +280,12 @@ impl RenderOnce for Select {
                                 *o = false;
                                 cx.notify();
                             });
-                            MENU_BOUNDS.with(|m| m.set(None));
                             if let Some(f) = &on_change {
                                 f(v.clone(), window, cx);
                             }
                         });
-                    row = if compact {
-                        row.px(r(0.625)).py(r(0.5)).text_px(12.)
-                    } else {
-                        row.px(r(0.75)).py(r(0.625)).text_sm_tw()
-                    };
-                    if let Some(l) = leading(
-                        o,
-                        if compact { 12. } else { 16. },
-                        if active { t.accent } else { t.text_muted },
-                    ) {
+                    row = row.px(r(0.75)).py(r(0.625)).text_sm_tw();
+                    if let Some(l) = leading(o, 16., if active { t.accent } else { t.text_muted }) {
                         row = row.child(div().flex_none().flex().items_center().child(l));
                     }
                     row = row.child(div().min_w_0().flex_1().truncate().child(o.label.clone()));
@@ -401,20 +320,11 @@ impl RenderOnce for Select {
                         if b.contains(&ev.position) {
                             return;
                         }
-                        MENU_BOUNDS.with(|m| m.set(None));
                         close2.update(cx, |o, cx| {
                             *o = false;
                             cx.notify();
                         });
                     })
-                    .child(
-                        canvas(
-                            |b, _, _| MENU_BOUNDS.with(|m| m.set(Some(b))),
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
                     .children(items);
                 root = root.child(crate::ui::overlay::anchored_at(point(left, top), menu));
             }

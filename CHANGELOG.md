@@ -31,6 +31,10 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - After a dropped connection the first try to reconnect comes at once.
 - After an update your tabs come back, split views and text included.
 
+### Removed
+
+- Azalea's own AI chat. Claude Code and Codex beside a terminal do its work better. Your old chats are still on your computer: Settings → AI saves them to a file or deletes them. The voice assistant still answers with the provider you set up there.
+
 ### Fixed
 
 - Connecting works the first time in cases where it failed now and then: names with both an IPv6 and an IPv4 address, busy servers that hang up at first, servers that allow few sign-in tries, agents with many keys (the one that worked is tried first), and servers with several host keys.

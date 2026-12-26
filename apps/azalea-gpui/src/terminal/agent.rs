@@ -17,7 +17,6 @@ use gpui::{App, AsyncApp, WeakEntity};
 use serde_json::{json, Value};
 
 use super::Listener;
-use crate::ai_chats::strip_ansi;
 use crate::ai_command::{self, CommandError};
 use crate::app::AppState;
 use crate::ui::overlay::Confirm;
@@ -33,6 +32,17 @@ pub fn new_id() -> String {
 
 pub fn is_agent(id: &str) -> bool {
     id.starts_with(PREFIX)
+}
+
+/// Without colors, titles and carriage returns.
+fn strip_ansi(text: &str) -> String {
+    static CODES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let codes = CODES.get_or_init(|| {
+        let title = r"\x1b\][^\x07]*(?:\x07|\x1b\\)";
+        let style = r"\x1b\[[0-9;?]*[ -/]*[@-~]";
+        regex::Regex::new(&format!("{title}|{style}")).expect("a valid pattern")
+    });
+    codes.replace_all(text, "").replace('\r', "")
 }
 
 struct Bound {

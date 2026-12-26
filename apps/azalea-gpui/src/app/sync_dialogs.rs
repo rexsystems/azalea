@@ -1006,7 +1006,7 @@ pub fn render(
         out.push(consent(
             "ai-consent",
             "Use terminal AI?",
-            "Off keeps the AI panel and tools hidden. Turn it on later in Settings → AI and add your own provider key.",
+            "Claude Code or Codex, the one you have installed, works beside a terminal and asks before it runs something. You can change this later in Settings → AI.",
             "Keep off",
             "Turn on AI",
             |this, enabled, cx| {

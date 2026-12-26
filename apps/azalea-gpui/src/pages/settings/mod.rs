@@ -2210,17 +2210,17 @@ fn ai(
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let terminal_ai = ai::render(state, ctx, window, cx);
+    let terminal_ai = ai::render(state, window, cx);
     let tools = mcp::render(state, window, cx);
     div()
         .child(panel_header(
             "AI",
-            "Claude Code or Codex with your own account, or a provider of your own.",
+            "Claude Code or Codex with your own account, and what the voice assistant answers with.",
             cx,
         ))
         .child(setting_row(
             "Terminal AI",
-            Some("An agent or a chat beside the terminal."),
+            Some("Claude Code or Codex beside the terminal."),
             terminal_ai,
             ctx,
             cx,

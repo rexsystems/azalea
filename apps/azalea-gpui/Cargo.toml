@@ -36,7 +36,6 @@ image = "0.25"
 sha2 = "0.10"
 alacritty_terminal = "0.26"
 regex = "1"
-markdown = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 semver = "1"
 url = "2"

@@ -6,7 +6,7 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use crate::theme::{css, mix, ActiveAz};
+use crate::theme::{mix, ActiveAz};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::Tw;
 
@@ -216,7 +216,6 @@ pub struct Checkbox {
     description: Option<SharedString>,
     checked: bool,
     disabled: bool,
-    compact: bool,
     muted: Option<Hsla>,
     styled: Option<Box<dyn FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>>>,
     on_change: Option<Box<dyn Fn(bool, &mut Window, &mut App)>>,
@@ -259,7 +258,6 @@ pub fn checkbox(
         description: None,
         checked,
         disabled: false,
-        compact: false,
         muted: None,
         styled: None,
         on_change: None,
@@ -288,10 +286,6 @@ impl Checkbox {
         self.disabled = d;
         self
     }
-    pub fn small(mut self) -> Self {
-        self.compact = true;
-        self
-    }
     pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
@@ -301,26 +295,20 @@ impl Checkbox {
 impl RenderOnce for Checkbox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.az().clone();
-        let compact = self.compact;
         let checked = self.checked;
-        let mut row = div().id(self.id).flex().w_full().cursor_pointer();
-        row = if compact {
-            row.items_center().gap_2()
-        } else {
-            row.items_start().gap_3()
-        };
-        let boxed = tick_box(checked, compact, cx);
+        let mut row = div()
+            .id(self.id)
+            .flex()
+            .w_full()
+            .items_start()
+            .gap_3()
+            .cursor_pointer();
+        let boxed = tick_box(checked, false, cx);
         let mut text = div().min_w_0().child(
             div()
                 .medium()
                 .text_color(t.text)
-                .map(|d| {
-                    if compact {
-                        d.text_size(px(12.)).line_height(px(12. * 1.25))
-                    } else {
-                        d.text_sm_tw()
-                    }
-                })
+                .text_sm_tw()
                 .child(self.label),
         );
         if let Some(desc) = self.description {
@@ -329,13 +317,7 @@ impl RenderOnce for Checkbox {
                     .mt_0p5()
                     .truncate()
                     .text_color(self.muted.unwrap_or(t.text_muted))
-                    .map(|d| {
-                        if compact {
-                            d.text_px(11.)
-                        } else {
-                            d.text_xs_tw()
-                        }
-                    })
+                    .text_xs_tw()
                     .child(desc),
             );
         }
@@ -481,9 +463,4 @@ impl RenderOnce for SettingToggle {
         }
         row.child(text).child(switch_track(checked, cx))
     }
-}
-
-/// The plain `#hex` → color helper for literal colors in components.
-pub fn hex(s: &str) -> Hsla {
-    css(s)
 }

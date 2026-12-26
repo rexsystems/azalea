@@ -1071,7 +1071,7 @@ impl TerminalView {
     /// typed in. Over SSH it is uploaded to ~/.cache/azalea/pastes on the
     /// server; a local shell gets a file in the temp folder.
     fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
-        let prepared = match clipboard::prepare_image(&image, None) {
+        let prepared = match clipboard::prepare_image(&image) {
             Ok(p) => p,
             Err(e) => {
                 self.show_notice(e, true, cx);

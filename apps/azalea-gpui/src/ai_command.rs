@@ -288,7 +288,7 @@ struct Tap {
 }
 
 static TAPS: Mutex<Option<HashMap<String, Tap>>> = Mutex::new(None);
-static RUNNING: Mutex<Option<HashMap<String, AbortHandle>>> = Mutex::new(None);
+static RUNNING: Mutex<Option<HashMap<String, Stop>>> = Mutex::new(None);
 
 /// `TextDecoder` with `stream: true`.
 fn decode_stream(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
@@ -343,32 +343,21 @@ pub fn tap_output(id: &str, bytes: &[u8]) {
     let _ = tap.wake.unbounded_send(());
 }
 
-/// Stops a running command: Ctrl-C to the shell, then the run ends.
+/// What tells a run that it was stopped.
 #[derive(Clone)]
-pub struct AbortHandle {
-    session_id: String,
+struct Stop {
     stopped: Arc<AtomicBool>,
     wake: mpsc::UnboundedSender<()>,
 }
 
-impl AbortHandle {
-    pub fn abort(&self, cx: &App) {
-        if self.stopped.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        terminal::write_raw(&self.session_id, b"\x03", cx);
-        let _ = self.wake.unbounded_send(());
-    }
-}
-
 pub struct Run {
-    pub abort: AbortHandle,
     /// Show the plain command in the terminal instead of what is typed.
     pub tidy: bool,
     session_id: String,
     command: String,
     powershell: bool,
     token: String,
+    stop: Stop,
     rx: mpsc::UnboundedReceiver<()>,
     disconnected: Arc<AtomicBool>,
 }
@@ -380,21 +369,20 @@ pub fn prepare(session_id: &str, command: &str, powershell: bool) -> Result<Run,
     if running.contains_key(session_id) {
         return Err("A command is already running in this session.".into());
     }
-    let (tx, rx) = mpsc::unbounded();
-    let abort = AbortHandle {
-        session_id: session_id.to_string(),
-        stopped: Arc::new(AtomicBool::new(false)),
-        wake: tx,
+    let (wake, rx) = mpsc::unbounded();
+    let stop = Stop {
+        stopped: Default::default(),
+        wake,
     };
-    running.insert(session_id.to_string(), abort.clone());
+    running.insert(session_id.to_string(), stop.clone());
     let token = format!("azalea_{}", uuid::Uuid::new_v4().simple());
     Ok(Run {
-        abort,
         tidy: !powershell && !(cfg!(windows) && crate::api::is_local_session(session_id)),
         session_id: session_id.to_string(),
         command: command.to_string(),
         powershell,
         token,
+        stop,
         rx,
         disconnected: Arc::new(AtomicBool::new(false)),
     })
@@ -422,9 +410,6 @@ impl Run {
         mut on_output: impl FnMut(String, &mut AsyncApp),
     ) -> Result<CommandResult, CommandError> {
         let _cleanup = Cleanup(self.session_id.clone());
-        if self.abort.stopped.load(Ordering::Acquire) {
-            return Err(CommandError::Stopped);
-        }
         TAPS.lock().get_or_insert_with(HashMap::new).insert(
             self.session_id.clone(),
             Tap {
@@ -434,13 +419,13 @@ impl Run {
                 pending: Vec::new(),
                 snapshot: String::new(),
                 result: None,
-                wake: self.abort.wake.clone(),
+                wake: self.stop.wake.clone(),
             },
         );
         let status = {
             let id = self.session_id.clone();
             let flag = self.disconnected.clone();
-            let wake = self.abort.wake.clone();
+            let wake = self.stop.wake.clone();
             cx.update(|_| {
                 bridge::listen("terminal-status", move |payload, _| {
                     let status = payload["status"].as_str().unwrap_or("");
@@ -485,7 +470,7 @@ impl Run {
         });
         let mut last = String::new();
         loop {
-            if self.abort.stopped.load(Ordering::Acquire) {
+            if self.stop.stopped.load(Ordering::Acquire) {
                 drop(status);
                 return Err(CommandError::Stopped);
             }
