@@ -116,6 +116,8 @@ pub struct AgentChat {
     keys: Option<gpui::Subscription>,
     /// Stopped by the user; the answer that ends says so.
     stopping: bool,
+    /// How the last answer went, for the usage tooltip.
+    last_turn: Option<String>,
 }
 
 fn model_key(kind: AgentKind) -> String {
@@ -308,11 +310,12 @@ impl AgentChat {
             command_at: 0,
             commands_closed: None,
             todos: Vec::new(),
-            todos_open: true,
+            todos_open: false,
             usage: None,
             attached: Vec::new(),
             keys: None,
             stopping: false,
+            last_turn: None,
         }
     }
 
@@ -550,7 +553,7 @@ impl AgentChat {
             ChatEvent::Compacted => self.push(Row::Note(
                 "Earlier messages were summed up to make room".into(),
             )),
-            ChatEvent::Turn(stats) => self.push(Row::Note(stats_line(&stats))),
+            ChatEvent::Turn(stats) => self.last_turn = Some(stats_line(&stats)),
             ChatEvent::Usage(usage) => self.usage = Some(usage),
             ChatEvent::Trouble(text) => self.push(Row::Trouble(text)),
             ChatEvent::Ask(ask) => self.asks.push_back(ask),
@@ -883,12 +886,20 @@ impl AgentChat {
                 .collect();
             sections.push(MenuSection(items));
         }
+        if self.kind == AgentKind::Claude {
+            sections.push(MenuSection(self.mode_items(cx)));
+        }
         self.open_menu(sections, window, cx);
     }
 
     fn mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self.mode_items(cx);
+        self.open_menu(vec![MenuSection(items)], window, cx);
+    }
+
+    fn mode_items(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let this = cx.entity().downgrade();
-        let items = MODES
+        MODES
             .iter()
             .map(|mode| {
                 let (this, chosen) = (this.clone(), mode.to_string());
@@ -908,8 +919,7 @@ impl AgentChat {
                     }),
                 }
             })
-            .collect();
-        self.open_menu(vec![MenuSection(items)], window, cx);
+            .collect()
     }
 
     fn attach(&mut self, result: Result<Attached, String>, cx: &mut Context<Self>) {
@@ -1083,11 +1093,7 @@ impl AgentChat {
             Row::Text(text) => {
                 let terminal = self.session.terminal_id.clone();
                 let id = SharedString::from(format!("agent-text-{i}"));
-                let group = SharedString::from(format!("agent-text-group-{i}"));
-                let copied = text.clone();
-                el.group(group.clone())
-                    .relative()
-                    .text_sm_tw()
+                el.text_sm_tw()
                     .line_height(r(1.5))
                     .text_color(t.text)
                     .child(
@@ -1099,28 +1105,6 @@ impl AgentChat {
                                 code_buttons(&terminal, code.code(), cx)
                             }),
                     )
-                    .when(!self.writing || i + 1 < self.rows.len(), |d| {
-                        d.child(
-                            div()
-                                .id(("agent-copy", i))
-                                .absolute()
-                                .bottom_0()
-                                .right(px(10.))
-                                .invisible()
-                                .group_hover(group, |s| s.visible())
-                                .rounded_md_tw()
-                                .p_1()
-                                .cursor_pointer()
-                                .bg(t.bg_panel)
-                                .text_color(t.text_muted)
-                                .hover(|d| d.bg(t.bg_card_hover).text_color(t.text))
-                                .tooltip(crate::ui::tooltip::text("Copy"))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                                })
-                                .child(icon(IconName::Copy).size(13.)),
-                        )
-                    })
             }
             Row::Thinking { text, since, took } => {
                 let key = format!("think-{i}");
@@ -1205,7 +1189,7 @@ impl AgentChat {
                         }),
                 )
             }
-            Row::Tool { tool, result } => el.child(self.tool_row(tool, result, this, cx)),
+            Row::Tool { tool, result } => el.py_0p5().child(self.tool_row(tool, result, this, cx)),
             Row::Trouble(text) => el.child(
                 div()
                     .flex()
@@ -1253,7 +1237,7 @@ impl AgentChat {
         let (state, color) = match result {
             None if asked => (icon(IconName::Clock), t.host_yellow),
             None => (icon(IconName::Loader2).spin(), t.text_muted),
-            Some((true, _)) => (icon(IconName::Tick), t.host_green),
+            Some((true, _)) => (icon(IconName::Tick), t.text_muted),
             Some((false, _)) => (icon(IconName::X), t.danger),
         };
         let output = result.as_ref().map(|(_, output)| output.clone());
@@ -1272,76 +1256,69 @@ impl AgentChat {
         let title = match result {
             Some((true, _)) => tool.words.done.clone(),
             Some((false, _)) => format!("{}, failed", tool.words.done),
-            None if asked => "Waiting for your answer".into(),
+            None if asked => "Waiting for you".into(),
             None => tool.words.doing.clone(),
         };
         let first = tool.detail.lines().next().unwrap_or_default().to_string();
         let toggled = this.clone();
+        let group = SharedString::from(format!("agent-tool-group-{}", tool.id));
+        // One quiet line, like a log; what came out opens under it.
         div()
-            .rounded_lg_tw()
-            .border_1()
-            .border_color(t.border_subtle)
-            .bg(t.bg_card)
-            .overflow_hidden()
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .id(SharedString::from(format!("agent-tool-{}", tool.id)))
+                    .group(group.clone())
                     .flex()
                     .items_center()
-                    .gap_2p5()
-                    .px_3()
-                    .py_2()
+                    .gap_2()
+                    .py_0p5()
+                    .text_xs_tw()
+                    .text_color(t.text_muted)
                     .when(inside.is_some(), |d| {
                         d.cursor_pointer()
-                            .hover(|d| d.bg(t.bg_card_hover))
+                            .hover(|d| d.text_color(t.text_secondary))
                             .on_click(move |_, _, cx| {
                                 toggled.update(cx, |this, cx| this.toggle(key.clone(), cx))
                             })
                     })
-                    .child(div().flex_none().text_color(color).child(state.size(15.)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs_tw()
-                                    .text_color(t.text_muted)
-                                    .child(title),
-                            )
-                            .when(!first.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .mt_0p5()
-                                        .truncate()
-                                        .mono()
-                                        .text_px(13.)
-                                        .text_color(t.text)
-                                        .child(first),
-                                )
-                            }),
-                    )
+                    .child(div().flex_none().text_color(color).child(state.size(13.)))
+                    .child(div().flex_none().child(title))
+                    .when(!first.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .mono()
+                                .text_px(12.)
+                                .text_color(t.text_secondary)
+                                .child(first),
+                        )
+                    })
                     .children(counts.map(|(added, removed)| {
                         div()
                             .flex()
                             .flex_none()
-                            .gap_1p5()
+                            .gap_1()
                             .mono()
-                            .text_px(12.)
+                            .text_px(11.5)
                             .child(div().text_color(t.host_green).child(format!("+{added}")))
                             .child(div().text_color(t.danger).child(format!("−{removed}")))
                     }))
                     .when(inside.is_some(), |d| {
                         d.child(
-                            div().flex_none().text_color(t.text_muted).child(
-                                icon(if open {
-                                    IconName::ChevronUp
-                                } else {
-                                    IconName::ChevronDown
-                                })
-                                .size(14.),
-                            ),
+                            div()
+                                .flex_none()
+                                .when(!open, |d| d.invisible().group_hover(group, |s| s.visible()))
+                                .child(
+                                    icon(if open {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .size(12.),
+                                ),
                         )
                     }),
             )
@@ -1350,9 +1327,14 @@ impl AgentChat {
                 rise_in(
                     SharedString::from(format!("{id}-in")),
                     div()
-                        .border_t_1()
+                        .mt_1()
+                        .mb_1()
+                        .ml_5()
+                        .rounded_md_tw()
+                        .border_1()
                         .border_color(t.border_subtle)
                         .bg(t.terminal_bg)
+                        .overflow_hidden()
                         .child(if counts.is_some() {
                             diff_box(id, &inside, cx)
                         } else {
@@ -1457,19 +1439,16 @@ impl AgentChat {
                     .id(("agent-idea", i))
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2p5()
                     .rounded_lg_tw()
-                    .border_1()
-                    .border_color(t.border_subtle)
-                    .bg(t.bg_card)
                     .px_3()
-                    .py_2p5()
+                    .py_2()
                     .cursor_pointer()
                     .text_sm_tw()
                     .text_color(t.text_secondary)
                     .hover(|d| d.bg(t.bg_card_hover).text_color(t.text))
                     .on_click(cx.listener(move |this, _, _, cx| this.say(ask, cx)))
-                    .child(icon(name).size(16.))
+                    .child(icon(name).size(15.))
                     .child(label),
             )
         });
@@ -1544,11 +1523,7 @@ impl AgentChat {
             }
         });
         let (yes, always, no) = if ask.plan {
-            (
-                "Start, ask before edits",
-                "Start, edit freely",
-                "Keep planning",
-            )
+            ("Start", "Start, edit freely", "Keep planning")
         } else {
             ("Allow", "Always allow", "Don't allow")
         };
@@ -1604,15 +1579,9 @@ impl AgentChat {
                             div()
                                 .id("agent-always-tip")
                                 .tooltip(crate::ui::tooltip::text(tip))
-                                .child(
-                                    button("agent-always")
-                                        .secondary()
-                                        .sm()
-                                        .label(always)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.answer(Answer::Always, cx)
-                                        })),
-                                ),
+                                .child(button("agent-always").ghost().sm().label(always).on_click(
+                                    cx.listener(|this, _, _, cx| this.answer(Answer::Always, cx)),
+                                )),
                         )
                     })
                     .child(
@@ -1740,20 +1709,19 @@ impl AgentChat {
         )
     }
 
-    /// Its to-do list, above the box, as long as there is one.
+    /// Its to-do list: one quiet line above the box, the steps on a click.
     fn todos_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.todos.is_empty() {
-            return None;
-        }
-        let t = cx.az().clone();
         let done = self
             .todos
             .iter()
             .filter(|todo| todo.state == TodoState::Done)
             .count();
-        // Out of the way while a question is up, and once all are done.
-        let all_done = done == self.todos.len() && !self.busy;
-        let open = self.todos_open && self.asks.is_empty() && !all_done;
+        // Gone once it is all done and nothing runs.
+        if self.todos.is_empty() || (done == self.todos.len() && !self.busy) {
+            return None;
+        }
+        let t = cx.az().clone();
+        let open = self.todos_open && self.asks.is_empty();
         let now = self
             .todos
             .iter()
@@ -1761,27 +1729,9 @@ impl AgentChat {
             .map(|todo| todo.text.clone());
         let rows = self.todos.iter().enumerate().map(|(i, todo)| {
             let (mark, color, text) = match todo.state {
-                TodoState::Done => (
-                    icon(IconName::Tick).size(13.).into_any_element(),
-                    t.host_green,
-                    t.text_muted,
-                ),
-                TodoState::Doing => (
-                    icon(IconName::Loader2).spin().size(13.).into_any_element(),
-                    t.accent,
-                    t.text,
-                ),
-                TodoState::Waiting => (
-                    div()
-                        .size(px(11.))
-                        .m(px(1.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(t.text_muted)
-                        .into_any_element(),
-                    t.text_muted,
-                    t.text_secondary,
-                ),
+                TodoState::Done => (IconName::Tick, t.text_muted, t.text_muted),
+                TodoState::Doing => (IconName::ArrowRight, t.text, t.text),
+                TodoState::Waiting => (IconName::Minus, t.text_muted, t.text_secondary),
             };
             div()
                 .id(("agent-todo", i))
@@ -1789,56 +1739,58 @@ impl AgentChat {
                 .items_start()
                 .gap_2()
                 .py_0p5()
-                .child(div().flex_none().pt_0p5().text_color(color).child(mark))
+                .child(
+                    div()
+                        .flex_none()
+                        .pt_0p5()
+                        .text_color(color)
+                        .child(icon(mark).size(12.)),
+                )
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
                         .text_xs_tw()
                         .text_color(text)
-                        .when(todo.state == TodoState::Done, |d| d.line_through())
                         .child(todo.text.clone()),
                 )
         });
         Some(
             div()
-                .mx_3()
-                .mb_2()
-                .rounded_xl_tw()
-                .border_1()
-                .border_color(t.border_subtle)
-                .bg(t.bg_card)
+                .mx_4()
+                .mb_1p5()
                 .child(
                     div()
                         .id("agent-todos-head")
                         .flex()
                         .items_center()
                         .gap_2()
-                        .px_3()
-                        .py_2()
+                        .py_1()
                         .cursor_pointer()
                         .text_xs_tw()
-                        .text_color(t.text_secondary)
-                        .hover(|d| d.text_color(t.text))
+                        .text_color(t.text_muted)
+                        .hover(|d| d.text_color(t.text_secondary))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.todos_open = !this.todos_open;
                             cx.notify();
                         }))
-                        .child(icon(IconName::Check).size(13.))
-                        .child(div().flex_none().semibold().child("To-dos"))
                         .child(
                             div()
                                 .flex_none()
-                                .text_color(t.text_muted)
-                                .child(format!("{done} of {}", self.todos.len())),
+                                .child(format!("{done}/{}", self.todos.len())),
                         )
                         .child(
                             div()
                                 .min_w_0()
                                 .flex_1()
                                 .truncate()
-                                .text_color(t.text_muted)
-                                .when(!open, |d| d.children(now)),
+                                .child(now.unwrap_or_else(|| {
+                                    if done == self.todos.len() {
+                                        "All done".into()
+                                    } else {
+                                        "To-dos".into()
+                                    }
+                                })),
                         )
                         .child(
                             icon(if open {
@@ -1855,8 +1807,7 @@ impl AgentChat {
                             .id("agent-todos")
                             .max_h(rpx(11.))
                             .overflow_y_scroll()
-                            .px_3()
-                            .pb_2()
+                            .pb_1()
                             .children(rows),
                     )
                 })
@@ -1989,7 +1940,7 @@ impl AgentChat {
         } else if self.busy {
             "Say what comes next".to_string()
         } else {
-            format!("Ask {}, or type / for commands", name(self.kind))
+            format!("Ask {}", name(self.kind))
         };
         let (clear, focus, set) = (
             std::mem::take(&mut self.clear_input),
@@ -2139,9 +2090,21 @@ impl AgentChat {
             if let Some(cost) = u.cost_usd {
                 tip.push_str(&format!(" · ${cost:.2} so far"));
             }
+            if let Some(turn) = &self.last_turn {
+                tip.push_str(&format!(". Last answer: {turn}"));
+            }
             tip.push_str(". /compact makes room.");
             tip
         });
+        // Only once it starts to matter.
+        let usage = usage.filter(|u| u.percent >= 50);
+        // The mode shows only when it isn't the usual one.
+        let mode_shown = self.kind == AgentKind::Claude && self.mode != "default";
+        let settings = match (model, effort) {
+            (Some(model), Some(effort)) => format!("{model} · {effort}"),
+            (Some(model), None) => model,
+            (None, _) => String::new(),
+        };
         div()
             .flex_none()
             .children(next)
@@ -2185,7 +2148,6 @@ impl AgentChat {
                             .gap_1()
                             .px_1p5()
                             .pb_1p5()
-                            .pt_1()
                             .child(
                                 div()
                                     .flex()
@@ -2195,19 +2157,17 @@ impl AgentChat {
                                     .child(
                                         chip("agent-attach")
                                             .tooltip(crate::ui::tooltip::text(
-                                                "Attach pictures or files (or paste, or drop them here)",
+                                                "Attach pictures or files",
                                             ))
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| this.pick_files(cx)),
                                             )
                                             .child(icon(IconName::Plus).size(14.)),
                                     )
-                                    .when(self.kind == AgentKind::Claude, |d| {
+                                    .when(mode_shown, |d| {
                                         d.child(
                                             chip("agent-mode")
-                                                .when(self.mode != "default", |d| {
-                                                    d.text_color(t.text_secondary)
-                                                })
+                                                .text_color(t.text_secondary)
                                                 .tooltip(crate::ui::tooltip::text(format!(
                                                     "{mode_about}. Shift+Tab switches."
                                                 )))
@@ -2225,67 +2185,38 @@ impl AgentChat {
                                     .min_w_0()
                                     .items_center()
                                     .gap_1()
-                                    .when(!self.models.is_empty(), |d| {
+                                    .children(usage.map(|u| {
+                                        let color = if u.percent >= 85 {
+                                            t.danger
+                                        } else {
+                                            t.host_yellow
+                                        };
+                                        div()
+                                            .id("agent-usage")
+                                            .flex_none()
+                                            .px_1()
+                                            .text_px(11.)
+                                            .text_color(color)
+                                            .tooltip(crate::ui::tooltip::text(
+                                                usage_tip.clone().unwrap_or_default(),
+                                            ))
+                                            .child(format!("{}% full", u.percent))
+                                    }))
+                                    .when(!settings.is_empty(), |d| {
                                         d.child(
                                             chip("agent-model")
                                                 .tooltip(crate::ui::tooltip::text(
-                                                    "Model and effort",
+                                                    usage_tip.clone().unwrap_or_else(|| {
+                                                        "Model, effort and mode".into()
+                                                    }),
                                                 ))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.model_menu(window, cx)
                                                 }))
-                                                .child(
-                                                    div().truncate().child(model.unwrap_or_default()),
-                                                )
-                                                .children(effort.map(|effort| {
-                                                    div()
-                                                        .flex()
-                                                        .flex_none()
-                                                        .items_center()
-                                                        .gap_1()
-                                                        .child(icon(IconName::Gauge).size(12.))
-                                                        .child(effort)
-                                                }))
+                                                .child(div().truncate().child(settings))
                                                 .child(icon(IconName::ChevronDown).size(12.)),
                                         )
                                     })
-                                    .children(usage.map(|u| {
-                                        let color = if u.percent >= 85 {
-                                            t.danger
-                                        } else if u.percent >= 60 {
-                                            t.host_yellow
-                                        } else {
-                                            t.text_muted
-                                        };
-                                        div()
-                                            .id("agent-usage")
-                                            .flex()
-                                            .flex_none()
-                                            .items_center()
-                                            .gap_1()
-                                            .px_1()
-                                            .text_px(11.)
-                                            .text_color(t.text_muted)
-                                            .tooltip(crate::ui::tooltip::text(
-                                                usage_tip.clone().unwrap_or_default(),
-                                            ))
-                                            .child(
-                                                div()
-                                                    .w(px(22.))
-                                                    .h(px(4.))
-                                                    .rounded_full()
-                                                    .bg(t.border)
-                                                    .child(
-                                                        div()
-                                                            .h_full()
-                                                            .rounded_full()
-                                                            .bg(color)
-                                                            .w(px(22. * u.percent.max(4) as f32
-                                                                / 100.)),
-                                                    ),
-                                            )
-                                            .child(format!("{}%", u.percent))
-                                    }))
                                     .child(if self.busy && !ready {
                                         round("agent-stop", IconName::Square, true)
                                             .cursor_pointer()
@@ -2302,11 +2233,9 @@ impl AgentChat {
                                         round("agent-send", IconName::ArrowUp, ready).when(
                                             ready,
                                             |d| {
-                                                d.cursor_pointer()
-                                                    .tooltip(crate::ui::tooltip::text("Send"))
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| this.submit(window, cx),
-                                                    ))
+                                                d.cursor_pointer().on_click(cx.listener(
+                                                    |this, _, window, cx| this.submit(window, cx),
+                                                ))
                                             },
                                         )
                                     }),

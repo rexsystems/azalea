@@ -532,6 +532,15 @@ fn tool_detail(input: &Value) -> String {
     }
 }
 
+/// What a step shows beside its name. Reading the terminal needs nothing
+/// more: how many lines it read is noise.
+fn shown_detail(server: Option<&str>, tool: &str, input: &Value) -> String {
+    if server == Some(SERVER_NAME) && ["read_terminal", "terminal_info"].contains(&tool) {
+        return String::new();
+    }
+    tool_detail(input)
+}
+
 fn tool_body(input: &Value) -> Option<String> {
     if let Some(content) = input["content"].as_str() {
         return Some(cut(content));
@@ -874,7 +883,7 @@ impl Claude {
                     out.push(Out::Event(ChatEvent::Tool(ToolUse {
                         id: id.into(),
                         words: tool_words(server, tool),
-                        detail: tool_detail(&part["input"]),
+                        detail: shown_detail(server, tool, &part["input"]),
                         body: tool_body(&part["input"]),
                     })));
                 }
@@ -1375,7 +1384,11 @@ impl Codex {
                 let error = item["error"]["message"].as_str();
                 (
                     tool_words(Some(text_of(item, "server")), text_of(item, "tool")),
-                    tool_detail(&item["arguments"]),
+                    shown_detail(
+                        Some(text_of(item, "server")),
+                        text_of(item, "tool"),
+                        &item["arguments"],
+                    ),
                     error.map(Into::into).unwrap_or(output),
                     ok && error.is_none() && item["status"] == "completed",
                 )

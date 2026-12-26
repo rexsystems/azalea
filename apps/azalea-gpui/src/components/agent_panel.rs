@@ -464,6 +464,18 @@ impl AppState {
                 },
             )
         });
+        if pane.kind == AgentKind::Claude && !screen {
+            items.push(item(
+                "agent-past",
+                "Earlier conversations",
+                IconName::Clock,
+                |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    let at = window.mouse_position();
+                    // The menu that holds this item closes first.
+                    cx.defer_in(window, move |this, _, cx| this.past_agent_chats(at, cx));
+                },
+            ));
+        }
         items.push(item(
             "agent-switch",
             "Use another agent",
@@ -591,17 +603,6 @@ impl AppState {
                     .flex_none()
                     .items_center()
                     .gap_0p5()
-                    .when(
-                        chat.is_some() && matches!(pane, Some((AgentKind::Claude, ..))),
-                        |d| {
-                            d.child(
-                                head_button("agent-past", IconName::Clock, "Earlier conversations")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.past_agent_chats(window.mouse_position(), cx)
-                                    })),
-                            )
-                        },
-                    )
                     .when(chat.is_some(), |d| {
                         d.child(
                             head_button("agent-new", IconName::Plus, "New chat")
