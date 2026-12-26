@@ -264,6 +264,9 @@ impl AppState {
             ServiceAction::Restart => "Restarting",
         };
         self.set_status(format!("{verb} {name}…"), cx);
+        if action != ServiceAction::Stop {
+            self.checkup_starting(&sid, Some(&name));
+        }
         cx.spawn(async move |this, cx| {
             let (s, n) = (sid.clone(), name.clone());
             let done =
@@ -276,8 +279,10 @@ impl AppState {
                         ServiceAction::Restart => "restarted",
                     };
                     this.set_status(format!("{name} {past}"), cx);
+                    this.checkup_started(&sid, &name, cx);
                 }
                 Ok(ServiceActed::NeedsPassword) => {
+                    this.checkup_starting(&sid, None);
                     this.server_as_root(
                         &sid,
                         move |this, root, cx| this.server_service(root, name.clone(), action, cx),
@@ -285,6 +290,7 @@ impl AppState {
                     );
                 }
                 Err(why) => {
+                    this.checkup_starting(&sid, None);
                     this.set_status("", cx);
                     this.tell(format!("{name} is as it was"), why, cx);
                 }

@@ -549,9 +549,7 @@ impl AppState {
                 doc.saving = false;
                 let ok = done.is_ok();
                 let (text, detail) = match (&next, done) {
-                    (Next::Apply(apply), Ok(())) => {
-                        (format!("Done: {}", apply.label), String::new())
-                    }
+                    (Next::Apply(apply), Ok(())) => (apply.done.clone(), String::new()),
                     (Next::PutBack(_), Ok(())) => {
                         ("The version from before is back".into(), String::new())
                     }

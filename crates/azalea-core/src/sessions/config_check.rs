@@ -25,6 +25,8 @@ pub struct Checker {
 pub struct Apply {
     /// For a button.
     pub label: String,
+    /// What to say once it is done.
+    pub done: String,
     command: String,
 }
 
@@ -43,6 +45,7 @@ pub fn checker(path: &str) -> Option<Checker> {
     let reload = |unit: &str| {
         Some(Apply {
             label: format!("Reload {unit}"),
+            done: format!("{unit} was reloaded"),
             command: format!("systemctl reload-or-restart {unit}"),
         })
     };
@@ -92,11 +95,12 @@ pub fn checker(path: &str) -> Option<Checker> {
     }
     if path == "/etc/ssh/sshd_config" || under("/etc/ssh/sshd_config.d/") {
         return Some(Checker {
-            name: "The SSH server",
+            name: "the SSH server",
             first: (path == "/etc/ssh/sshd_config").then_some("sshd -t -f \"$t\""),
             now: Some("sshd -t".into()),
             apply: Some(Apply {
                 label: "Reload the SSH server".into(),
+                done: "The SSH server was reloaded".into(),
                 command: "systemctl reload ssh || systemctl reload sshd".into(),
             }),
         });
@@ -111,7 +115,7 @@ pub fn checker(path: &str) -> Option<Checker> {
     }
     if path == "/etc/fstab" {
         return Some(Checker {
-            name: "The disk table",
+            name: "findmnt",
             first: Some("findmnt --verify --tab-file \"$t\""),
             now: Some("findmnt --verify".into()),
             apply: None,
@@ -129,6 +133,7 @@ pub fn checker(path: &str) -> Option<Checker> {
                 now: Some(format!("systemd-analyze verify {quoted}")),
                 apply: Some(Apply {
                     label: format!("Restart {name}"),
+                    done: format!("{name} was restarted"),
                     command: format!("systemctl daemon-reload && systemctl restart {unit}"),
                 }),
             });
@@ -150,6 +155,7 @@ pub fn checker(path: &str) -> Option<Checker> {
             now: Some(docker("config -q")),
             apply: Some(Apply {
                 label: "Apply with Docker".into(),
+                done: "Docker runs the new version".into(),
                 command: docker("up -d"),
             }),
         });

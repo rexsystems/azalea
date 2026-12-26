@@ -1,7 +1,7 @@
 //! "Check-up": one look at everything that goes wrong most, in plain words,
 //! with what a click can do about it.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::api::{Finding, FindingLevel, Heap, Help};
@@ -16,6 +16,8 @@ pub(super) struct Checkup {
     found: Option<Vec<Finding>>,
     error: Option<String>,
     at: Option<Instant>,
+    /// The service being started from here.
+    starting: Option<String>,
     /// What fills the disks, by mount, once asked for.
     space: HashMap<String, Option<Result<Vec<Heap>, String>>>,
 }
@@ -60,6 +62,7 @@ impl AppState {
             let _ = this.update(cx, |this, cx| {
                 let checkup = &mut this.server(&sid).checkup;
                 checkup.looking = false;
+                checkup.starting = None;
                 checkup.at = Some(Instant::now());
                 match found {
                     Ok(found) => checkup.found = Some(found),
@@ -69,6 +72,48 @@ impl AppState {
             });
         })
         .detach();
+    }
+
+    /// The servers in the panel that a session, the user's or root's, is on.
+    fn checkups_of(&self, session: &str) -> Vec<String> {
+        let on = |sid: &&String| {
+            let root = self.server_host(sid).map(|h| api::files_session(&h, true));
+            *sid == session || root.as_deref() == Some(session)
+        };
+        let servers = self.server_panel.servers.keys();
+        servers.filter(on).cloned().collect()
+    }
+
+    pub(super) fn checkup_starting(&mut self, session: &str, name: Option<&str>) {
+        for sid in self.checkups_of(session) {
+            self.server(&sid).checkup.starting = name.map(str::to_string);
+        }
+    }
+
+    /// Looks again after a service was started that a finding was about. One
+    /// that fails right away should show, so it gets a moment.
+    pub(super) fn checkup_started(&mut self, session: &str, name: &str, cx: &mut Context<Self>) {
+        let about = |f: &Finding| {
+            let mut help = f.help.iter();
+            help.any(|h| matches!(h, Help::Restart(n) if n == name))
+        };
+        for sid in self.checkups_of(session) {
+            let checkup = &mut self.server(&sid).checkup;
+            if !checkup.found.iter().flatten().any(about) {
+                checkup.starting = None;
+                continue;
+            }
+            cx.spawn(async move |this, cx| {
+                let moment = Duration::from_millis(1200);
+                cx.background_executor().timer(moment).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.server_host(&sid).is_some() {
+                        this.checkup_run(&sid, cx);
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
     fn checkup_space(&mut self, sid: &str, mount: String, cx: &mut Context<Self>) {
@@ -299,8 +344,11 @@ impl AppState {
         let mut buttons = div().flex().flex_wrap().gap_2();
         let mut heaps = None;
         for (n, help) in finding.help.iter().enumerate() {
+            let starting = checkup.and_then(|c| c.starting.as_ref());
+            let busy = matches!(help, Help::Restart(name) if starting == Some(name));
             let label = match help {
                 Help::Logs(_) => "See its log".to_string(),
+                Help::Restart(_) if busy => "Starting…".into(),
                 Help::Restart(_) => "Start it again".into(),
                 Help::Space(mount) => {
                     heaps = checkup.and_then(|c| c.space.get(mount));
@@ -317,6 +365,7 @@ impl AppState {
                 button(SharedString::from(format!("help-{i}-{n}")))
                     .secondary()
                     .bar()
+                    .disabled(busy)
                     .label(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.checkup_help(&s, help.clone(), window, cx)

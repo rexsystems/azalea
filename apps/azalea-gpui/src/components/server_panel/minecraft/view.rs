@@ -92,7 +92,7 @@ impl AppState {
             return;
         }
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type a command, like: say Hello"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Command, like: say Hello"));
         let s = sid.to_string();
         cx.subscribe_in(
             &input,
