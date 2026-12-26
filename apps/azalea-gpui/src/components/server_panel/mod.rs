@@ -20,8 +20,10 @@ use crate::api::{self, ServiceActed, ServiceAction};
 use crate::app::{AppState, TabStatus};
 use crate::bridge;
 use crate::kv;
+use crate::prefs;
 use crate::theme::ActiveAz;
 use crate::ui::icon::{icon, IconName};
+use crate::ui::motion::{panel_in, rise_in};
 use crate::ui::overlay::Confirm;
 use crate::ui::style::Tw;
 
@@ -145,7 +147,7 @@ impl AppState {
             ServerTab::Logs,
             ServerTab::Web,
         ];
-        if server.is_some_and(|s| s.minecraft.is_here()) {
+        if prefs::show_minecraft() && server.is_some_and(|s| s.minecraft.is_here()) {
             tabs.push(ServerTab::Minecraft);
         }
         tabs
@@ -307,7 +309,7 @@ impl AppState {
         let sid = self.server_sid().filter(|_| self.server_panel.open)?;
         let session = self.tabs.iter().find(|t| t.id == sid)?.clone();
         let t = cx.az().clone();
-        if session.status == TabStatus::Connected {
+        if session.status == TabStatus::Connected && prefs::show_minecraft() {
             self.minecraft_look_for(&sid, cx);
         }
         let tab = self.server_tab();
@@ -394,7 +396,8 @@ impl AppState {
             kept.unwrap_or(DEFAULT_WIDTH)
         });
         let width = fit_width(width, f32::from(window.viewport_size().width));
-        Some(
+        Some(panel_in(
+            "server-panel-in",
             div()
                 .id("server-panel")
                 .relative()
@@ -408,10 +411,12 @@ impl AppState {
                 .border_color(t.border_subtle)
                 .child(header)
                 .child(tabs)
-                .child(body)
-                .children(self.server_resize(width, cx))
-                .into_any_element(),
-        )
+                .child(rise_in(
+                    ("server-tab-in", tab as usize),
+                    div().flex().flex_col().flex_1().min_h_0().child(body),
+                ))
+                .children(self.server_resize(width, cx)),
+        ))
     }
 
     /// The left edge, which can be dragged.

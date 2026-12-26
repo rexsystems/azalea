@@ -7,6 +7,10 @@ use crate::app::AppState;
 use crate::bridge;
 use crate::ui::overlay::Confirm;
 
+/// Offers Google Drive, OneDrive and Dropbox for sync. Signing in needs Azalea
+/// registered with them, which it isn't yet.
+pub const CLOUD_DRIVES: bool = false;
+
 fn clean(err: &str) -> String {
     err.strip_prefix("Error:")
         .map(|s| s.trim_start().to_string())

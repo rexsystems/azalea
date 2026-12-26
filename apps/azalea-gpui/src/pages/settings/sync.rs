@@ -838,7 +838,7 @@ pub(super) fn render(
         Some(_) if kind == Some(AccountKind::Offline) => stack()
             .child(profile_card(cx))
             .child(muted_sm(
-                "This profile is local only. Hosts and keys stay on this device. Add OneDrive, Dropbox, or Self-hosted from the switcher if you want sync.",
+                "This profile is local only. Hosts and keys stay on this device. Add RexSystems Cloud or Self-hosted from the switcher if you want sync.",
             ))
             .into_any_element(),
         Some(s) if !s.logged_in => {

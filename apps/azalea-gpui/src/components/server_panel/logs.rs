@@ -368,7 +368,7 @@ impl AppState {
                 .gap_2()
                 .rounded_md_tw()
                 .px_2()
-                .h(px(32.))
+                .h(crate::ui::spx(32.))
                 .cursor_pointer()
                 .text_sm_tw()
                 .hover(|d| d.bg(t.bg_card_hover))
@@ -585,7 +585,7 @@ impl AppState {
             .border_t_1()
             .border_color(t.border_subtle)
             .px_3()
-            .h(px(38.))
+            .h(crate::ui::spx(38.))
             .text_xs_tw()
             .text_color(t.text_muted)
             .child(

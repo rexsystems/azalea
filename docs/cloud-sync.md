@@ -8,11 +8,11 @@ Ciphertext only leaves the device - never the master passphrase or vault key.
 | Kind | Storage | Auth |
 |---|---|---|
 | **Local** | This device only | - |
-| **Google Drive / OneDrive / Dropbox** | App folder in the user’s own cloud | OAuth (PKCE), no API keys from the user |
+| **Google Drive / OneDrive / Dropbox** (hidden for now) | App folder in the user’s own cloud | OAuth (PKCE), no API keys from the user |
 | **Self-hosted** | Your [`azalea-server`](../services/azalea-server/) | Email/password or browser PKCE |
 
-Azalea Cloud (hosted RexSystems API) is removed from the desktop app. Self-host
-and personal cloud cover the same jobs.
+RexSystems Cloud (azalea-cloud.rexsystems.me) is a hosted `azalea-server` and
+works like a self-hosted one.
 
 API for self-host: [`sync-api-v1.md`](./sync-api-v1.md). Deploy: [`self-host.md`](./self-host.md).
 
@@ -35,6 +35,10 @@ API for self-host: [`sync-api-v1.md`](./sync-api-v1.md). Deploy: [`self-host.md`
 | Recovery key | 32-byte random key that encrypts a copy of the vault key (envelope) |
 
 ## Personal cloud
+
+Hidden in the desktop app: sign-in doesn't work until Azalea is registered with
+the providers. `CLOUD_DRIVES` in `apps/azalea-gpui/src/app/account_flows.rs`
+brings the choices back. Profiles that already use one stay in the account menu.
 
 - Desktop opens the provider’s OAuth page (loopback redirect + PKCE).
 - Client IDs are baked into the app (`AZALEA_GOOGLE_CLIENT_ID`,
@@ -73,9 +77,9 @@ API for self-host: [`sync-api-v1.md`](./sync-api-v1.md). Deploy: [`self-host.md`
 
 ## Smoke checklist
 
-1. Fresh install → choose Google Drive / OneDrive / Dropbox → OAuth → set
+1. Fresh install → choose RexSystems Cloud → sign in → set
    passphrase → recovery key shown once.
-2. Second device → same provider account → unlock with passphrase → pull.
+2. Second device → same account → unlock with passphrase → pull.
 3. Edit hosts on A, sync; on B choose download when preview shows remote ahead.
 4. Edit on both since last sync → conflict dialog → keep local / keep remote.
 5. Revoke token / expire session → reconnect via Sign in with browser.

@@ -4,6 +4,7 @@ use gpui::{div, img, prelude::*, AnyElement, Context, Entity, SharedString, Wind
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::api;
+use crate::app::account_flows::CLOUD_DRIVES;
 use crate::app::AppState;
 use crate::bridge;
 use crate::theme::ActiveAz;
@@ -373,33 +374,35 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             .flex()
             .flex_col()
             .gap_2()
-            .child(choice(
-                "fr-gdrive",
-                provider("google-drive", 20.),
-                "Google Drive",
-                "Temporarily unavailable",
-                true,
-                |_, _| {},
-                cx,
-            ))
-            .child(choice(
-                "fr-onedrive",
-                provider("onedrive", 20.),
-                "OneDrive",
-                "Sign in. Vault stays encrypted in your OneDrive.",
-                busy,
-                |this, cx| this.first_run_personal("onedrive", cx),
-                cx,
-            ))
-            .child(choice(
-                "fr-dropbox",
-                provider("dropbox", 20.),
-                "Dropbox",
-                "Sign in. Vault stays encrypted in your Dropbox.",
-                busy,
-                |this, cx| this.first_run_personal("dropbox", cx),
-                cx,
-            ))
+            .when(CLOUD_DRIVES, |d| {
+                d.child(choice(
+                    "fr-gdrive",
+                    provider("google-drive", 20.),
+                    "Google Drive",
+                    "Temporarily unavailable",
+                    true,
+                    |_, _| {},
+                    cx,
+                ))
+                .child(choice(
+                    "fr-onedrive",
+                    provider("onedrive", 20.),
+                    "OneDrive",
+                    "Sign in. Vault stays encrypted in your OneDrive.",
+                    busy,
+                    |this, cx| this.first_run_personal("onedrive", cx),
+                    cx,
+                ))
+                .child(choice(
+                    "fr-dropbox",
+                    provider("dropbox", 20.),
+                    "Dropbox",
+                    "Sign in. Vault stays encrypted in your Dropbox.",
+                    busy,
+                    |this, cx| this.first_run_personal("dropbox", cx),
+                    cx,
+                ))
+            })
             .child(choice(
                 "fr-rexcloud",
                 icon(IconName::HardDriveUpload).size(18.).into_any_element(),

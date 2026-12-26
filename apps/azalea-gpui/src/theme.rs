@@ -463,6 +463,51 @@ pub fn tokens_for(id: ThemeId) -> Tokens {
 }
 
 impl Tokens {
+    /// Text at 7:1 (WCAG AAA) and lines at 3:1, on every surface of the theme.
+    fn strengthen(&mut self) {
+        let surfaces = [
+            self.bg_base,
+            self.bg_panel,
+            self.bg_card,
+            self.bg_card_hover,
+            self.bg_input,
+            self.nav_active,
+        ];
+        let end = if luminance(self.bg_base) > 0.18 {
+            black()
+        } else {
+            white()
+        };
+        let card = self.bg_card;
+        let reach = |color: &mut Hsla, ratio: f32| {
+            let from = card.blend(*color);
+            let steps = (0..=20).map(|step| mix(end, from, step as f32 / 20.));
+            let enough = |c: &Hsla| surfaces.iter().all(|s| contrast(*c, *s) >= ratio);
+            *color = steps.into_iter().find(enough).unwrap_or(end);
+        };
+        for text in [
+            &mut self.text,
+            &mut self.text_secondary,
+            &mut self.text_muted,
+        ] {
+            reach(text, 7.);
+        }
+        for line in [&mut self.border, &mut self.border_subtle] {
+            reach(line, 3.);
+        }
+        for signal in [
+            &mut self.danger,
+            &mut self.host_red,
+            &mut self.host_orange,
+            &mut self.host_yellow,
+            &mut self.host_green,
+            &mut self.host_blue,
+            &mut self.host_purple,
+        ] {
+            reach(signal, 4.5);
+        }
+    }
+
     fn set_var(&mut self, name: &str, value: Hsla) {
         let slot = match name {
             "bg-base" => &mut self.bg_base,
@@ -518,6 +563,7 @@ impl ActiveAz for App {
 }
 
 pub fn init(cx: &mut App) {
+    crate::ui::style::set_scale(crate::prefs::interface_size());
     let id = stored_theme();
     let tokens = build_tokens(id);
     cx.set_global(AzTheme { id, tokens });
@@ -536,7 +582,26 @@ fn build_tokens(id: ThemeId) -> Tokens {
             }
         }
     }
+    if crate::prefs::high_contrast() {
+        tokens.strengthen();
+    }
     tokens
+}
+
+/// How bright a color looks, 0 to 1 (WCAG's relative luminance).
+fn luminance(c: Hsla) -> f32 {
+    let c = c.to_rgb();
+    let part = |v: f32| match v {
+        v if v <= 0.04045 => v / 12.92,
+        v => ((v + 0.055) / 1.055).powf(2.4),
+    };
+    0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+}
+
+/// WCAG's contrast ratio, 1 to 21, of two opaque colors.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// `setStoredTheme`: save, apply, and repaint every window.
@@ -547,6 +612,7 @@ pub fn set_theme(id: ThemeId, cx: &mut App) {
 
 /// `applyTheme`: apply without saving (used by the theme preview).
 pub fn apply(id: ThemeId, cx: &mut App) {
+    crate::ui::style::set_scale(crate::prefs::interface_size());
     let tokens = build_tokens(id);
     cx.set_global(AzTheme { id, tokens });
     sync_component_theme(cx);
@@ -621,7 +687,7 @@ pub fn sync_component_theme(cx: &mut App) {
         c.tab_active_foreground = tk.text;
         theme.font_family = "Inter".into();
         theme.mono_font_family = "JetBrains Mono".into();
-        theme.font_size = gpui::px(18.);
+        theme.font_size = gpui::px(crate::ui::style::rem());
         theme.radius = gpui::px(7.875);
         theme.radius_lg = gpui::px(10.125);
         theme.window_radius = gpui::px(0.);
@@ -773,4 +839,33 @@ pub fn home_action_primary(cx: &App) -> (Hsla, Hsla, Hsla) {
 /// `document.documentElement.dataset.theme`.
 pub fn current_theme_id(cx: &App) -> ThemeId {
     cx.global::<AzTheme>().id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_contrast_reaches_its_ratios_in_every_theme() {
+        for theme in THEMES {
+            let mut t = tokens_for(theme.id);
+            t.strengthen();
+            for surface in [
+                t.bg_base,
+                t.bg_panel,
+                t.bg_card,
+                t.bg_card_hover,
+                t.bg_input,
+            ] {
+                let on = |c: Hsla| contrast(c, surface);
+                for text in [t.text, t.text_secondary, t.text_muted] {
+                    assert!(on(text) >= 7., "{}: {}", theme.name, on(text));
+                }
+                for line in [t.border, t.border_subtle] {
+                    assert!(on(line) >= 3., "{}: {}", theme.name, on(line));
+                }
+                assert!(on(t.danger) >= 4.5, "{}: {}", theme.name, on(t.danger));
+            }
+        }
+    }
 }

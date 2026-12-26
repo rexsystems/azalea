@@ -323,6 +323,7 @@ impl Icon {
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (path, size) = self.path_and_size(cx);
+        let size = size * crate::ui::style::scale();
         // `currentColor`: the inherited text color.
         let color = self.color.unwrap_or_else(|| window.text_style().color);
         let el = svg()

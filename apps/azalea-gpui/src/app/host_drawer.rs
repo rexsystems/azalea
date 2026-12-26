@@ -1388,25 +1388,22 @@ impl AppState {
         );
 
         let close = view.clone();
-        Some(
-            drawer(
-                if is_edit { "Edit server" } else { "Add server" },
-                Some(
-                    if is_edit {
-                        "Update connection details"
-                    } else {
-                        "Save for one-click access"
-                    }
-                    .into(),
-                ),
-                move |_, cx| {
-                    let _ = close.update(cx, |this, cx| this.close_drawer(cx));
-                },
-                body,
-                Some(footer.into_any_element()),
-                cx,
-            )
-            .into_any_element(),
-        )
+        Some(crate::ui::motion::drawer_in(drawer(
+            if is_edit { "Edit server" } else { "Add server" },
+            Some(
+                if is_edit {
+                    "Update connection details"
+                } else {
+                    "Save for one-click access"
+                }
+                .into(),
+            ),
+            move |_, cx| {
+                let _ = close.update(cx, |this, cx| this.close_drawer(cx));
+            },
+            body,
+            Some(footer.into_any_element()),
+            cx,
+        )))
     }
 }

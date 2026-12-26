@@ -1,6 +1,6 @@
 # Azalea
 
-Open-source SSH client for Linux, Windows, and macOS. Local-first host and key management, with optional encrypted sync to your Drive / OneDrive / Dropbox or a self-hosted server.
+Open-source SSH client for Linux, Windows, and macOS. Local-first host and key management, with optional encrypted sync to RexSystems Cloud or a self-hosted server.
 
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational)
@@ -60,7 +60,7 @@ Share a terminal as a link that opens in any browser. Viewers watch live, and ca
 - Import from PuTTY, WinSCP, MobaXterm, an SSH config or a CSV
 - Host groups, and import or export as Azalea backups (encrypted with a passphrase, or plain), OpenSSH `config` or JSON
 - Generate ed25519 keys or import existing ones. Secrets stay in the OS keychain
-- Optional [sync](docs/cloud-sync.md), encrypted on your device, through OneDrive, Dropbox or your own server (Google Drive is turned off for now)
+- Optional [sync](docs/cloud-sync.md), encrypted on your device, through RexSystems Cloud or your own server
 - [Self-hosted server](docs/self-host.md) with a [web dashboard](docs/web.md) for accounts, plans and quotas. Two-factor sign-in with an authenticator app and recovery codes
 
 ### AI and voice, if you turn them on

@@ -576,8 +576,8 @@ impl AppState {
                                     div()
                                         .min_h(r(8.5))
                                         .mono()
-                                        .text_size(px(13.))
-                                        .line_height(px(13. * 1.625))
+                                        .text_size(crate::ui::spx(13.))
+                                        .line_height(crate::ui::spx(13. * 1.625))
                                         .text_color(t.text_secondary)
                                         .child(log_body),
                                 ),

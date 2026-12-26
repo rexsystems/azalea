@@ -33,7 +33,7 @@ pub fn user_avatar(email: Option<&str>, size: f32, cx: &App) -> AnyElement {
         .rounded_full()
         .semibold()
         .size(px(size))
-        .text_size(px(font))
+        .text_size(crate::ui::spx(font))
         .bg(t.accent_muted)
         .text_color(t.accent)
         .border_1()
@@ -322,6 +322,7 @@ use std::time::Instant;
 use gpui::{anchored, deferred, point, Anchor, Bounds, Context, Entity, Pixels, Window};
 use gpui_component::input::{InputEvent, InputState};
 
+use crate::app::account_flows::CLOUD_DRIVES;
 use crate::app::AppState;
 use crate::bridge;
 use crate::ui::controls::button;
@@ -1018,33 +1019,35 @@ impl AppState {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(choice_row(
-                                "acct-gdrive",
-                                provider_icon("google-drive"),
-                                "Google Drive",
-                                "Temporarily unavailable",
-                                true,
-                                |_, _| {},
-                                cx,
-                            ))
-                            .child(choice_row(
-                                "acct-onedrive",
-                                provider_icon("onedrive"),
-                                "OneDrive",
-                                "Encrypted vault in your OneDrive",
-                                busy,
-                                |this, cx| this.acct_add_personal("onedrive", cx),
-                                cx,
-                            ))
-                            .child(choice_row(
-                                "acct-dropbox",
-                                provider_icon("dropbox"),
-                                "Dropbox",
-                                "Encrypted vault in your Dropbox",
-                                busy,
-                                |this, cx| this.acct_add_personal("dropbox", cx),
-                                cx,
-                            ))
+                            .when(CLOUD_DRIVES, |d| {
+                                d.child(choice_row(
+                                    "acct-gdrive",
+                                    provider_icon("google-drive"),
+                                    "Google Drive",
+                                    "Temporarily unavailable",
+                                    true,
+                                    |_, _| {},
+                                    cx,
+                                ))
+                                .child(choice_row(
+                                    "acct-onedrive",
+                                    provider_icon("onedrive"),
+                                    "OneDrive",
+                                    "Encrypted vault in your OneDrive",
+                                    busy,
+                                    |this, cx| this.acct_add_personal("onedrive", cx),
+                                    cx,
+                                ))
+                                .child(choice_row(
+                                    "acct-dropbox",
+                                    provider_icon("dropbox"),
+                                    "Dropbox",
+                                    "Encrypted vault in your Dropbox",
+                                    busy,
+                                    |this, cx| this.acct_add_personal("dropbox", cx),
+                                    cx,
+                                ))
+                            })
                             .child(choice_row(
                                 "acct-rexcloud",
                                 icon(IconName::HardDriveUpload).size(15.).into_any_element(),
@@ -1228,7 +1231,7 @@ impl AppState {
                         }
                         Some(k) if k.is_personal_cloud() => col.child(sign_in_browser("acct-reauth-browser", cx)),
                         _ => col.child(div().text_px(11.).text_color(t.text_muted).child(
-                            "This profile is local only. Add Google Drive, OneDrive, Dropbox, or Self-hosted to sync.",
+                            "This profile is local only. Add RexSystems Cloud or Self-hosted to sync.",
                         )),
                     };
                     col.into_any_element()
@@ -1271,9 +1274,14 @@ impl AppState {
             }))
             .child(body);
         Some(
-            deferred(anchored().anchor(anchor).position(pos).child(panel))
-                .with_priority(3)
-                .into_any_element(),
+            deferred(
+                anchored()
+                    .anchor(anchor)
+                    .position(pos)
+                    .child(crate::ui::motion::menu_in(panel)),
+            )
+            .with_priority(3)
+            .into_any_element(),
         )
     }
 

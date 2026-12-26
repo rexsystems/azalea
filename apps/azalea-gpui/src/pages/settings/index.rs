@@ -4,6 +4,7 @@
 pub enum Tab {
     #[default]
     Appearance,
+    Accessibility,
     Connect,
     Terminal,
     Ai,
@@ -16,8 +17,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 10] = [
+    pub const ALL: [Tab; 11] = [
         Tab::Appearance,
+        Tab::Accessibility,
         Tab::Connect,
         Tab::Terminal,
         Tab::Ai,
@@ -32,6 +34,7 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Tab::Appearance => "Appearance",
+            Tab::Accessibility => "Accessibility",
             Tab::Connect => "Connect",
             Tab::Terminal => "Terminal",
             Tab::Ai => "AI",
@@ -113,6 +116,27 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "css style stylesheet custom theme override",
     ),
     e(
+        "Animations",
+        "Turn movement in the interface on or off.",
+        Tab::Accessibility,
+        Some("Motion"),
+        "accessibility a11y animation motion reduce movement transitions disable effects",
+    ),
+    e(
+        "Interface size",
+        "Bigger or smaller text, buttons and icons.",
+        Tab::Accessibility,
+        Some("Interface size"),
+        "accessibility a11y zoom scale bigger smaller text ui large size",
+    ),
+    e(
+        "High contrast",
+        "Stronger text and lines in every theme.",
+        Tab::Accessibility,
+        Some("Contrast"),
+        "accessibility a11y contrast readable vision text borders",
+    ),
+    e(
         "Session open",
         "Animated connect screen or straight to the terminal.",
         Tab::Connect,
@@ -162,6 +186,13 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "local shell wsl cmd command prompt powershell pwsh git bash zsh fish terminal",
     ),
     e(
+        "Minecraft tab",
+        "Turn the Minecraft part of the server panel on or off.",
+        Tab::Terminal,
+        Some("Server panel"),
+        "minecraft server panel game tab hide disable turn off addon",
+    ),
+    e(
         "Batch commands",
         "Timeout for commands sent to several hosts.",
         Tab::Terminal,
@@ -194,7 +225,7 @@ pub static SETTINGS_INDEX: &[Entry] = &[
         "Sign-in, encrypted vault sync and master passphrase.",
         Tab::Account,
         None,
-        "account sync login sign in vault passphrase cloud selfhost google drive onedrive dropbox",
+        "account sync login sign in vault passphrase cloud selfhost rexsystems",
     ),
     e(
         "Import",

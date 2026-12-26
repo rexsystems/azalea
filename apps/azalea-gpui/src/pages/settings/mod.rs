@@ -30,6 +30,7 @@ use crate::theme::{self, with_alpha, ActiveAz};
 use crate::ui::controls::{button, setting_toggle};
 use crate::ui::field::{bare_input, input_slot, is_focused, set_value, text_field, value};
 use crate::ui::icon::{icon, IconName, IconPack, ICON_PACKS};
+use crate::ui::motion::rise_in;
 use crate::ui::overlay::Confirm;
 use crate::ui::scroll::{vscroll, vscroll_handle};
 use crate::ui::slider::slider;
@@ -813,7 +814,7 @@ impl AppState {
 
 fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
     let t = cx.az().clone();
-    let vw = window.viewport_size().width;
+    let vw = window.viewport_size().width / crate::ui::style::scale();
     let bp = Bp {
         sm: vw >= px(640.),
         md: vw >= px(768.),
@@ -1164,7 +1165,10 @@ fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppState>)
                 .inset_0(),
             )
             .child(tabs)
-            .child(div().min_w_0().flex_1().child(content));
+            .child(rise_in(
+                ("settings-tab-in", tab as usize),
+                div().min_w_0().flex_1().child(content),
+            ));
         column = column.child(body);
         if sticky > px(0.) {
             window.request_animation_frame();
@@ -1198,6 +1202,7 @@ fn render_tab(
 ) -> AnyElement {
     match ctx.tab {
         Tab::Appearance => appearance(state, ctx, window, cx),
+        Tab::Accessibility => accessibility(ctx, cx),
         Tab::Connect => connect(ctx, cx),
         Tab::Terminal => terminal(state, ctx, window, cx),
         Tab::Backup => backup(state, ctx, cx),
@@ -1310,7 +1315,7 @@ fn appearance(
                     .rounded_md_tw()
                     .px(r(0.375))
                     .py(r(0.125))
-                    .text_size(px(10.))
+                    .text_size(crate::ui::spx(10.))
                     .medium()
                     .bg(with_alpha(t.bg_base, 0.75))
                     .text_color(t.text)
@@ -1528,6 +1533,58 @@ fn appearance(
         cx,
     ));
     out.into_any_element()
+}
+
+fn accessibility(ctx: &RowCtx, cx: &mut Context<AppState>) -> AnyElement {
+    let sizes = prefs::INTERFACE_SIZES.map(|size| {
+        let label = match size {
+            100 => "100% (normal)".to_string(),
+            size => format!("{size}%"),
+        };
+        crate::ui::select::opt(size.to_string(), label)
+    });
+    let size = crate::ui::select::select(
+        "settings-interface-size",
+        prefs::interface_size().to_string(),
+        sizes.to_vec(),
+    )
+    .on_change(|size, _, cx| {
+        if let Ok(size) = size.parse() {
+            prefs::set_interface_size(size, cx);
+        }
+    });
+    div()
+        .child(panel_header(
+            "Accessibility",
+            "Make Azalea easier to see and calmer to look at.",
+            cx,
+        ))
+        .child(setting_row(
+            "Motion",
+            None,
+            setting_toggle("settings-animations", "Animations", prefs::animations())
+                .description("Dialogs, menus, pages and switches move a little as they open or change. When off, nothing moves, loading icons included.")
+                .on_change(|on, _, cx| prefs::set_animations(on, cx)),
+            ctx,
+            cx,
+        ))
+        .child(setting_row(
+            "Interface size",
+            Some("Text, buttons and icons. Text in the terminal has its own size, under Terminal."),
+            size,
+            ctx,
+            cx,
+        ))
+        .child(setting_row(
+            "Contrast",
+            None,
+            setting_toggle("settings-high-contrast", "High contrast", prefs::high_contrast())
+                .description("Stronger text, lines and status colors. Works with every theme.")
+                .on_change(|on, _, cx| prefs::set_high_contrast(on, cx)),
+            ctx.last(),
+            cx,
+        ))
+        .into_any_element()
 }
 
 fn connect(ctx: &RowCtx, cx: &mut Context<AppState>) -> AnyElement {
@@ -1918,7 +1975,7 @@ fn terminal(
     div()
         .child(panel_header(
             "Terminal",
-            "Clipboard, font, local shell, and batch command limits.",
+            "Clipboard, font, local shell, server panel, and batch command limits.",
             cx,
         ))
         .child(setting_row("Clipboard", None, clipboard, ctx, cx))
@@ -1940,6 +1997,15 @@ fn terminal(
             "Local shell",
             Some("What a new local terminal runs. Open terminals keep their shell."),
             local_shell,
+            ctx,
+            cx,
+        ))
+        .child(setting_row(
+            "Server panel",
+            Some("The panel about a server, beside its terminal."),
+            setting_toggle("settings-show-minecraft", "Minecraft tab", prefs::show_minecraft())
+                .description("Shows up on servers that have a Minecraft server. When off, Azalea doesn't look for any.")
+                .on_change(|on, _, cx| prefs::set_show_minecraft(on, cx)),
             ctx,
             cx,
         ))

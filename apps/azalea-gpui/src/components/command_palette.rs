@@ -501,7 +501,7 @@ pub fn render(
                 div()
                     .px(r(0.625))
                     .py(r(0.375))
-                    .text_size(px(10.))
+                    .text_size(crate::ui::spx(10.))
                     .line_height(px(15.))
                     .semibold()
                     .text_color(t.text_muted)
@@ -568,7 +568,7 @@ pub fn render(
                     text = text.child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::spx(11.))
                             .line_height(px(11. * 1.5))
                             .text_color(t.text_muted)
                             .child(desc.clone()),
@@ -675,7 +675,7 @@ pub fn render(
                             .border_color(t.border_subtle)
                             .px(r(0.375))
                             .py(r(0.125))
-                            .text_size(px(10.))
+                            .text_size(crate::ui::spx(10.))
                             .line_height(px(15.))
                             .medium()
                             .text_color(t.text_muted)
@@ -693,7 +693,7 @@ pub fn render(
                 .border_color(t.border_subtle)
                 .px_4()
                 .py_2()
-                .text_size(px(10.))
+                .text_size(crate::ui::spx(10.))
                 .line_height(px(15.))
                 .text_color(t.text_muted)
                 .child("↑↓ navigate · Enter open")
@@ -702,7 +702,9 @@ pub fn render(
 
     let top = viewport.height * if sm { 0.14 } else { 0.12 };
     Some(
-        gpui::deferred(
+        gpui::deferred(crate::ui::motion::dialog_in(
+            "command-palette-in",
+            top,
             div()
                 .id("command-palette-backdrop")
                 .absolute()
@@ -719,7 +721,7 @@ pub fn render(
                     cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
                 )
                 .child(panel),
-        )
+        ))
         .with_priority(3)
         .into_any_element(),
     )

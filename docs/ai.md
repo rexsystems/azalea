@@ -1,14 +1,25 @@
 # AI beside a terminal
 
-The AI button on a terminal opens a panel with Claude Code or Codex. The button
+The AI button on a terminal opens a chat with Claude or Codex. The button
 shows when AI is on in **Settings → AI**, or when `claude` or `codex` is
 installed and you have not turned AI off.
 
 ## Claude Code and Codex
 
-Azalea starts the `claude` or `codex` program you installed, unchanged, in the
-panel. You sign in inside it, with your own account or API key. Azalea does not
-see the account, its tokens or its usage.
+Azalea starts the `claude` or `codex` program you installed, unchanged, and shows
+the conversation as a chat: answers as they are written, each command with its
+output, and a card with **Allow**, **Don't allow** and, where the program offers
+it, **Always allow** when it asks. The model is picked under the message box.
+
+"…" at the top → **Show its own screen** switches to the program as it looks in a
+terminal, with everything it can do there (`/resume`, Shift+Tab and so on), and
+**Show as a chat** switches back. The conversation goes on in the other one, and
+Azalea remembers which you like. In the chat you don't see what was said on the
+program's own screen, but the agent knows it.
+
+You sign in on the program's own screen, with your own account or API key. The
+chat offers to open it when that is needed. Azalea does not see your password or
+tokens.
 
 What Azalea adds is a set of tools for the terminal beside it:
 
@@ -20,9 +31,10 @@ What Azalea adds is a set of tools for the terminal beside it:
 | `type_in_terminal` | answers a prompt or presses a key such as Ctrl+C | yes |
 | `list_directory`, `read_file`, `write_file` | the server's files, over SFTP | yes |
 
-The question comes from the agent, in the panel, and "don't ask again" there is
-remembered for that server only. Claude Code starts in the mode that asks
-before each command; Shift+Tab changes it. On a host with **Ask before risky
+The question comes from the agent, in the panel. What you always allow Claude is
+remembered for that server only. Claude Code starts in the mode that asks before
+each command. What Codex may do with its own shell, on your computer, follows
+your Codex settings. On a host with **Ask before risky
 commands**, Azalea asks as well before a risky command or a file write, whatever
 the agent was allowed.
 
@@ -35,8 +47,8 @@ Good to know:
 - Closing the panel hides it and the agent keeps working. Closing the terminal
   ends it. A dot on the button and a notification say when it waits for you.
 - Each server has its own folder under Azalea's data folder, so earlier
-  conversations (`/resume`) don't mix. The agent asks once per server whether to
-  trust that folder.
+  conversations (`/resume`) don't mix. On its own screen the agent asks once per
+  server whether to trust that folder.
 - `run_in_terminal` can't follow a full-screen program such as an editor or
   tmux. The agent then types and reads instead.
 - The tools are on a port of 127.0.0.1 that is open only while an agent runs,

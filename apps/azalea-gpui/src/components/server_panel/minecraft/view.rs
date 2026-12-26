@@ -9,9 +9,24 @@ use crate::pages::files::format_size;
 use crate::theme::Tokens;
 use crate::ui::controls::{button, tick_box};
 use crate::ui::field::{set_value, text_field, value};
+use crate::ui::select::{opt, select};
 use crate::ui::style::r;
 
 const TERMS: &str = "https://aka.ms/MinecraftEULA";
+
+/// The games to pick from with what to call them: those that run first, then by
+/// name. Names that come twice get their folder.
+fn choices(servers: &[GameServer]) -> Vec<(&GameServer, String)> {
+    let mut all: Vec<_> = servers.iter().map(|s| (s, s.name())).collect();
+    all.sort_by_key(|(s, name)| (s.running.is_none(), name.to_lowercase()));
+    let names: Vec<String> = all.iter().map(|(_, name)| name.clone()).collect();
+    for (server, name) in &mut all {
+        if names.iter().filter(|n| *n == name).count() > 1 {
+            *name = format!("{name} ({})", server.folder);
+        }
+    }
+    all
+}
 
 impl AppState {
     pub(in crate::components::server_panel) fn render_minecraft(
@@ -147,54 +162,39 @@ impl AppState {
             )
     }
 
-    /// Several games on one server.
+    /// Several games on one server: a list that opens, as there can be dozens.
     fn render_game_choice(&mut self, sid: &str, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.az().clone();
         let games = &self.server(sid).minecraft;
         let chosen = games.current().map(|s| s.folder.clone());
-        let mut servers = games.search.clone().unwrap_or_default().servers;
-        // They stay in place when one starts or stops.
-        servers.sort_by_key(|s| s.name().to_lowercase());
-        let choices = servers.into_iter().enumerate().map(|(i, server)| {
-            let on = chosen.as_ref() == Some(&server.folder);
-            let dot = if server.running.is_some() {
+        let servers = games.search.as_ref().map_or(&[][..], |s| &s.servers);
+        let options = choices(servers).into_iter().map(|(server, label)| {
+            let mut option = opt(server.folder.clone(), label);
+            option.swatch = Some(if server.running.is_some() {
                 t.host_green
             } else {
                 t.text_muted
-            };
-            let (s, folder) = (sid.to_string(), server.folder.clone());
-            div()
-                .id(("game", i))
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .rounded_md_tw()
-                .border_1()
-                .border_color(if on { t.border } else { t.border_subtle })
-                .when(on, |d| d.bg(t.bg_card))
-                .px_2()
-                .py(px(3.))
-                .cursor_pointer()
-                .text_xs_tw()
-                .text_color(if on { t.text } else { t.text_muted })
-                .hover(|d| d.bg(t.bg_card_hover))
-                .tooltip(crate::ui::tooltip::text(server.folder.clone()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.server(&s).minecraft.chosen = Some(folder.clone());
-                    this.minecraft_reload(&s, cx);
-                    cx.notify();
-                }))
-                .child(div().size(px(6.)).rounded_full().bg(dot))
-                .child(server.name())
+            });
+            option
+        });
+        let list = select(
+            "game-choice",
+            chosen.unwrap_or_default(),
+            options.collect::<Vec<_>>(),
+        );
+        let (view, s) = (cx.entity(), sid.to_string());
+        let list = list.on_change(move |folder, _, cx| {
+            view.update(cx, |this, cx| {
+                this.server(&s).minecraft.chosen = Some(folder.to_string());
+                this.minecraft_reload(&s, cx);
+                cx.notify();
+            })
         });
         div()
-            .flex()
-            .flex_wrap()
             .flex_none()
-            .gap_1()
             .px_3()
             .pt_1()
-            .children(choices.collect::<Vec<_>>())
+            .child(list)
             .into_any_element()
     }
 
@@ -405,6 +405,22 @@ impl AppState {
                 move |this, _, cx| this.minecraft_ask(&s, GameAct::TurnOnConsole, cx),
             )]));
         }
+        sections.push(MenuSection(vec![item(
+            "game-tab-off",
+            "Turn off the Minecraft tab…",
+            IconName::EyeOff,
+            |this, _, cx| {
+                let confirm = Confirm::new(
+                    "Turn off the Minecraft tab?",
+                    "It goes away on all servers, and Azalea stops looking for games. The games keep running. Settings → Terminal turns it back on.",
+                );
+                this.confirm(
+                    confirm.confirm_label("Turn off"),
+                    |_, _, cx| prefs::set_show_minecraft(false, cx),
+                    cx,
+                );
+            },
+        )]));
         self.open_menu(position, sections, cx);
     }
 
@@ -626,7 +642,7 @@ impl AppState {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(36.))
+            .h(crate::ui::spx(36.))
             .px_3()
             .pb_1();
         for (each, label) in [
@@ -909,7 +925,7 @@ impl AppState {
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(32.))
+                .h(crate::ui::spx(32.))
                 .text_sm_tw()
                 .child(div().flex_none().text_color(t.text).child(name.clone()))
                 .child(
@@ -1019,7 +1035,7 @@ impl AppState {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(34.))
+            .h(crate::ui::spx(34.))
             .child(
                 div()
                     .flex()
@@ -1397,4 +1413,36 @@ fn small_chart(values: Vec<f32>, top: f32, color: gpui::Hsla) -> gpui::Div {
         .mt_auto()
         .h(r(1.1))
         .child(chart::lines(vec![(values, color)], top))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_games_come_first_and_names_differ() {
+        let game = |folder: &str, runs: bool| GameServer {
+            folder: folder.into(),
+            running: runs.then(|| azalea_core::sessions::minecraft::Running {
+                pid: 1,
+                start: 1,
+                user: "mc".into(),
+                command: String::new(),
+                terminal: None,
+                scripts: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let all = [
+            game("/srv/Beta", false),
+            game("/srv/alpha", false),
+            game("/srv/zoo", true),
+            game("/old/alpha", false),
+        ];
+        let labels: Vec<String> = choices(&all).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(
+            labels,
+            ["zoo", "alpha (/srv/alpha)", "alpha (/old/alpha)", "Beta"]
+        );
+    }
 }

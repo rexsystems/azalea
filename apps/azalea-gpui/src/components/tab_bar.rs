@@ -11,6 +11,7 @@ use crate::app::{AppState, TabStatus};
 use crate::components::context_menu::{MenuItem, MenuSection};
 use crate::components::host_status::host_color;
 use crate::components::tour::{mark, Mark};
+use crate::prefs;
 use crate::theme::{css, ActiveAz};
 use crate::ui::icon::{icon, IconName};
 use crate::ui::style::{rpx, Tw};
@@ -26,7 +27,7 @@ pub struct DisplayTab {
 type Act = Rc<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>;
 
 /// First to leave the bar when it gets tight, by how their names begin.
-const INTO_MORE: [&str; 13] = [
+const INTO_MORE: [&str; 17] = [
     "Recordings",
     "Pop out terminal",
     "Record session",
@@ -40,6 +41,11 @@ const INTO_MORE: [&str; 13] = [
     "Unsplit",
     "Layout:",
     "New local terminal",
+    // Only in a very narrow bar.
+    "Split view",
+    "AI",
+    "File browser",
+    "This server",
 ];
 
 /// Splits the actions into what stays and what goes in the menu. One that is
@@ -73,8 +79,60 @@ pub fn ai_enabled() -> bool {
     crate::components::agent_panel::available()
 }
 
-/// How wide a button of the toolbar is, in rems.
-const TOOL: f32 = 2.4;
+// Widths in the bar, in rems.
+/// A button of the toolbar, or a page's icon.
+const TOOL: f32 = 2.35;
+/// The logo, the account, the window buttons and the gaps.
+const CHROME: f32 = 21.5;
+/// Kept for tabs even if they need less, so the next one fits too.
+const TABS: f32 = 16.;
+/// Tools worth folding the pages into a menu for.
+const TOOLS: usize = 6;
+
+/// How a bar shares its width between pages, tabs and tools.
+#[derive(Debug, PartialEq)]
+struct Plan {
+    /// The pages are one button with a menu.
+    fold: bool,
+    /// How many tools fit.
+    tools: usize,
+    /// What pages and window buttons leave.
+    free: f32,
+}
+
+/// `pages` icons when they are in the bar, `need` for the tabs' full names.
+fn plan(width: f32, pages: Option<usize>, need: f32, terminal: bool) -> Plan {
+    let tabs = need.clamp(TABS, TABS * 2.);
+    let fit = |free: f32| ((free - tabs) / TOOL).max(0.) as usize;
+    let free = match pages {
+        Some(n) => width - CHROME - n as f32 * TOOL,
+        None => width - 14.,
+    };
+    let wanted = if terminal { TOOLS } else { 1 };
+    let (fold, free, tools) = match pages {
+        Some(n) if fit(free) < wanted => {
+            let free = free + n.saturating_sub(2) as f32 * TOOL;
+            (true, free, fit(free).min(TOOLS + 1))
+        }
+        _ => (false, free, fit(free)),
+    };
+    // One tab comes before the tools.
+    let least = (((free - 9.) / TOOL).max(1.) as usize).min(5);
+    Plan {
+        fold,
+        tools: tools.max(least),
+        free,
+    }
+}
+
+fn names_width(tabs: &[DisplayTab]) -> f32 {
+    tabs.iter().map(|t| tab_width(&t.title) + 0.25).sum()
+}
+
+/// About how wide a tab with this name is.
+fn tab_width(title: &str) -> f32 {
+    4.2 + (title.chars().count() as f32 * 0.5).min(10.)
+}
 
 impl AppState {
     /// displayTabs: duplicate titles numbered and popped-out tabs hidden.
@@ -106,6 +164,21 @@ impl AppState {
         }
         // normalize_splits keeps every grid's tabs next to each other.
         mapped
+    }
+
+    fn bar_plan(&self, inline: bool, tabs: &[DisplayTab], window: &Window) -> Plan {
+        let pages = inline.then(|| crate::app::shell::nav_items(prefs::show_home()).len());
+        plan(
+            crate::ui::app_width(window) / rpx(1.),
+            pages,
+            names_width(tabs),
+            self.viewing_terminal,
+        )
+    }
+
+    /// Whether the title bar's pages make room for tabs and tools.
+    pub fn fold_pages(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.bar_plan(true, &self.display_tabs(cx), window).fold
     }
 
     pub fn active_forward_count(&self) -> usize {
@@ -466,15 +539,10 @@ impl AppState {
             Vec::new()
         };
         let in_pair = |id: &str| grid.iter().any(|g| g == id);
-        // In rems: what the nav and window buttons (or the sidebar) take, then
-        // a readable width for up to four tabs, then the tools.
-        let width = window.viewport_size().width / rpx(1.);
-        let free = width - if inline { 39. } else { 14. };
-        let room = (free - tabs.len().min(4) as f32 * 9.) / TOOL;
-        let least = if tabs.len() > 3 { 4 } else { 6 };
-        let actions = self.tab_actions((room.max(0.) as usize).max(least), cx);
-        let each = (free - actions.len() as f32 * TOOL) / tabs.len().max(1) as f32;
-        let crowded = inline && each < 11.;
+        let plan = self.bar_plan(inline, &tabs, window);
+        let actions = self.tab_actions(plan.tools, cx);
+        let left = plan.free - actions.len() as f32 * TOOL;
+        let crowded = inline && names_width(&tabs) > left;
         let mut items: Vec<AnyElement> = Vec::new();
         for (index, tab) in tabs.iter().enumerate() {
             let is_active = active_id.as_deref() == Some(tab.id.as_str());
@@ -548,6 +616,8 @@ impl AppState {
                 .map(|d| {
                     if inline {
                         let least = if is_active { 9. } else { 6.5 };
+                        // A short name makes a short tab.
+                        let least = tab_width(&tab.title).min(least);
                         d.min_w(crate::ui::r(least)).flex_shrink_1()
                     } else {
                         d.flex_none()
@@ -603,7 +673,7 @@ impl AppState {
                             div()
                                 .truncate()
                                 .medium()
-                                .max_w(px(title_max))
+                                .max_w(crate::ui::spx(title_max))
                                 .child(tab.title.clone()),
                         )
                         .when_some(attention, |d, ok| {
@@ -661,7 +731,9 @@ impl AppState {
                         }))
                         .child(icon(IconName::X).size(14.)),
                 );
-            items.push(el.into_any_element());
+            let room = rpx(tab_width(&tab.title) + 2.);
+            let id = SharedString::from(format!("tab-in-{}", tab.id));
+            items.push(crate::ui::motion::tab_in(id, room, el));
         }
         // With more tabs than room, the one you went to comes into view.
         if active_id.is_some() && active_id != self.tab_scrolled_to {
@@ -779,5 +851,31 @@ mod tests {
             (bar, more.last()),
             (vec!["File browser", "Services"], Some(&"Recordings"))
         );
+    }
+
+    // Rems of a window: 100 is 1800 pixels, 53 the smallest one.
+    #[test]
+    fn a_wide_window_shows_every_page_and_tool() {
+        let p = plan(100., Some(7), tab_width("v3"), true);
+        assert!(!p.fold && p.tools >= 14, "{p:?}");
+    }
+
+    #[test]
+    fn a_small_window_folds_the_pages_beside_a_terminal() {
+        assert!(!plan(75., Some(7), tab_width("v3"), true).fold);
+        let p = plan(53., Some(7), tab_width("v3"), true);
+        assert!(p.fold && p.tools >= 4, "{p:?}");
+        assert!(!plan(60., Some(7), tab_width("v3"), false).fold);
+    }
+
+    #[test]
+    fn the_smallest_window_still_fits_a_tab() {
+        // 35.5 is that window with the interface at 150%.
+        for width in [35.5, 44., 53., 60., 75., 100.] {
+            for need in [5., 20., 80.] {
+                let p = plan(width, Some(7), need, true);
+                assert!(p.free - p.tools as f32 * TOOL >= 6.5, "{width} {p:?}");
+            }
+        }
     }
 }

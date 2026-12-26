@@ -4,23 +4,45 @@
 //! set to match, so `rems()` and GPUI's spacing helpers (`p_4` = 1rem) line up
 //! with Tailwind's. Text sizes and radii are Azalea's own scale.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use gpui::{px, rems, FontWeight, Pixels, Rems, Styled};
 
-pub const REM: f32 = 18.0;
+const REM: f32 = 18.0;
+
+/// How big the interface is drawn, in percent.
+static SCALE: AtomicU32 = AtomicU32::new(100);
+
+pub fn set_scale(percent: u32) {
+    SCALE.store(percent, Ordering::Relaxed);
+}
+
+pub fn scale() -> f32 {
+    SCALE.load(Ordering::Relaxed) as f32 / 100.
+}
+
+pub fn rem() -> f32 {
+    REM * scale()
+}
 
 pub fn r(v: f32) -> Rems {
     rems(v)
 }
 
 pub fn rpx(v: f32) -> Pixels {
-    px(v * REM)
+    px(v * rem())
+}
+
+/// Pixels that grow with the interface, for what holds text.
+pub fn spx(v: f32) -> Pixels {
+    px(v * scale())
 }
 
 /// Text size and line height, as Tailwind v4 pairs them.
 pub trait Tw: Styled + Sized {
     /// `text-[10px]`, `text-[11px]` …: size only, line height from the body (1.5).
     fn text_px(self, size: f32) -> Self {
-        self.text_size(px(size)).line_height(px(size * 1.5))
+        self.text_size(spx(size)).line_height(spx(size * 1.5))
     }
     fn text_xs_tw(self) -> Self {
         self.text_size(rems(0.8125))

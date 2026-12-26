@@ -1,5 +1,6 @@
 //! Button, Checkbox and SettingToggle from `components/ui/`.
 
+use gpui::AnimationExt as _;
 use gpui::{
     div, prelude::*, px, AnyElement, App, BoxShadow, ClickEvent, ElementId, Hsla, IntoElement,
     ParentElement, RenderOnce, SharedString, Window,
@@ -8,7 +9,8 @@ use smallvec::SmallVec;
 
 use crate::theme::{mix, ActiveAz};
 use crate::ui::icon::{icon, IconName};
-use crate::ui::style::Tw;
+use crate::ui::motion::slide_to;
+use crate::ui::style::{spx, Tw};
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -157,7 +159,11 @@ impl RenderOnce for Button {
             .flex_none();
         el = match self.size {
             BtnSize::Xs => el.h_6().px_2().text_px(11.).rounded_md_tw(),
-            BtnSize::Bar => el.h(px(28.)).px(px(10.)).text_sm_tw().rounded_md_tw(),
+            BtnSize::Bar => el
+                .h(crate::ui::spx(28.))
+                .px(px(10.))
+                .text_sm_tw()
+                .rounded_md_tw(),
             BtnSize::Sm => el.px_3().py_2().text_sm_tw().rounded_lg_tw(),
             BtnSize::Md => el.px_4().py_2p5().text_sm_tw().rounded_lg_tw(),
         };
@@ -409,7 +415,6 @@ pub fn switch_track(checked: bool, cx: &App) -> gpui::Div {
         div()
             .absolute()
             .top_0p5()
-            .left(px(if checked { 24. } else { 2. }))
             .size_6()
             .rounded_full()
             .shadow_sm()
@@ -417,7 +422,12 @@ pub fn switch_track(checked: bool, cx: &App) -> gpui::Div {
                 t.accent_fg
             } else {
                 t.text_secondary
-            }),
+            })
+            .with_spring(
+                "switch-knob",
+                slide_to(if checked { 24. } else { 2. }),
+                |knob, at| knob.left(spx(at)),
+            ),
     )
 }
 

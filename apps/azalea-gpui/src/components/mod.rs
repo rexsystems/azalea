@@ -1,4 +1,5 @@
 pub mod account_switcher;
+pub mod agent_chat;
 pub mod agent_panel;
 pub mod batch_command;
 pub mod command_palette;

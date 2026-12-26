@@ -165,6 +165,19 @@ fn find_in(folders: &[PathBuf], names: &[String]) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// How an agent shows: its own screen in a terminal, or Azalea's chat.
+/// Either picks up an earlier conversation by its id.
+#[derive(Clone, Copy)]
+pub enum Mode<'a> {
+    Terminal {
+        resume: Option<&'a str>,
+    },
+    Chat {
+        resume: Option<&'a str>,
+        model: Option<&'a str>,
+    },
+}
+
 /// Sets up `kind` for the terminal in `session`. The local terminal with the
 /// id `agent_id` runs it once it starts.
 pub fn prepare(
@@ -172,7 +185,23 @@ pub fn prepare(
     kind: AgentKind,
     agent_id: &str,
     session: AgentSession,
+    resume: Option<&str>,
 ) -> Result<(), String> {
+    let program = set_up(app, kind, agent_id, session, Mode::Terminal { resume })?;
+    PROGRAMS
+        .lock()
+        .get_or_insert_with(HashMap::new)
+        .insert(agent_id.to_string(), program);
+    Ok(())
+}
+
+pub(crate) fn set_up(
+    app: &AppHandle,
+    kind: AgentKind,
+    agent_id: &str,
+    session: AgentSession,
+    mode: Mode,
+) -> Result<Program, String> {
     let cli = find(kind).ok_or_else(|| {
         format!(
             "{} was not found on this computer. Install it first.",
@@ -197,20 +226,11 @@ pub fn prepare(
 
     let server = app.state::<McpServer>();
     let (url, token) = server.open_agent(app, agent_id, session.clone())?;
-    let result = program(kind, &cli, &folder, &session, &url, &token);
-    match result {
-        Ok(program) => {
-            PROGRAMS
-                .lock()
-                .get_or_insert_with(HashMap::new)
-                .insert(agent_id.to_string(), program);
-            Ok(())
-        }
-        Err(e) => {
-            server.close_agent(agent_id);
-            Err(e)
-        }
+    let result = program(kind, &cli, &folder, &session, &url, &token, mode);
+    if result.is_err() {
+        server.close_agent(agent_id);
     }
+    result
 }
 
 /// The agent is gone: its token stops working.
@@ -258,12 +278,14 @@ fn program(
     session: &AgentSession,
     url: &str,
     token: &str,
+    mode: Mode,
 ) -> Result<Program, String> {
     let shim = cli.extension().is_some_and(|e| e == "cmd");
     let mut args = match kind {
         AgentKind::Claude => claude_args(folder, url, shim)?,
         AgentKind::Codex => codex_args(url),
     };
+    mode_args(kind, mode, &mut args);
     // npm's .cmd files need cmd.exe, which mangles quotes: run it by name,
     // from the folder that holds the config, so nothing needs quoting.
     let program = if shim {
@@ -349,6 +371,37 @@ fn claude_args(folder: &Path, url: &str, relative: bool) -> Result<Vec<String>, 
     ])
 }
 
+fn mode_args(kind: AgentKind, mode: Mode, args: &mut Vec<String>) {
+    match (kind, mode) {
+        (AgentKind::Claude, Mode::Terminal { resume }) => {
+            args.extend(resume.map(|id| format!("--resume={id}")));
+        }
+        // `codex resume <id>` takes the settings after it.
+        (AgentKind::Codex, Mode::Terminal { resume }) => {
+            if let Some(id) = resume {
+                args.splice(0..0, ["resume".to_string(), id.to_string()]);
+            }
+        }
+        (AgentKind::Claude, Mode::Chat { resume, model }) => {
+            args.extend(
+                [
+                    "--print",
+                    "--verbose",
+                    "--input-format=stream-json",
+                    "--output-format=stream-json",
+                    "--include-partial-messages",
+                    "--permission-prompt-tool=stdio",
+                ]
+                .map(String::from),
+            );
+            args.extend(resume.map(|id| format!("--resume={id}")));
+            args.extend(model.map(|id| format!("--model={id}")));
+        }
+        // The rest is said once it runs.
+        (AgentKind::Codex, Mode::Chat { .. }) => args.insert(0, "app-server".into()),
+    }
+}
+
 fn codex_args(url: &str) -> Vec<String> {
     let key = format!("mcp_servers.{SERVER_NAME}");
     let mut settings = vec![
@@ -419,6 +472,7 @@ mod tests {
                 &session(false),
                 "http://127.0.0.1:4242/mcp",
                 "azl_secret",
+                Mode::Terminal { resume: None },
             )
             .unwrap();
             assert!(!made.args.iter().any(|a| a.contains("azl_secret")));
@@ -466,6 +520,7 @@ mod tests {
             &session(true),
             "http://127.0.0.1:4242/mcp",
             "t",
+            Mode::Terminal { resume: None },
         )
         .unwrap();
         assert_eq!(made.program, "cmd.exe");
@@ -499,5 +554,26 @@ mod tests {
         assert!(!instructions(&session(true)).contains("not on that server"));
         // Claude Code cuts server instructions at 2 KB.
         assert!(text.len() < 2000);
+    }
+
+    #[test]
+    fn a_conversation_goes_on_in_either_view() {
+        let args = |kind, mode| {
+            let mut args = vec!["-c".to_string()];
+            mode_args(kind, mode, &mut args);
+            args.join(" ")
+        };
+        let resume = Some("abc");
+        let screen = Mode::Terminal { resume };
+        assert_eq!(args(AgentKind::Codex, screen), "resume abc -c");
+        assert_eq!(args(AgentKind::Claude, screen), "-c --resume=abc");
+        let chat = Mode::Chat {
+            resume,
+            model: None,
+        };
+        assert_eq!(args(AgentKind::Codex, chat), "app-server -c");
+        let claude = args(AgentKind::Claude, chat);
+        assert!(claude.contains("--permission-prompt-tool=stdio"));
+        assert!(claude.ends_with("--resume=abc"));
     }
 }

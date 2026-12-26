@@ -34,7 +34,7 @@ impl AppState {
             .flex_none()
             .items_center()
             .gap(px(5.))
-            .h(px(30.))
+            .h(crate::ui::spx(30.))
             .px(px(if words { 9. } else { 6. }))
             .rounded_md_tw()
             .text_sm_tw()
@@ -64,7 +64,7 @@ impl AppState {
 
     pub(super) fn fm_render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.az().clone();
-        let wide = window.viewport_size().width >= px(WIDE);
+        let wide = window.viewport_size().width >= crate::ui::spx(WIDE);
         let side = self.fm().active;
         let pane = self.fm_pane(side);
         let ready = pane.ready();

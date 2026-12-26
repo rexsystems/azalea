@@ -558,7 +558,7 @@ impl AppState {
                 .gap_2()
                 .rounded_md_tw()
                 .px_2()
-                .h(px(30.))
+                .h(crate::ui::spx(30.))
                 .cursor_pointer()
                 .text_xs_tw()
                 .when(open, |d| d.bg(t.bg_card))
@@ -730,7 +730,7 @@ impl AppState {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .h(px(24.))
+                        .h(crate::ui::spx(24.))
                         .child(
                             div()
                                 .w(px(56.))

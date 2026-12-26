@@ -15,6 +15,7 @@ use crate::prefs;
 use crate::theme::{home_action_primary, ActiveAz};
 use crate::ui::field::{bare_input, keyed_input, placeholder_color, value};
 use crate::ui::icon::{icon, IconName};
+use crate::ui::motion::row_in;
 use crate::ui::style::Tw;
 use crate::util::{format_host_endpoint, format_relative_time};
 
@@ -650,7 +651,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
             .border_color(t.border_subtle)
             .bg(t.bg_panel);
         for (i, host) in shown.iter().enumerate() {
-            ul = ul.child(host_row(state, host, i, cx));
+            let id = SharedString::from(format!("home-host-in-{}", host.id));
+            let row = div().child(host_row(state, host, i, cx));
+            ul = ul.child(row_in(id, i, row));
         }
         ul.into_any_element()
     };
@@ -659,7 +662,7 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     if open_sessions > 0 {
         let rows = state.tabs.iter().enumerate().map(|(index, tab)| {
             let id = tab.id.clone();
-            div()
+            let row = div()
                 .id(SharedString::from(format!("home-tab-{id}")))
                 .flex()
                 .items_center()
@@ -673,7 +676,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .hover(move |s| s.bg(t.bg_card_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.select_tab(&id, cx)))
                 .child(icon(IconName::SquareTerminal).size(16.))
-                .child(div().min_w_0().truncate().child(tab.title.clone()))
+                .child(div().min_w_0().truncate().child(tab.title.clone()));
+            let id = SharedString::from(format!("home-tab-in-{}", tab.id));
+            row_in(id, index, row)
         });
         side = side
             .child(

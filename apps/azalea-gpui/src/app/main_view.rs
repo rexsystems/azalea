@@ -15,6 +15,7 @@ use crate::pages::{self, NavPage};
 use crate::prefs::{self, ConnectScreenMode};
 use crate::theme::ActiveAz;
 use crate::ui::icon::{icon, IconName};
+use crate::ui::motion::{fade_in, rise_in};
 use crate::ui::style::Tw;
 
 /// Space between the cards of a split grid and around its edge.
@@ -435,7 +436,8 @@ pub fn render_main(
     let show_page = !state.viewing_terminal && state.nav_page != NavPage::Settings;
     if show_page {
         let page = pages::render_nav_page(state, window, cx);
-        root = root.child(
+        root = root.child(rise_in(
+            ("page-in", state.nav_page as usize),
             div()
                 .flex()
                 .flex_col()
@@ -443,7 +445,7 @@ pub fn render_main(
                 .flex_1()
                 .overflow_hidden()
                 .child(page),
-        );
+        ));
     }
     if let Some(settings) = state.render_settings_pane(window, cx) {
         root = root.child(settings);
@@ -477,7 +479,12 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.render_connection_screen_impl(id, window, cx)
+        let screen = self.render_connection_screen_impl(id, window, cx)?;
+        let over = gpui::div().absolute().inset_0().child(screen);
+        Some(fade_in(
+            SharedString::from(format!("connect-in-{id}")),
+            over,
+        ))
     }
 
     /// FileBrowserPanel and AiPanel beside the panes.
@@ -728,7 +735,7 @@ impl AppState {
             .flex_none()
             .items_center()
             .gap(px(7.))
-            .h(px(28.))
+            .h(crate::ui::spx(28.))
             .pl(px(8.))
             .pr(px(4.))
             .border_b_1()

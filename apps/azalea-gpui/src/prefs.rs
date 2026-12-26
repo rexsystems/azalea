@@ -6,7 +6,42 @@ use serde::{Deserialize, Serialize};
 
 use crate::kv;
 
-pub fn init(_cx: &mut App) {}
+pub fn init(cx: &mut App) {
+    cx.set_reduce_motion(!animations());
+}
+
+// ---------- Accessibility ----------
+
+/// On by default.
+pub fn animations() -> bool {
+    kv::get("azalea-animations").as_deref() != Some("0")
+}
+pub fn set_animations(enabled: bool, cx: &mut App) {
+    kv::set_flag("azalea-animations", enabled);
+    cx.set_reduce_motion(!enabled);
+    cx.refresh_windows();
+}
+
+pub const INTERFACE_SIZES: [u32; 5] = [90, 100, 110, 125, 150];
+
+/// How big the interface is, in percent. The terminal has its own font size.
+pub fn interface_size() -> u32 {
+    let size = kv::get("azalea-interface-size").and_then(|v| v.parse().ok());
+    size.filter(|v| INTERFACE_SIZES.contains(v)).unwrap_or(100)
+}
+pub fn set_interface_size(percent: u32, cx: &mut App) {
+    kv::set("azalea-interface-size", percent.to_string());
+    crate::theme::reload(cx);
+}
+
+/// Stronger text and lines, in whatever theme is on.
+pub fn high_contrast() -> bool {
+    kv::get_flag("azalea-high-contrast")
+}
+pub fn set_high_contrast(enabled: bool, cx: &mut App) {
+    kv::set_flag("azalea-high-contrast", enabled);
+    crate::theme::reload(cx);
+}
 
 // ---------- Layout ----------
 
@@ -248,6 +283,16 @@ pub fn show_home() -> bool {
 }
 pub fn set_show_home(enabled: bool, cx: &mut App) {
     kv::set_flag("azalea-show-home", enabled);
+    cx.refresh_windows();
+}
+
+/// The Minecraft tab beside a terminal. On unless turned off; when off,
+/// servers aren't searched for games either.
+pub fn show_minecraft() -> bool {
+    kv::get("azalea-show-minecraft").as_deref() != Some("0")
+}
+pub fn set_show_minecraft(enabled: bool, cx: &mut App) {
+    kv::set_flag("azalea-show-minecraft", enabled);
     cx.refresh_windows();
 }
 

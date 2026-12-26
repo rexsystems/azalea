@@ -74,7 +74,7 @@ pub fn open_main_window(cx: &mut App) {
     let options = main_window_options(cx);
     let existing = main_view(cx);
     let result = cx.open_window(options, move |window, cx| {
-        window.set_rem_size(px(crate::ui::style::REM));
+        window.set_rem_size(px(crate::ui::style::rem()));
         // Tauri's undecorated window has no client-side shadow frame.
         window.set_client_inset(px(0.));
         let view = existing.unwrap_or_else(|| cx.new(|cx| AppState::new(window, cx)));

@@ -1645,7 +1645,7 @@ impl AppState {
                     ),
             );
         }
-        Some(panel.into_any_element())
+        Some(crate::ui::motion::panel_in("file-browser-in", panel))
     }
 }
 

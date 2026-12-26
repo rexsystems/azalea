@@ -1,18 +1,21 @@
 //! AppShell.tsx and TitleBar.tsx: the window chrome around every page in the
 //! three desktop layouts (Command, Columns, Classic).
 
+use std::rc::Rc;
+
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Decorations, IntoElement, MouseButton,
     SharedString, Window, WindowControlArea,
 };
 
 use crate::app::AppState;
+use crate::components::context_menu::{MenuItem, MenuSection};
 use crate::components::tour::{mark, Mark};
 use crate::pages::NavPage;
 use crate::prefs::{self, LayoutId};
 use crate::theme::{css, ActiveAz};
 use crate::ui::icon::{icon, mask, IconName};
-use crate::ui::style::Tw;
+use crate::ui::style::{rpx, Tw};
 
 pub struct NavItem {
     pub id: NavPage,
@@ -59,7 +62,7 @@ pub const SECONDARY_NAV: &[NavItem] = &[
     },
 ];
 
-fn nav_items(show_home: bool) -> Vec<&'static NavItem> {
+pub fn nav_items(show_home: bool) -> Vec<&'static NavItem> {
     let mut items: Vec<&NavItem> = Vec::new();
     if show_home {
         items.extend(PRIMARY_NAV.iter());
@@ -175,6 +178,46 @@ fn rail_button(item: &NavItem, active: bool, cx: &mut Context<AppState>) -> AnyE
                 .stroke(if active { 2. } else { 1.5 }),
         )
         .when(item.id == NavPage::Files, |d| d.child(mark(Mark::Files)))
+        .into_any_element()
+}
+
+/// The other pages behind one button, when the title bar is short of room.
+fn pages_button(items: Vec<&'static NavItem>, cx: &mut Context<AppState>) -> AnyElement {
+    let t = cx.az().clone();
+    div()
+        .id("cmdnav-pages")
+        .flex()
+        .h_7()
+        .flex_none()
+        .items_center()
+        .rounded_md_tw()
+        .px_2()
+        .text_color(t.text_muted)
+        .hover(move |s| s.bg(t.bg_card_hover))
+        .on_mouse_down(MouseButton::Left, keep_click)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            let items = items
+                .iter()
+                .map(|item| {
+                    let page = item.id;
+                    MenuItem {
+                        id: item.label.into(),
+                        label: item.label.into(),
+                        icon: Some(item.icon),
+                        danger: false,
+                        disabled: false,
+                        action: Rc::new(move |this, window, cx| this.navigate(page, window, cx)),
+                    }
+                })
+                .collect();
+            // Below the bar, not over it.
+            let mut at = window.mouse_position();
+            at.y += rpx(1.25);
+            this.open_menu(at, vec![MenuSection(items)], cx);
+        }))
+        .child(icon(IconName::ChevronDown).size(15.))
+        .child(mark(Mark::Files))
         .into_any_element()
 }
 
@@ -431,18 +474,32 @@ pub fn render_shell(
 
     match layout {
         LayoutId::Command => {
+            let fold = show_tabs && state.fold_pages(window, cx);
             let inline_tabs = if show_tabs {
                 Some(state.render_tab_bar(true, window, cx))
             } else {
                 None
             };
-            let compact =
-                inline_tabs.is_some() || window.viewport_size().width < crate::ui::style::rpx(60.);
-            let nav = div().flex().flex_none().items_center().gap_0p5().children(
-                nav_items(show_home)
-                    .into_iter()
-                    .map(|item| command_nav_link(item, active == item.id, compact, cx)),
-            );
+            let compact = inline_tabs.is_some() || crate::ui::app_width(window) < rpx(60.);
+            // Beside a terminal its tab is what's open, not a page.
+            let open = (!state.viewing_terminal).then_some(active);
+            let (shown, folded): (Vec<_>, Vec<_>) = nav_items(show_home)
+                .into_iter()
+                .enumerate()
+                .partition(|(i, item)| !fold || *i == 0 || open == Some(item.id));
+            let nav =
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_0p5()
+                    .children(shown.into_iter().map(|(_, item)| {
+                        command_nav_link(item, open == Some(item.id), compact, cx)
+                    }))
+                    .when(!folded.is_empty(), |d| {
+                        let folded = folded.into_iter().map(|(_, item)| item).collect();
+                        d.child(pages_button(folded, cx))
+                    });
             let tail = match inline_tabs {
                 Some(tabs) => div()
                     .flex()

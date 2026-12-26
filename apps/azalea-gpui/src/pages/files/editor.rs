@@ -1088,7 +1088,7 @@ impl AppState {
                             features: gpui::FontFeatures::disable_ligatures(),
                             ..gpui::font("JetBrains Mono")
                         })
-                        .text_size(px(13.)),
+                        .text_size(crate::ui::spx(13.)),
                 )
                 .into_any_element(),
         };

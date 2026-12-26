@@ -811,5 +811,7 @@ pub fn render(
             cx.listener(|this, _, _, cx| this.batch_close(cx)),
         )
         .child(panel);
+    let padding = if sm { 1.5 } else { 0.75 };
+    let backdrop = crate::ui::motion::dialog_in("batch-in", crate::ui::rpx(padding), backdrop);
     Some(deferred(backdrop).with_priority(2).into_any_element())
 }

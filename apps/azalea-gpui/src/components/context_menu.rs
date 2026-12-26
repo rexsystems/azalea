@@ -94,6 +94,13 @@ impl AppState {
             .py(crate::ui::r(0.375))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        let mut order = 0;
+        // One without an icon still lines up with the rest.
+        let icons = menu
+            .sections
+            .iter()
+            .flat_map(|s| &s.0)
+            .any(|e| e.icon.is_some());
         for (si, section) in menu.sections.iter().enumerate() {
             if si > 0 {
                 panel = panel.child(div().my_1().border_t_1().border_color(t.border_subtle));
@@ -122,15 +129,17 @@ impl AppState {
                     .text_sm_tw()
                     .text_color(base)
                     .cursor_pointer()
-                    .children(entry.icon.map(|name| {
-                        div()
-                            .flex()
-                            .size_5()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(name).size(16.))
-                    }))
+                    .when(icons, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .size_5()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .children(entry.icon.map(|name| icon(name).size(16.))),
+                        )
+                    })
                     .child(
                         div()
                             .min_w_0()
@@ -149,7 +158,9 @@ impl AppState {
                             cx.notify();
                         }));
                 }
-                panel = panel.child(row);
+                let id = SharedString::from(format!("menu-in-{si}-{ii}"));
+                panel = panel.child(crate::ui::motion::entry_in(id, order, row));
+                order += 1;
             }
         }
         Some(crate::ui::overlay::anchored_at(menu.position, panel))

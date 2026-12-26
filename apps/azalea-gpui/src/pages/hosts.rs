@@ -19,6 +19,7 @@ use crate::theme::{home_action_primary, ActiveAz};
 use crate::ui::button;
 use crate::ui::field::{bare_input, input_slot, value};
 use crate::ui::icon::{icon, IconName};
+use crate::ui::motion::row_in;
 use crate::ui::scroll::vscroll;
 use crate::ui::style::{r, Tw};
 use crate::ui::{backdrop, dialog_panel, shadow_2xl};
@@ -867,11 +868,11 @@ fn skeleton_card(ix: usize, pad: gpui::Rems, cx: &gpui::App) -> AnyElement {
 
 fn grid_columns(width: f32) -> usize {
     // repeat(auto-fill, minmax(min(100%, 320px), 1fr)) with a 0.625rem gap.
-    let gap = f32::from(r(0.625).to_pixels(px(crate::ui::style::REM)));
+    let gap = f32::from(crate::ui::rpx(0.625));
     if width <= 0. {
         return 1;
     }
-    (((width + gap) / (320. + gap)).floor() as usize).max(1)
+    (((width + gap) / (320. * crate::ui::style::scale() + gap)).floor() as usize).max(1)
 }
 
 fn grid(width: f32, gap: gpui::Rems, items: Vec<AnyElement>) -> AnyElement {
@@ -1023,9 +1024,10 @@ fn group_section(
         );
     } else if list {
         let rows = entry.hosts.iter().enumerate().map(|(i, h)| {
-            div()
+            let row = div()
                 .when(i > 0, |d| d.border_t_1().border_color(t.border_subtle))
-                .child(host_list_row(state, h, selection_active, cx))
+                .child(host_list_row(state, h, selection_active, cx));
+            row_in(SharedString::from(format!("host-row-in-{}", h.id)), i, row)
         });
         section = section.child(
             div()
@@ -1040,7 +1042,16 @@ fn group_section(
         let tiles: Vec<AnyElement> = entry
             .hosts
             .iter()
-            .map(|h| host_tile(state, h, selection_active, cx))
+            .enumerate()
+            .map(|(i, h)| {
+                let tile = host_tile(state, h, selection_active, cx);
+                let tile = div().flex().flex_col().flex_1().child(tile);
+                row_in(
+                    SharedString::from(format!("host-tile-in-{}", h.id)),
+                    i,
+                    tile,
+                )
+            })
             .collect();
         section = section.child(grid(width, r(0.625), tiles));
     }
@@ -1513,9 +1524,11 @@ fn render_columns(
                             .child(entry.hosts.len().to_string()),
                     ),
             );
-            for h in &entry.hosts {
+            for (i, h) in entry.hosts.iter().enumerate() {
                 let is_focused = focused_host.as_ref().is_some_and(|f| f.id == h.id);
-                sec = sec.child(host_row(state, h, is_focused, selection_active, cx));
+                let row = div().child(host_row(state, h, is_focused, selection_active, cx));
+                let id = SharedString::from(format!("host-line-in-{}", h.id));
+                sec = sec.child(row_in(id, i, row));
             }
             list = list.child(sec);
         }

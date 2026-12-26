@@ -33,6 +33,8 @@ const CARD: Size<f32> = Size {
 /// Something a card can point at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mark {
+    /// All of the app, without the shadow Linux windows have around it.
+    App,
     Search,
     NewHost,
     Files,
@@ -313,12 +315,13 @@ impl AppState {
         let step = &running.steps[at];
         let (title, text) = (step.title, step.text);
         // The page changed under it.
-        let Some(target) = place(step.mark) else {
+        let Some((app, target)) = place(Mark::App).zip(place(step.mark)) else {
             self.tour_end(false, window, cx);
             return None;
         };
+        let target = Bounds::new(target.origin - app.origin, target.size);
         let t = cx.az().clone();
-        let all = window.viewport_size();
+        let all = app.size;
         let room = Bounds::new(point(px(0.), px(0.)), all).dilate(px(-2.));
         let hole = target.dilate(px(5.)).intersect(&room);
         let shade = |bounds: Bounds<Pixels>| {

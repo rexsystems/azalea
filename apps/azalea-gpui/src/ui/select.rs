@@ -240,7 +240,7 @@ impl RenderOnce for Select {
                 let above = b.top() - pad;
                 let place_top = below < px(96.) && above > below;
                 let max_h = (if place_top { above - gap } else { below - gap })
-                    .min(px(208.))
+                    .min(crate::ui::spx(208.))
                     .max(px(96.));
                 let width = b.size.width;
                 let left = b.left().min(viewport.width - width - pad);
@@ -292,7 +292,7 @@ impl RenderOnce for Select {
                     if active {
                         row = row.child(icon(IconName::Check).size(14.).color(t.accent));
                     }
-                    row
+                    crate::ui::motion::entry_in(("option-in", i), i, row)
                 });
                 let menu = div()
                     .id(ElementId::NamedChild(

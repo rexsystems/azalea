@@ -3,6 +3,7 @@
 #![cfg_attr(mobile, allow(unused_imports, unused_variables, dead_code))]
 
 pub mod activity;
+pub mod agent_chat;
 pub mod agents;
 pub mod commands;
 pub mod crash_report;

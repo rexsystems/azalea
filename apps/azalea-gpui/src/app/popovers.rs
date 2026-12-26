@@ -17,6 +17,7 @@ use crate::bridge;
 use crate::theme::{css, ActiveAz};
 use crate::ui::field::{bare_input, is_focused, set_value, value};
 use crate::ui::icon::{icon, IconName};
+use crate::ui::motion::popover_in;
 use crate::ui::style::{r, Tw};
 
 /// What the two popovers keep while they are open.
@@ -458,19 +459,20 @@ impl AppState {
         self.pages.popovers.forwards_was_open = show_forwards;
 
         if show_snippets {
-            out.push(self.render_snippets_popover(window, cx));
+            let el = self.render_snippets_popover(window, cx);
+            out.push(popover_in("snippets-in", el));
         }
         if let Some(el) = self.render_tmux_popover(window, cx) {
-            out.push(el);
+            out.push(popover_in("tmux-in", el));
         }
         if let Some(el) = self.render_containers_popover(cx) {
-            out.push(el);
+            out.push(popover_in("containers-in", el));
         }
         if let Some(el) = self.render_services_popover(window, cx) {
-            out.push(el);
+            out.push(popover_in("services-in", el));
         }
         if let Some(el) = self.render_share_popover(window, cx) {
-            out.push(el);
+            out.push(popover_in("share-in", el));
         }
         if show_forwards {
             if let Some(tab) = active {
@@ -480,12 +482,9 @@ impl AppState {
                         self.pages.popovers.statuses.insert(id.clone(), s.clone());
                     }
                 }
-                out.push(self.render_forwards_popover(
-                    tab.host_id.clone(),
-                    tab.id.clone(),
-                    window,
-                    cx,
-                ));
+                let (host, id) = (tab.host_id.clone(), tab.id.clone());
+                let el = self.render_forwards_popover(host, id, window, cx);
+                out.push(popover_in("forwards-in", el));
             }
         }
         out

@@ -20,10 +20,13 @@ What changed in each stable release. Nightly builds list their commits on the [r
   - **Check-up**: finds what goes wrong most, says it in plain words and helps with it. Full disks and what fills them, programs that ran out of memory, services and containers that keep failing, certificates about to expire, databases open to the internet, updates that wait.
   - **Logs**: follow a service, a file or a container, with errors in red and a filter.
   - **Websites**: the pages and ports the server has open. One click opens a page in your browser through a tunnel, also when the port is closed to the world.
-  - **Minecraft**: shows up where a Minecraft server is. Its console with colors and commands, who plays (kick, ban, operators, whitelist), TPS, start, stop and restart, and backups of the world while people play, which one click restores.
+  - **Minecraft**: shows up where a Minecraft server is. Its console with colors and commands, who plays (kick, ban, operators, whitelist), TPS, start, stop and restart, and backups of the world while people play, which one click restores. Settings → Terminal turns the tab off.
 - A link to `localhost` in an SSH terminal opens the server's page, not one of your own computer.
 - Services that take root to start or stop ask for the password right there. They used to open another tab for it.
 - A short look around for whoever starts Azalea the first time: four cards on the first page, three beside the first terminal. "Show me around" in the commands (Ctrl+/) brings them back.
+- Settings → Accessibility: a bigger or smaller interface (90% to 150%), high contrast for every theme, and a switch that stops all animations.
+- Claude and Codex are a chat in Azalea's own look: answers appear as they are written, every command shows with its output, and a card asks before it runs something in the terminal. Pick the model under the message box, or start with one of four suggestions. "…" → "Show its own screen" brings back the program as it was. [How it works](docs/ai.md)
+- Things move when they open: menus and lists come in row by row, pages and server cards rise into place, panels slide in beside the terminal, a new tab grows into the bar, dialogs drop in and settle. Settings → Accessibility stops all of it.
 
 ### Changed
 
@@ -32,9 +35,11 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - After a dropped connection the first try to reconnect comes at once.
 - After an update your tabs come back, split views and text included.
 - Terminal text keeps a little distance from the edge it starts at.
+- The top bar fits small windows. A tab is as wide as its name, the pages fold into a menu beside Home when a terminal needs the room, and tools that don't fit wait under "…".
 
 ### Removed
 
+- Google Drive, OneDrive and Dropbox are no longer offered for sync, as signing in to them didn't work. RexSystems Cloud and your own server do the same job.
 - Azalea's own AI chat. Claude Code and Codex beside a terminal do its work better. Your old chats are still on your computer: Settings → AI saves them to a file or deletes them. The voice assistant still answers with the provider you set up there.
 
 ### Fixed

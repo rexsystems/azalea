@@ -18,6 +18,7 @@ use crate::api;
 use crate::bridge::Listen;
 use crate::components::context_menu::OpenMenu;
 use crate::components::host_status::ProbeState;
+use crate::components::tour;
 use crate::pages::{self, NavPage};
 use crate::prefs;
 use crate::theme::ActiveAz;
@@ -679,7 +680,7 @@ impl Render for AppState {
                 .is_some_and(|tab| tab.status != TabStatus::Connected);
         crate::app::double_click::shows(overlays.len(), connecting);
         let menu = self.render_context_menu(window, cx);
-        let tour = self.render_tour(window, cx);
+        let tour_card = self.render_tour(window, cx);
         div()
             .id("app-root")
             .key_context("Azalea")
@@ -718,10 +719,11 @@ impl Render for AppState {
             .text_color(t.text)
             .bg(t.bg_base)
             .child(crate::app::double_click::guard())
+            .child(tour::mark(tour::Mark::App))
             .child(shell)
             .children(self.render_update_toast(cx))
             .children(overlays)
             .children(menu)
-            .children(tour)
+            .children(tour_card)
     }
 }

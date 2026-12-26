@@ -6,23 +6,30 @@ use std::collections::HashMap;
 
 use azalea_core::agents::{self, AgentKind, AgentSession};
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, ClipboardItem, Context, DispatchPhase, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, SharedString, Window,
+    canvas, div, prelude::*, px, AnyElement, ClipboardItem, Context, DispatchPhase, Entity,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Window,
 };
 
 use crate::ai;
 use crate::api;
 use crate::app::AppState;
 use crate::bridge;
+use crate::components::agent_chat::{self, AgentChat};
+use crate::components::context_menu::{item, MenuSection};
 use crate::kv;
 use crate::terminal::{self, agent};
 use crate::theme::ActiveAz;
 use crate::ui::controls::button;
 use crate::ui::icon::{icon, IconName};
+use crate::ui::motion::row_in;
 use crate::ui::style::{r, Tw};
 
 const WIDTH_KEY: &str = "azalea.agent.panelWidth";
 const CHOICE_KEY: &str = "azalea.agent.choice";
+/// `chat`, or `screen` for the program's own.
+const VIEW_KEY: &str = "azalea.agent.view";
+const EXPLAIN: &str =
+    "Look at the terminal and explain what happened there. If something failed, say how to fix it.";
 const MIN_WIDTH: f32 = 340.;
 const MAX_WIDTH: f32 = 1100.;
 const DEFAULT_WIDTH: f32 = 540.;
@@ -32,8 +39,11 @@ const TERMINAL_MIN: f32 = 320.;
 /// One terminal's agent.
 pub struct AgentPane {
     pub kind: AgentKind,
-    /// The local terminal it runs in.
+    /// The local terminal it runs in, when it shows its own screen.
     pub id: String,
+    pub chat: Option<Entity<AgentChat>>,
+    /// Its own screen shows, not the chat.
+    pub screen: bool,
     pub ended: bool,
     /// It rang while nobody was looking.
     pub waiting: bool,
@@ -99,8 +109,7 @@ impl AppState {
         self.look_for_agents();
         if let Some(pane) = self.agent_panel.panes.get_mut(&tab_id) {
             pane.waiting = false;
-            let id = pane.id.clone();
-            self.focus_agent(&id, cx);
+            self.focus_agent(&tab_id, cx);
         } else if let Some(kind) = choice().filter(|kind| self.agent_found(*kind)) {
             self.start_agent(&tab_id, kind, cx);
         }
@@ -125,13 +134,29 @@ impl AppState {
         self.agent_panel.found.get(&kind).copied().unwrap_or(false)
     }
 
-    fn focus_agent(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(view) = self.terminal_views.get(id) {
+    fn focus_agent(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.agent_panel.panes.get(tab_id) else {
+            return;
+        };
+        if let Some(chat) = pane.chat.as_ref().filter(|_| !pane.screen) {
+            chat.update(cx, |chat, cx| chat.focus(cx));
+        } else if let Some(view) = self.terminal_views.get(&pane.id) {
             view.update(cx, |view, cx| view.request_focus(cx));
         }
     }
 
+    /// As a chat, unless the user prefers the program's own screen.
     fn start_agent(&mut self, tab_id: &str, kind: AgentKind, cx: &mut Context<Self>) {
+        let screen = kv::get(VIEW_KEY).as_deref() == Some("screen");
+        self.run_agent(tab_id, kind, screen, cx);
+    }
+
+    /// Starts `kind`, on its own screen or as a chat. What was said to the
+    /// same one before goes on there.
+    fn run_agent(&mut self, tab_id: &str, kind: AgentKind, screen: bool, cx: &mut Context<Self>) {
+        let earlier = self.agent_panel.panes.get(tab_id);
+        let earlier = earlier.and_then(|pane| pane.chat.clone());
+        let earlier = earlier.filter(|chat| chat.read(cx).kind() == kind);
         self.stop_agent(tab_id, cx);
         self.agent_panel.error = None;
         self.agent_panel.choosing = None;
@@ -160,25 +185,77 @@ impl AppState {
             cwd: self.tab_cwd(tab_id).filter(|_| local),
         };
         let id = agent::new_id();
-        if let Err(error) = agents::prepare(&bridge::core(cx), kind, &id, session.clone()) {
+        let (chat, started) = if screen {
+            let thread = earlier.as_ref().and_then(|chat| chat.read(cx).thread());
+            let core = bridge::core(cx);
+            let ready = agents::prepare(&core, kind, &id, session.clone(), thread.as_deref());
+            (earlier, ready)
+        } else {
+            let app = cx.entity().downgrade();
+            let chat =
+                earlier.unwrap_or_else(|| cx.new(|_| AgentChat::new(app, kind, session.clone())));
+            let ready = chat.update(cx, |chat, cx| chat.start(&id, cx));
+            (Some(chat), ready)
+        };
+        if let Err(error) = started {
             self.agent_panel.error = Some(error);
             cx.notify();
             return;
         }
         kv::set(CHOICE_KEY, kind.id());
         agent::bind(cx.entity().downgrade(), session, powershell);
-        self.ensure_terminal(&id, true, cx);
+        if screen {
+            self.ensure_terminal(&id, true, cx);
+        }
         self.agent_panel.panes.insert(
             tab_id.to_string(),
             AgentPane {
                 kind,
-                id: id.clone(),
+                id,
+                chat,
+                screen,
                 ended: false,
                 waiting: false,
             },
         );
-        self.focus_agent(&id, cx);
+        self.focus_agent(tab_id, cx);
         cx.notify();
+    }
+
+    /// Between the chat and the program's own screen; both remember it.
+    fn switch_agent_view(&mut self, screen: bool, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.ai_panel_session_id.clone() else {
+            return;
+        };
+        let Some(kind) = self.agent_panel.panes.get(&tab_id).map(|p| p.kind) else {
+            return;
+        };
+        kv::set(VIEW_KEY, if screen { "screen" } else { "chat" });
+        self.run_agent(&tab_id, kind, screen, cx);
+    }
+
+    /// Its own screen just this once, to sign in there.
+    pub fn show_agent_screen(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.ai_panel_session_id.clone() else {
+            return;
+        };
+        if let Some(kind) = self.agent_panel.panes.get(&tab_id).map(|p| p.kind) {
+            self.run_agent(&tab_id, kind, true, cx);
+        }
+    }
+
+    fn new_agent_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.ai_panel_session_id.clone() else {
+            return;
+        };
+        let Some(pane) = self.agent_panel.panes.get(&tab_id) else {
+            return;
+        };
+        let kind = pane.kind;
+        if let Some(chat) = pane.chat.clone() {
+            chat.update(cx, |chat, _| chat.clear());
+        }
+        self.run_agent(&tab_id, kind, false, cx);
     }
 
     /// Ends a terminal's agent and forgets its panel.
@@ -188,9 +265,14 @@ impl AppState {
             return;
         };
         let core = bridge::core(cx);
+        if let Some(chat) = pane.chat {
+            chat.update(cx, |chat, _| chat.stop());
+        }
         agents::close(&core, &pane.id);
-        let _ = api::close_local_terminal(&core, pane.id.clone());
-        self.drop_terminal(&pane.id, cx);
+        if pane.screen {
+            let _ = api::close_local_terminal(&core, pane.id.clone());
+            self.drop_terminal(&pane.id, cx);
+        }
     }
 
     /// The agent's program ended by itself (`/exit`, Ctrl+D).
@@ -256,14 +338,17 @@ impl AppState {
     }
 
     /// Asks the agent about what the terminal shows.
-    fn ask_about_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn ask_about_terminal(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.agent_panel.panes.get(tab_id) else {
+            return;
+        };
+        if let Some(chat) = pane.chat.clone().filter(|_| !pane.screen) {
+            return chat.update(cx, |chat, cx| chat.say(EXPLAIN, cx));
+        }
+        let id = pane.id.as_str();
         // A paste, then Enter on its own: typed this fast, the agent would
         // take the Enter as a new line in the message.
-        agent::paste(
-            id,
-            "Look at the terminal and explain what happened there. If something failed, say how to fix it.",
-            cx,
-        );
+        agent::paste(id, EXPLAIN, cx);
         let id_later = id.to_string();
         cx.spawn(async move |_, cx| {
             cx.background_executor()
@@ -272,7 +357,53 @@ impl AppState {
             cx.update(|cx| terminal::write_raw(&id_later, b"\r", cx));
         })
         .detach();
-        self.focus_agent(id, cx);
+        self.focus_agent(tab_id, cx);
+    }
+
+    /// The rest of what the panel can do.
+    fn agent_menu(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.agent_panel.panes.get(tab_id) else {
+            return;
+        };
+        let (screen, tab) = (pane.screen, tab_id.to_string());
+        let explain = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            this.ask_about_terminal(&tab, cx)
+        };
+        let mut items = Vec::new();
+        if !pane.ended {
+            items.push(item(
+                "agent-explain",
+                "Explain what the terminal shows",
+                IconName::HelpCircle,
+                explain,
+            ));
+        }
+        items.push(if screen {
+            item(
+                "agent-as-chat",
+                "Show as a chat",
+                IconName::Message,
+                |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    this.switch_agent_view(false, cx)
+                },
+            )
+        } else {
+            item(
+                "agent-as-screen",
+                "Show its own screen",
+                IconName::SquareTerminal,
+                |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    this.switch_agent_view(true, cx)
+                },
+            )
+        });
+        items.push(item(
+            "agent-switch",
+            "Use another agent",
+            IconName::ArrowLeftRight,
+            |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.choose_agent(cx),
+        ));
+        self.open_menu(window.mouse_position(), vec![MenuSection(items)], cx);
     }
 
     /// Back to the choice of agents, from the panel's header.
@@ -314,13 +445,25 @@ impl AppState {
             .agent_panel
             .panes
             .get(&tab_id)
-            .map(|p| (p.kind, p.id.clone(), p.ended));
-        let view = pane
-            .as_ref()
             .filter(|_| !choosing)
-            .and_then(|(_, id, _)| self.terminal_views.get(id).cloned());
+            .map(|p| (p.kind, p.id.clone(), p.ended));
+        let chat = self
+            .agent_panel
+            .panes
+            .get(&tab_id)
+            .filter(|p| !choosing && !p.screen)
+            .and_then(|p| p.chat.clone());
+        let view: Option<AnyElement> = match (&chat, &pane) {
+            (Some(chat), _) => Some(chat.clone().into_any_element()),
+            (None, Some((_, id, _))) => self.terminal_views.get(id).cloned().map(|view| {
+                view.update(cx, |view, _| view.set_active(true, false));
+                view.into_any_element()
+            }),
+            _ => None,
+        };
         let title: SharedString = match &pane {
-            Some((kind, ..)) if !choosing => kind.label().into(),
+            Some((kind, ..)) if chat.is_some() => agent_chat::name(*kind).into(),
+            Some((kind, ..)) => kind.label().into(),
             _ => "AI agent".into(),
         };
         let subtitle: SharedString = self
@@ -339,10 +482,10 @@ impl AppState {
                 .cursor_pointer()
                 .text_color(t.text_muted)
                 .hover(|s| s.bg(t.bg_card_hover).text_color(t.text))
-                .tooltip(crate::ui::tooltip::text(tip))
+                // The menu says what "More" holds.
+                .when(tip != "More", |d| d.tooltip(crate::ui::tooltip::text(tip)))
                 .child(icon(name).size(15.))
         };
-        let running = pane.as_ref().is_some_and(|(_, _, ended)| !ended) && !choosing;
         let header = div()
             .flex()
             .flex_none()
@@ -381,27 +524,19 @@ impl AppState {
                     .flex_none()
                     .items_center()
                     .gap_0p5()
-                    .when_some(pane.clone().filter(|_| running), |d, (_, id, _)| {
+                    .when(chat.is_some(), |d| {
                         d.child(
-                            head_button(
-                                "agent-explain",
-                                IconName::HelpCircle,
-                                "Ask it to explain what the terminal shows",
-                            )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.ask_about_terminal(&id, cx)),
-                            ),
+                            head_button("agent-new", IconName::Plus, "New chat")
+                                .on_click(cx.listener(|this, _, _, cx| this.new_agent_chat(cx))),
                         )
                     })
-                    .when(!choosing && pane.is_some(), |d| {
-                        d.child(
-                            head_button(
-                                "agent-switch",
-                                IconName::ArrowLeftRight,
-                                "Use another agent",
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_agent(cx))),
-                        )
+                    .when(pane.is_some(), |d| {
+                        let tab = tab_id.clone();
+                        d.child(head_button("agent-more", IconName::More, "More").on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.agent_menu(&tab, window, cx)
+                            }),
+                        ))
                     })
                     .child(
                         head_button("agent-close", IconName::X, "Close (it keeps working)")
@@ -411,7 +546,6 @@ impl AppState {
 
         let body: AnyElement = match (view, pane) {
             (Some(view), Some((kind, _, ended))) => {
-                view.update(cx, |view, _| view.set_active(true, false));
                 let tab = tab_id.clone();
                 div()
                     .flex()
@@ -512,7 +646,8 @@ impl AppState {
         .absolute()
         .size_0();
 
-        Some(
+        Some(crate::ui::motion::panel_in(
+            "agent-panel-in",
             div()
                 .id("agent-panel")
                 .relative()
@@ -527,9 +662,8 @@ impl AppState {
                 .child(tracker)
                 .child(header)
                 .child(body)
-                .child(handle)
-                .into_any_element(),
-        )
+                .child(handle),
+        ))
     }
 
     fn render_agent_choice(&mut self, tab_id: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -571,75 +705,78 @@ impl AppState {
                     .on_click(cx.listener(move |this, _, _, cx| this.install_agent(kind, cx)))
             };
             let command = kind.install_command();
-            list = list.child(
-                div()
-                    .rounded_lg_tw()
-                    .border_1()
-                    .border_color(t.border_subtle)
-                    .bg(t.bg_card)
-                    .p_3()
-                    .child(
+            let card = div()
+                .rounded_lg_tw()
+                .border_1()
+                .border_color(t.border_subtle)
+                .bg(t.bg_card)
+                .p_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm_tw()
+                                        .medium()
+                                        .text_color(t.text)
+                                        .child(kind.label()),
+                                )
+                                .child(div().text_xs_tw().text_color(t.text_muted).child(
+                                    if found {
+                                        about
+                                    } else {
+                                        "Not installed on this computer."
+                                    },
+                                )),
+                        )
+                        .child(div().flex_none().child(action)),
+                )
+                .when(!found, |d| {
+                    d.child(
                         div()
+                            .mt_2()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap_3()
+                            .gap_2()
                             .child(
                                 div()
                                     .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_sm_tw()
-                                            .medium()
-                                            .text_color(t.text)
-                                            .child(kind.label()),
-                                    )
-                                    .child(div().text_xs_tw().text_color(t.text_muted).child(
-                                        if found {
-                                            about
-                                        } else {
-                                            "Not installed on this computer."
-                                        },
-                                    )),
+                                    .flex_1()
+                                    .truncate()
+                                    .font_family("JetBrains Mono")
+                                    .text_xs_tw()
+                                    .text_color(t.text_secondary)
+                                    .child(command),
                             )
-                            .child(div().flex_none().child(action)),
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("agent-copy-{}", kind.id())))
+                                    .flex_none()
+                                    .cursor_pointer()
+                                    .text_color(t.text_muted)
+                                    .hover(|s| s.text_color(t.text))
+                                    .tooltip(crate::ui::tooltip::text("Copy"))
+                                    .child(icon(IconName::Copy).size(13.))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            command.into(),
+                                        ));
+                                        this.set_status("Install command copied", cx);
+                                    })),
+                            ),
                     )
-                    .when(!found, |d| {
-                        d.child(
-                            div()
-                                .mt_2()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .truncate()
-                                        .font_family("JetBrains Mono")
-                                        .text_xs_tw()
-                                        .text_color(t.text_secondary)
-                                        .child(command),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("agent-copy-{}", kind.id())))
-                                        .flex_none()
-                                        .cursor_pointer()
-                                        .text_color(t.text_muted)
-                                        .hover(|s| s.text_color(t.text))
-                                        .tooltip(crate::ui::tooltip::text("Copy"))
-                                        .child(icon(IconName::Copy).size(13.))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                command.into(),
-                                            ));
-                                            this.set_status("Install command copied", cx);
-                                        })),
-                                ),
-                        )
-                    }),
-            );
+                });
+            list = list.child(row_in(
+                ("agent-card-in", kind as usize),
+                kind as usize,
+                card,
+            ));
         }
         if current.is_some() {
             list = list.child(

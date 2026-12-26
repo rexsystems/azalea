@@ -44,7 +44,9 @@ Tunnels close with the tab. For ones that open every time you connect, use Port 
 
 ## Minecraft
 
-This tab shows up when there is a Java Edition server: Paper, Spigot, Fabric, Forge or Mojang's own. Azalea finds the ones that run, in tmux or screen, as a systemd service or in a container, and the ones that are stopped, by their `server.properties`. With several, pick one at the top.
+This tab shows up when there is a Java Edition server: Paper, Spigot, Fabric, Forge or Mojang's own. Azalea finds the ones that run, in tmux or screen, as a systemd service or in a container, and the ones that are stopped, by their `server.properties`. With several, pick one from the list at the top; those that run come first.
+
+Don't need it? Settings → Terminal → **Minecraft tab** turns it off, and so does the menu with the three dots. Azalea then stops looking for games.
 
 - **TPS** is how many steps the game makes per second. 20 is right; below 15 players notice. The time next to it is what one step takes: over 50 ms the game falls behind.
 - **Console** follows the game's log. Type commands at the bottom, without the slash; the arrow keys bring back the ones from before.

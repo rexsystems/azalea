@@ -9,6 +9,7 @@ use gpui::{
 use crate::theme::{rgba8, ActiveAz};
 use crate::ui::controls::{button, Variant};
 use crate::ui::icon::{icon, IconName};
+use crate::ui::motion::{dialog_in, menu_in};
 use crate::ui::style::Tw;
 
 /// `shadow-2xl`.
@@ -42,11 +43,15 @@ pub fn backdrop(
     on_dismiss: Option<Box<dyn Fn(&mut Window, &mut App)>>,
     content: impl IntoElement,
 ) -> AnyElement {
+    let id = id.into();
+    let layer = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "in".into());
     let mut shade = div().id(id).absolute().inset_0().bg(rgba8(0, 0, 0, alpha));
     if let Some(f) = on_dismiss {
         shade = shade.on_click(move |_, window, cx| f(window, cx));
     }
-    deferred(
+    deferred(dialog_in(
+        layer,
+        super::rpx(1.),
         div()
             .absolute()
             .inset_0()
@@ -57,7 +62,7 @@ pub fn backdrop(
             .p_4()
             .child(shade)
             .child(content),
-    )
+    ))
     .with_priority(2)
     .into_any_element()
 }
@@ -269,7 +274,7 @@ pub fn anchored_at(position: Point<Pixels>, content: impl IntoElement) -> AnyEle
         anchored()
             .position(position)
             .snap_to_window_with_margin(px(8.))
-            .child(content),
+            .child(menu_in(content)),
     )
     .with_priority(3)
     .into_any_element()
