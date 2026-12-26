@@ -102,6 +102,34 @@ fn main() {
 
             app::open_main_window(cx);
         });
+
+    // The event loop has ended (Quit). Send what crash reporting still holds,
+    // then leave without the C exit handlers, as `exit_process` explains.
+    drop(_sentry);
+    exit_process(0);
+}
+
+/// Ends the process. On Linux it skips the C library's exit handlers.
+///
+/// NVIDIA's proprietary driver installs an exit handler (in libnvidia-glcore)
+/// that crashes with SIGSEGV when the process exits while a window's GPU
+/// device and EGL display are still open. Azalea used to leave that way from
+/// inside the event loop: the restart after an update, Quit from the tray and
+/// the core's exit all called `std::process::exit` with the window still up,
+/// and on NVIDIA every such exit left a core dump. Settings and tabs are written
+/// to disk before this point and Rust's own destructors never ran on
+/// `std::process::exit` either, so skipping the handlers loses nothing.
+pub fn exit_process(code: i32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    // SAFETY: `_exit` ends the process at once; nothing runs after it.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::_exit(code);
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::process::exit(code);
 }
 
 fn on_shell_message(msg: ShellMsg, cx: &mut App) {
@@ -114,7 +142,7 @@ fn on_shell_message(msg: ShellMsg, cx: &mut App) {
         ShellMsg::Exit(code) => {
             app::before_quit(cx);
             cx.quit();
-            std::process::exit(code);
+            exit_process(code);
         }
         ShellMsg::SetTray(visible, tooltip) => app::tray::set(visible, &tooltip, cx),
     }

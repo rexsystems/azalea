@@ -817,7 +817,9 @@ pub fn relaunch() -> Result<(), String> {
         .env(crate::app::single_instance::RELAUNCH_ENV, "1")
         .spawn()
         .map_err(|e| e.to_string())?;
-    std::process::exit(0);
+    // Not `std::process::exit`: the NVIDIA driver crashes in its exit handler
+    // while this window's GPU device is still open (see `exit_process`).
+    crate::exit_process(0);
 }
 
 // ------------------------------------------------------------------ macOS
