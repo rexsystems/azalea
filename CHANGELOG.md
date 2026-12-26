@@ -55,6 +55,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Terminals that are open take the colors of a theme you switch to. Going from a dark to a light one left white text on white.
 - The name of what you drag stays beside the pointer. Taken at the right end of a row or a pane, it used to float far to the left.
 - Questions like "Delete it?" and the one about a new server's key take Escape and Enter. Keys used to reach what was behind them.
+- On Linux with NVIDIA's driver, Azalea no longer crashes as it quits or restarts after an update.
 
 ## 0.4.0
 
