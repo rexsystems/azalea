@@ -512,26 +512,6 @@ pub struct DraggedFiles {
     pub names: Vec<String>,
 }
 
-pub struct DragFilesPreview {
-    pub(super) label: String,
-}
-
-impl gpui::Render for DragFilesPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = cx.az().clone();
-        div()
-            .rounded_md_tw()
-            .border_1()
-            .border_color(t.accent)
-            .bg(t.bg_panel)
-            .px(px(10.))
-            .py(px(4.))
-            .text_xs_tw()
-            .text_color(t.text)
-            .child(self.label.clone())
-    }
-}
-
 pub fn format_size(size: u64) -> String {
     pub(super) const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = size as f64;

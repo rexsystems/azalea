@@ -31,6 +31,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Old routers and servers that speak only outdated SSH can be allowed one by one (Advanced in the host). Servers limited to NIST curves work without that.
 - After a dropped connection the first try to reconnect comes at once.
 - After an update your tabs come back, split views and text included.
+- Terminal text keeps a little distance from the edge it starts at.
 
 ### Removed
 
@@ -51,6 +52,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - Unpacking an archive in Files asks before it replaces what is there. It used to write over it.
 - Files opens on servers whose sshd isn't set up for SFTP, and says at once when there is none.
 - With many tabs open their names stay readable, and the one you go to comes into view.
+- The name of what you drag stays beside the pointer. Taken at the right end of a row or a pane, it used to float far to the left.
 - Questions like "Delete it?" and the one about a new server's key take Escape and Enter. Keys used to reach what was behind them.
 
 ## 0.4.0

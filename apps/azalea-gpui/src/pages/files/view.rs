@@ -1114,7 +1114,7 @@ impl AppState {
         } else {
             vec![e.name.clone()]
         };
-        let drag_label = match dragged.as_slice() {
+        let label = match dragged.as_slice() {
             [one] => one.clone(),
             many => format!("{} items", many.len()),
         };
@@ -1176,9 +1176,8 @@ impl AppState {
                 }),
             )
             .when(!searching, |d| {
-                d.on_drag(drag, move |_, _, _, cx| {
-                    let label = drag_label.clone();
-                    cx.new(|_| DragFilesPreview { label })
+                d.on_drag(drag, move |_, grabbed, _, cx| {
+                    crate::ui::drag::drag_label(label.clone(), grabbed, cx)
                 })
             })
             .child(icon(glyph).size(15.).color(with_alpha(color, dim)))

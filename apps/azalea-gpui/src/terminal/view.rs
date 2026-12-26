@@ -2799,6 +2799,9 @@ impl Render for TerminalView {
                             .size_full()
                             .items_start()
                             .overflow_hidden()
+                            // The text keeps off the edge it starts at.
+                            .pl(px(8.))
+                            .pt(px(4.))
                             .bg(match self.session_color {
                                 Some(c) => tinted(t.terminal_bg, c),
                                 None => t.terminal_bg,

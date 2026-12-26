@@ -511,8 +511,8 @@ impl AppState {
                 .group(group.clone())
                 // Drag a tab onto another to reorder, or onto a pane to put
                 // it in that split.
-                .on_drag(dragged, |d, _, _, cx| {
-                    crate::app::split::drag_preview(d, cx)
+                .on_drag(dragged, |d, grabbed, _, cx| {
+                    crate::ui::drag::drag_label(d.title.clone(), grabbed, cx)
                 })
                 .drag_over::<crate::app::split::DraggedPane>(move |style, _, _, _| {
                     style.border_color(accent).bg(accent.opacity(0.15))

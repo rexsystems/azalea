@@ -720,8 +720,8 @@ impl AppState {
         let header = div()
             .id(SharedString::from(format!("pane-header-{}", tab.id)))
             .cursor_grab()
-            .on_drag(dragged, |d, _, _, cx| {
-                crate::app::split::drag_preview(d, cx)
+            .on_drag(dragged, |d, grabbed, _, cx| {
+                crate::ui::drag::drag_label(d.title.clone(), grabbed, cx)
             })
             .relative()
             .flex()

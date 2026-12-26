@@ -2,6 +2,7 @@
 //! small components from `components/ui/` (Button, Input, Checkbox, …).
 
 pub mod controls;
+pub mod drag;
 pub mod field;
 pub mod icon;
 pub mod overlay;

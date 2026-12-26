@@ -823,38 +823,6 @@ pub struct DraggedPane {
     pub title: String,
 }
 
-/// The pill that follows the pointer while dragging.
-pub struct DragPreview {
-    title: String,
-}
-
-impl gpui::Render for DragPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        use crate::theme::ActiveAz;
-        use crate::ui::style::Tw;
-        use gpui::{div, px, ParentElement, Styled};
-        let t = cx.az().clone();
-        div()
-            .rounded_md_tw()
-            .border_1()
-            .border_color(t.accent)
-            .bg(t.bg_panel)
-            .px(px(10.))
-            .py(px(4.))
-            .text_xs_tw()
-            .text_color(t.text)
-            .shadow(crate::ui::overlay::shadow_xl(cx))
-            .child(self.title.clone())
-    }
-}
-
-pub fn drag_preview(dragged: &DraggedPane, cx: &mut gpui::App) -> gpui::Entity<DragPreview> {
-    use gpui::AppContext;
-    cx.new(|_| DragPreview {
-        title: dragged.title.clone(),
-    })
-}
-
 impl AppState {
     /// A pane or tab dropped on a pane: inside one grid they swap places;
     /// a tab from elsewhere joins the grid where it was dropped.
