@@ -2,14 +2,14 @@
 //! right-hand Drawer.
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, App, BoxShadow, ElementId, Hsla,
-    IntoElement, ParentElement, Pixels, Point, SharedString, Window,
+    anchored, deferred, div, point, prelude::*, px, Anchor, AnyElement, App, Bounds, BoxShadow,
+    ElementId, Hsla, IntoElement, ParentElement, Pixels, Point, SharedString, Window,
 };
 
 use crate::theme::{rgba8, ActiveAz};
 use crate::ui::controls::{button, Variant};
 use crate::ui::icon::{icon, IconName};
-use crate::ui::motion::{dialog_in, menu_in};
+use crate::ui::motion::{dialog_in, menu_in, popover_in};
 use crate::ui::style::Tw;
 
 /// `shadow-2xl`.
@@ -91,6 +91,9 @@ pub struct Confirm {
     /// None where there is nothing to decide.
     pub cancel_label: Option<SharedString>,
     pub danger: bool,
+    /// The button that asked: the question opens right under it, not in
+    /// the middle of the window.
+    pub near: Option<Bounds<Pixels>>,
 }
 
 impl Confirm {
@@ -101,6 +104,7 @@ impl Confirm {
             confirm_label: "Confirm".into(),
             cancel_label: Some("Cancel".into()),
             danger: false,
+            near: None,
         }
     }
     /// Only says something.
@@ -119,6 +123,10 @@ impl Confirm {
         self.danger = true;
         self
     }
+    pub fn near(mut self, button: Option<Bounds<Pixels>>) -> Self {
+        self.near = button;
+        self
+    }
 }
 
 /// `<ConfirmDialog>`: confirm runs `on_confirm` then `on_cancel`, as the web one did.
@@ -132,53 +140,106 @@ pub fn confirm_dialog(
     let cancel_a = on_cancel.clone();
     let cancel_b = on_cancel.clone();
     let cancel_c = on_cancel.clone();
-    let panel = dialog_panel(24., cx)
-        .child(
-            div()
-                .text_base_tw()
-                .semibold()
-                .text_color(t.text)
-                .child(c.title.clone()),
-        )
-        .child(
-            div()
-                .mt_2()
-                .text_sm_tw()
-                .text_color(t.text_secondary)
-                .child(c.message.clone()),
-        )
-        .child(
-            div()
-                .mt_5()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .children(c.cancel_label.clone().map(|label| {
-                    button("confirm-cancel")
-                        .secondary()
-                        .label(label)
-                        .on_click(move |_, w, cx| cancel_a(w, cx))
-                }))
-                .child(
-                    button("confirm-ok")
-                        .variant(if c.danger {
-                            Variant::Danger
-                        } else {
-                            Variant::Primary
-                        })
-                        .label(c.confirm_label.clone())
-                        .on_click(move |_, w, cx| {
-                            on_confirm(w, cx);
-                            cancel_b(w, cx);
-                        }),
-                ),
+    let content = |panel: gpui::Stateful<gpui::Div>| {
+        panel
+            .child(
+                div()
+                    .text_base_tw()
+                    .semibold()
+                    .text_color(t.text)
+                    .child(c.title.clone()),
+            )
+            .child(
+                div()
+                    .mt_2()
+                    .text_sm_tw()
+                    .text_color(t.text_secondary)
+                    .child(c.message.clone()),
+            )
+            .child(
+                div()
+                    .mt_5()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .children(c.cancel_label.clone().map(|label| {
+                        button("confirm-cancel")
+                            .secondary()
+                            .label(label)
+                            .on_click(move |_, w, cx| cancel_a(w, cx))
+                    }))
+                    .child(
+                        button("confirm-ok")
+                            .variant(if c.danger {
+                                Variant::Danger
+                            } else {
+                                Variant::Primary
+                            })
+                            .label(c.confirm_label.clone())
+                            .on_click(move |_, w, cx| {
+                                on_confirm(w, cx);
+                                cancel_b(w, cx);
+                            }),
+                    ),
+            )
+    };
+    if let Some(button) = c.near {
+        let panel = content(
+            dialog_panel(22., cx)
+                .w(crate::ui::r(22.))
+                .p_4()
+                .shadow(shadow_xl(cx)),
         );
+        return near_button(button, move |w, cx| cancel_c(w, cx), panel);
+    }
     backdrop(
         "confirm-backdrop",
         0.5,
         Some(Box::new(move |w, cx| cancel_c(w, cx))),
-        panel,
+        content(dialog_panel(24., cx)),
     )
+}
+
+/// Where an element was last drawn, in window coordinates.
+pub type Spot = std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>;
+
+/// Fills its parent and keeps the parent's bounds in `spot`.
+pub fn spot(spot: &Spot) -> impl IntoElement {
+    let spot = spot.clone();
+    gpui::canvas(move |b, _, _| spot.set(Some(b)), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+/// A question under the button that asked it. The window stays as it is;
+/// a click anywhere else is a no.
+fn near_button(
+    button: Bounds<Pixels>,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    panel: impl IntoElement,
+) -> AnyElement {
+    deferred(
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .child(
+                div()
+                    .id("confirm-outside")
+                    .absolute()
+                    .inset_0()
+                    .on_click(move |_, w, cx| on_dismiss(w, cx)),
+            )
+            .child(
+                anchored()
+                    .anchor(Anchor::TopCenter)
+                    .position(point(button.center().x, button.bottom() + px(6.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(popover_in("confirm-near", panel.into_any_element())),
+            ),
+    )
+    .with_priority(2)
+    .into_any_element()
 }
 
 /// `<Drawer title subtitle footer>`: a 28rem panel docked to the right edge

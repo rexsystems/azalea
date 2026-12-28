@@ -583,6 +583,7 @@ impl AppState {
             let radius = crate::ui::rpx(0.4375);
             let id = tab.id.clone();
             let close_id = tab.id.clone();
+            let close_at = crate::ui::overlay::Spot::default();
             let group: SharedString = format!("tab-{}", tab.id).into();
             let dragged = crate::app::split::DraggedPane {
                 id: tab.id.clone(),
@@ -740,10 +741,14 @@ impl AppState {
                         .group_hover(group, |s| s.opacity(0.8))
                         .text_color(t.text_muted)
                         .hover(move |s| s.bg(t.bg_card_hover))
-                        .tooltip(crate::ui::tooltip::text(format!("Close {}", tab.title)))
+                        // Its tooltip would cover the question it opens.
+                        .when(self.pending_confirm.is_none(), |d| {
+                            d.tooltip(crate::ui::tooltip::text(format!("Close {}", tab.title)))
+                        })
+                        .child(crate::ui::overlay::spot(&close_at))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.request_close_tab(&close_id, cx)
+                            this.request_close_tab(&close_id, close_at.get(), cx)
                         }))
                         .child(icon(IconName::X).size(14.)),
                 );

@@ -641,13 +641,17 @@ impl AppState {
         let border = if focused { t.accent } else { t.border_subtle };
         let id = tab.id.clone();
 
+        let asking = self.pending_confirm.is_some();
         let header_btn = |name: &'static str,
                           ic: IconName,
                           tip: String,
                           danger: bool,
-                          f: std::rc::Rc<dyn Fn(&mut AppState, &mut Context<AppState>)>,
+                          f: std::rc::Rc<
+            dyn Fn(&mut AppState, Option<Bounds<Pixels>>, &mut Context<AppState>),
+        >,
                           cx: &mut Context<AppState>| {
             let hover_color = if danger { t.danger } else { t.text };
+            let here = crate::ui::overlay::Spot::default();
             div()
                 .id(SharedString::from(format!("pane-{name}-{}", tab.id)))
                 .flex_none()
@@ -655,11 +659,12 @@ impl AppState {
                 .p(px(3.))
                 .text_color(t.text_muted)
                 .hover(move |s| s.bg(t.bg_card_hover).text_color(hover_color))
-                .tooltip(crate::ui::tooltip::text(tip))
+                .when(!asking, |d| d.tooltip(crate::ui::tooltip::text(tip)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(crate::ui::overlay::spot(&here))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    f(this, cx);
+                    f(this, here.get(), cx);
                 }))
                 .child(icon(ic).size(13.))
                 .into_any_element()
@@ -680,7 +685,7 @@ impl AppState {
                     "New pane on this host".into()
                 },
                 false,
-                std::rc::Rc::new(move |this, cx| this.split_here(&here_id, cx)),
+                std::rc::Rc::new(move |this, _, cx| this.split_here(&here_id, cx)),
                 cx,
             ));
         }
@@ -698,7 +703,7 @@ impl AppState {
                     "Zoom this pane · Alt+Shift+Z".into()
                 },
                 false,
-                std::rc::Rc::new(move |this, cx| this.toggle_zoom_pane(&zoom_id, cx)),
+                std::rc::Rc::new(move |this, _, cx| this.toggle_zoom_pane(&zoom_id, cx)),
                 cx,
             ),
             header_btn(
@@ -706,7 +711,7 @@ impl AppState {
                 IconName::Minus,
                 "Take out of the split (the tab stays open)".into(),
                 false,
-                std::rc::Rc::new(move |this, cx| this.remove_from_split(&unsplit_id, cx)),
+                std::rc::Rc::new(move |this, _, cx| this.remove_from_split(&unsplit_id, cx)),
                 cx,
             ),
             header_btn(
@@ -714,7 +719,7 @@ impl AppState {
                 IconName::X,
                 format!("Close {}", tab.title),
                 true,
-                std::rc::Rc::new(move |this, cx| this.request_close_tab(&close_id, cx)),
+                std::rc::Rc::new(move |this, near, cx| this.request_close_tab(&close_id, near, cx)),
                 cx,
             ),
         ]);

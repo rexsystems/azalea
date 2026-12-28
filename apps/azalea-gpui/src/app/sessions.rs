@@ -238,7 +238,13 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn request_close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+    /// `near` is the X that was clicked, for the question to open under it.
+    pub fn request_close_tab(
+        &mut self,
+        tab_id: &str,
+        near: Option<gpui::Bounds<gpui::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
             return;
         };
@@ -262,7 +268,10 @@ impl AppState {
         };
         let id = tab_id.to_string();
         self.confirm(
-            Confirm::new(title, message).confirm_label("Close").danger(),
+            Confirm::new(title, message)
+                .confirm_label("Close")
+                .danger()
+                .near(near),
             move |this, _, cx| this.close_tab(id.clone(), cx),
             cx,
         );
@@ -895,7 +904,7 @@ impl AppState {
             return;
         }
         if let Some(id) = self.active_tab_id.clone() {
-            self.request_close_tab(&id, cx);
+            self.request_close_tab(&id, None, cx);
         }
     }
 
