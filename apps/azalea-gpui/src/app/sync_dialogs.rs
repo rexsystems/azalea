@@ -997,7 +997,7 @@ pub fn render(
         out.push(consent(
             "telemetry-consent",
             "Share anonymous usage data?",
-            "App version, OS, approximate location and which pages you open, plus crash reports. No hostnames, emails, keys, or commands. Change this later in Settings → Privacy.",
+            "App version, OS, approximate location and which pages you open, plus crash reports. No hostnames, emails, keys, or commands. Change this later in Settings → Privacy. A separate anonymous daily count of how many people use Azalea is always sent.",
             "Do not share",
             "Share data",
             |this, enabled, cx| {

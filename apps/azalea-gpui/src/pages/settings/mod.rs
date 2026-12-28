@@ -2073,7 +2073,7 @@ fn privacy(state: &mut AppState, ctx: &RowCtx, cx: &mut Context<AppState>) -> An
     };
     let n1 = notify.clone();
     let mut out = div()
-        .child(panel_header("Privacy", "Asked once at startup. You can change these anytime.", cx))
+        .child(panel_header("Privacy", "Asked once at startup. You can change these anytime. A daily anonymous count of how many people use Azalea stays on.", cx))
         .child(setting_row(
             "Diagnostics",
             None,

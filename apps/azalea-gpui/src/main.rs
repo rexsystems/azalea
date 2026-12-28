@@ -33,6 +33,7 @@ mod terminal;
 mod theme;
 mod ui;
 mod updater;
+mod usage_count;
 mod util;
 
 use std::sync::Arc;
@@ -81,6 +82,7 @@ fn main() {
         .unwrap_or_else(|_| std::env::temp_dir());
     kv::init(data_dir);
     telemetry::install_crash_reporting();
+    usage_count::start();
 
     gpui_platform::application()
         .with_assets(assets::Assets)

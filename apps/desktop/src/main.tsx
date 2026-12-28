@@ -6,6 +6,7 @@ import { PopoutTerminal } from "./components/PopoutTerminal";
 import { IconPackProvider } from "./components/IconPackProvider";
 import { applyIconPack, getStoredIconPack } from "./lib/iconPack";
 import { installCrashReporting } from "./lib/telemetry";
+import { startUsageCount } from "./lib/usageCount";
 import { applyCustomCss } from "./lib/customCss";
 import { applyTheme, getStoredTheme } from "./lib/theme";
 import { applyLayout, getStoredLayout } from "./lib/layout";
@@ -17,6 +18,7 @@ applyLayout(getStoredLayout());
 applyCustomCss();
 applyIconPack(getStoredIconPack());
 installCrashReporting();
+startUsageCount();
 
 // Block WebKit/WebView native context menus app-wide. Custom Azalea menus still
 // open via React handlers; this only suppresses the browser default menu.

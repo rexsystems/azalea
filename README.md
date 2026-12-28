@@ -213,6 +213,7 @@ azalea/
 - Private keys and host passwords live in the OS keychain (Secret Service, Keychain, Credential Manager). If no keychain is available, they are stored encrypted on disk instead of in plain text
 - Unknown server keys require confirmation on first connect, and key changes must be approved before the saved fingerprint is replaced
 - Cloud vault is encrypted client-side (Argon2id + AES-256-GCM) before upload
+- One anonymous ping a day to `stats.rexsystems.me` so we know how many people use Azalea: a random ID made on your device (not tied to any account), the version, OS and CPU type. No hosts, keys, commands or IP addresses are stored. Always on in release builds
 - Optional anonymous telemetry (off by default): daily install ping, which pages of the app are used, and short crash reports, no host or key data
 - Backups can be exported encrypted with a passphrase (Argon2id + AES-256-GCM). The unencrypted export, still offered for other tools, holds private keys and host passwords in plain text
 - Self-hosted server accounts can require a second factor (TOTP) at sign-in

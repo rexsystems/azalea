@@ -26,7 +26,8 @@ export function TelemetryConsentDialog({ onChoice }: TelemetryConsentDialogProps
         </h2>
         <p className="mt-2 text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
           A daily ping with app version and OS, plus crash reports. No hostnames, emails, keys, or
-          commands. Change this later in Settings → Privacy.
+          commands. Change this later in Settings → Privacy. A separate anonymous daily count of how
+          many people use Azalea is always sent.
         </p>
         <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" className="w-full sm:w-auto" onClick={() => onChoice(false)}>
