@@ -42,6 +42,9 @@ What changed in each stable release. Nightly builds list their commits on the [r
 - After an update your tabs come back, split views and text included.
 - Terminal text keeps a little distance from the edge it starts at.
 - The top bar fits small windows. A tab is as wide as its name, the pages fold into a menu beside Home when a terminal needs the room, and tools that don't fit wait under "…".
+- "Close connection?" opens right under the X you clicked on a tab or a pane, not in the middle of the window.
+- Share session, Snippets, Port forwarding, tmux, Containers and Services open under their own button. The chat's model menu is smaller and scrolls by itself, so effort and mode stay in sight.
+- Azalea now counts how many people use it: once a day it sends a random ID made on your device, its version, the OS, the processor type and the platform to stats.rexsystems.me. Nothing else, and it is apart from the usage data you can turn on in Settings → Privacy.
 
 ### Removed
 
