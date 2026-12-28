@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, ElementId, IntoElement, SharedString, Window,
+    canvas, div, prelude::*, px, AnyElement, Context, ElementId, IntoElement, SharedString, Window,
 };
 
 use crate::api;
@@ -456,8 +456,23 @@ impl AppState {
             .active_tab_id
             .as_deref()
             .is_some_and(|id| self.agent_waiting(id));
+        let popover = self.open_popover();
+        let trigger = self.pages.popovers.trigger.clone();
         acts.into_iter()
             .map(|(name, title, active, f)| {
+                let measure = (popover == Some(name)).then(|| {
+                    let trigger = trigger.clone();
+                    canvas(
+                        move |b, window, _| {
+                            if trigger.replace(Some((name, b))) != Some((name, b)) {
+                                window.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0()
+                });
                 let what = match name {
                     IconName::Gauge => Some(Mark::Server),
                     IconName::Message => Some(Mark::Agent),
@@ -488,7 +503,7 @@ impl AppState {
                     }))
                     // `data-azalea-popover-trigger`: the popovers ignore a press here.
                     .when(
-                        title == "Port forwarding"
+                        title.starts_with("Port forwarding")
                             || title == "Snippets"
                             || title == "AI"
                             || title == "tmux sessions"
@@ -502,6 +517,7 @@ impl AppState {
                             }))
                         },
                     )
+                    .children(measure)
                     .child(icon(name).size(15.))
                     .children(what.map(mark))
                     .when(waiting && title == "AI", |d| {

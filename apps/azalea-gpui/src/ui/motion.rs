@@ -107,8 +107,7 @@ pub fn dialog_in<E: Styled + IntoElement + 'static>(
 /// Drops from the toolbar button it belongs to.
 pub fn popover_in(id: impl Into<ElementId>, popover: AnyElement) -> AnyElement {
     div()
-        .absolute()
-        .inset_0()
+        .relative()
         .child(popover)
         .with_animation(id, once(MENU), |el, x| {
             el.opacity(ease(x)).top(px(-16. * (1. - settle(x))))

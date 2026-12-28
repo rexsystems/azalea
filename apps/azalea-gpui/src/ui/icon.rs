@@ -248,6 +248,7 @@ pub struct Icon {
     color: Option<Hsla>,
     spin: bool,
     pack: Option<IconPack>,
+    exact: bool,
 }
 
 pub fn icon(name: IconName) -> Icon {
@@ -258,6 +259,7 @@ pub fn icon(name: IconName) -> Icon {
         color: None,
         spin: false,
         pack: None,
+        exact: false,
     }
 }
 
@@ -277,6 +279,13 @@ impl Icon {
     /// Draw from this pack instead of the active one (the Settings previews).
     pub fn pack(mut self, pack: IconPack) -> Self {
         self.pack = Some(pack);
+        self
+    }
+    /// This size and no other. The packs draw at 22px or more otherwise,
+    /// too large beside small text.
+    pub fn exact(mut self, size: f32) -> Self {
+        self.size = size;
+        self.exact = true;
         self
     }
     /// `animate-spin`, used on Loader2.
@@ -323,6 +332,7 @@ impl Icon {
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (path, size) = self.path_and_size(cx);
+        let size = if self.exact { self.size } else { size };
         let size = size * crate::ui::style::scale();
         // `currentColor`: the inherited text color.
         let color = self.color.unwrap_or_else(|| window.text_style().color);

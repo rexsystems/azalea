@@ -1,11 +1,14 @@
 //! SnippetsPopover.tsx and ForwardsPopover.tsx, the terminal toolbar's
 //! dropdowns.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, rems, AnyElement, Context, ElementId, Entity, IntoElement, Window,
+    anchored, deferred, div, point, prelude::*, px, rems, Anchor, AnyElement, Bounds, Context,
+    ElementId, Entity, IntoElement, Pixels, Window,
 };
 use gpui_component::input::InputState;
 
@@ -25,6 +28,8 @@ use crate::ui::style::{r, Tw};
 pub struct PopoverUi {
     /// The pointer is over a toolbar button marked `data-azalea-popover-trigger`.
     pub trigger_hovered: bool,
+    /// Where the button of the open popover is, as last drawn.
+    pub trigger: Rc<Cell<Option<(IconName, Bounds<Pixels>)>>>,
     snippets_was_open: bool,
     snippets_adding: bool,
     snippet_name: Option<Entity<InputState>>,
@@ -153,9 +158,6 @@ pub(super) fn panel(
     div()
         .id(id)
         .occlude()
-        .absolute()
-        .right_2()
-        .top_1()
         .w(r(width))
         .flex()
         .flex_col()
@@ -424,6 +426,46 @@ impl AppState {
         let _ = api::delete_port_forward(&core, forward_id);
     }
 
+    /// The button whose popover is open.
+    pub fn open_popover(&self) -> Option<IconName> {
+        [
+            (self.forwards_open, IconName::ArrowLeftRight),
+            (self.share_ui.open, IconName::Share),
+            (self.tmux_open, IconName::Layers),
+            (self.containers_open, IconName::Container),
+            (self.services_open, IconName::Activity),
+            (self.snippets_open, IconName::FileCode),
+        ]
+        .into_iter()
+        .find_map(|(open, button)| open.then_some(button))
+    }
+
+    /// A popover under the button that opened it.
+    fn under_trigger(&self, id: &'static str, popover: AnyElement) -> AnyElement {
+        let at = self
+            .pages
+            .popovers
+            .trigger
+            .get()
+            .filter(|(button, _)| Some(*button) == self.open_popover())
+            .map(|(_, b)| point(b.center().x, b.bottom() + px(6.)));
+        deferred(
+            anchored()
+                .anchor(Anchor::TopCenter)
+                .position(at.unwrap_or_default())
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    // One picked from "More" gets its button in the bar only
+                    // now; the next frame knows where that is.
+                    div()
+                        .when(at.is_none(), |d| d.opacity(0.))
+                        .child(popover_in(id, popover)),
+                ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
     /// SnippetsPopover and ForwardsPopover.
     pub fn render_terminal_popovers(
         &mut self,
@@ -460,19 +502,19 @@ impl AppState {
 
         if show_snippets {
             let el = self.render_snippets_popover(window, cx);
-            out.push(popover_in("snippets-in", el));
+            out.push(self.under_trigger("snippets-in", el));
         }
         if let Some(el) = self.render_tmux_popover(window, cx) {
-            out.push(popover_in("tmux-in", el));
+            out.push(self.under_trigger("tmux-in", el));
         }
         if let Some(el) = self.render_containers_popover(cx) {
-            out.push(popover_in("containers-in", el));
+            out.push(self.under_trigger("containers-in", el));
         }
         if let Some(el) = self.render_services_popover(window, cx) {
-            out.push(popover_in("services-in", el));
+            out.push(self.under_trigger("services-in", el));
         }
         if let Some(el) = self.render_share_popover(window, cx) {
-            out.push(popover_in("share-in", el));
+            out.push(self.under_trigger("share-in", el));
         }
         if show_forwards {
             if let Some(tab) = active {
@@ -484,7 +526,7 @@ impl AppState {
                 }
                 let (host, id) = (tab.host_id.clone(), tab.id.clone());
                 let el = self.render_forwards_popover(host, id, window, cx);
-                out.push(popover_in("forwards-in", el));
+                out.push(self.under_trigger("forwards-in", el));
             }
         }
         out

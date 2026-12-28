@@ -12,7 +12,8 @@ use gpui::{
 use crate::app::AppState;
 use crate::theme::{css, ActiveAz};
 use crate::ui::icon::{icon, IconName};
-use crate::ui::style::Tw;
+use crate::ui::scroll::{vscroll, vscroll_handle};
+use crate::ui::style::{rpx, spx, Tw};
 
 pub type MenuAction = Rc<dyn Fn(&mut AppState, &mut Window, &mut Context<AppState>)>;
 
@@ -57,7 +58,17 @@ pub struct MenuSection(pub Vec<MenuItem>);
 pub struct OpenMenu {
     pub position: Point<Pixels>,
     pub sections: Vec<MenuSection>,
+    /// Small rows, for long lists of choices. A section with more than
+    /// [`ROWS_SHOWN`] scrolls by itself, so the ones below stay in sight.
+    pub compact: bool,
+    /// Not drawn yet: the ticked entry still has to be scrolled to.
+    fresh: bool,
 }
+
+/// The half row says that there is more.
+const ROWS_SHOWN: f32 = 6.5;
+/// A compact row: a 12px line of text and 3px above and below it.
+const COMPACT_ROW: f32 = 24.;
 
 impl AppState {
     pub fn open_menu(
@@ -66,7 +77,27 @@ impl AppState {
         sections: Vec<MenuSection>,
         cx: &mut Context<Self>,
     ) {
-        self.context_menu = Some(OpenMenu { position, sections });
+        self.context_menu = Some(OpenMenu {
+            position,
+            sections,
+            compact: false,
+            fresh: true,
+        });
+        cx.notify();
+    }
+
+    pub fn open_compact_menu(
+        &mut self,
+        position: Point<Pixels>,
+        sections: Vec<MenuSection>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some(OpenMenu {
+            position,
+            sections,
+            compact: true,
+            fresh: true,
+        });
         cx.notify();
     }
 
@@ -78,20 +109,26 @@ impl AppState {
 
     pub fn render_context_menu(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let menu = self.context_menu.as_ref()?;
+        let menu = self.context_menu.as_mut()?;
+        let compact = menu.compact;
+        let fresh = std::mem::take(&mut menu.fresh);
+        // The margin it keeps, and the window's own shadow on Linux.
+        let edge = px(8.) + window.client_inset().unwrap_or_default();
         let t = cx.az().clone();
         let mut panel = div()
             .id("context-menu")
             .occlude()
-            .min_w(px(200.))
+            .min_w(if compact { spx(150.) } else { px(200.) })
+            .max_h(window.viewport_size().height - edge * 2.)
+            .overflow_y_scroll()
             .rounded_lg_tw()
             .border_1()
             .border_color(t.border)
             .bg(t.bg_panel)
-            .py(crate::ui::r(0.375))
+            .py(if compact { spx(4.) } else { rpx(0.375) })
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
         let mut order = 0;
@@ -105,6 +142,7 @@ impl AppState {
             if si > 0 {
                 panel = panel.child(div().my_1().border_t_1().border_color(t.border_subtle));
             }
+            let mut rows = Vec::with_capacity(section.0.len());
             for (ii, entry) in section.0.iter().enumerate() {
                 let action = entry.action.clone();
                 let base = if entry.danger {
@@ -123,21 +161,30 @@ impl AppState {
                     .flex()
                     .w_full()
                     .items_center()
-                    .gap_3()
-                    .px(crate::ui::r(0.875))
-                    .py(crate::ui::r(0.625))
-                    .text_sm_tw()
+                    .map(|d| {
+                        if compact {
+                            d.gap(spx(7.)).px(spx(9.)).py(spx(3.)).text_px(12.)
+                        } else {
+                            d.gap_3().px(rpx(0.875)).py(rpx(0.625)).text_sm_tw()
+                        }
+                    })
                     .text_color(base)
                     .cursor_pointer()
                     .when(icons, |d| {
                         d.child(
                             div()
                                 .flex()
-                                .size_5()
+                                .size(if compact { spx(15.) } else { rpx(1.25) })
                                 .flex_shrink_0()
                                 .items_center()
                                 .justify_center()
-                                .children(entry.icon.map(|name| icon(name).size(16.))),
+                                .children(entry.icon.map(|name| {
+                                    if compact {
+                                        icon(name).exact(15.)
+                                    } else {
+                                        icon(name).size(16.)
+                                    }
+                                })),
                         )
                     })
                     .child(
@@ -159,9 +206,24 @@ impl AppState {
                         }));
                 }
                 let id = SharedString::from(format!("menu-in-{si}-{ii}"));
-                panel = panel.child(crate::ui::motion::entry_in(id, order, row));
+                rows.push(crate::ui::motion::entry_in(id, order, row));
                 order += 1;
             }
+            if !compact || rows.len() as f32 <= ROWS_SHOWN {
+                panel = panel.children(rows);
+                continue;
+            }
+            let id = SharedString::from(format!("menu-scroll-{si}"));
+            if fresh {
+                let ticked = |e: &MenuItem| e.icon == Some(IconName::Tick);
+                if let Some(at) = section.0.iter().position(ticked) {
+                    vscroll_handle(id.clone(), window, cx).scroll_to_item(at);
+                }
+            }
+            let list = div()
+                .id(SharedString::from(format!("menu-list-{si}")))
+                .children(rows);
+            panel = panel.child(vscroll(id, list, window, cx).h(spx(COMPACT_ROW * ROWS_SHOWN)));
         }
         Some(crate::ui::overlay::anchored_at(menu.position, panel))
     }

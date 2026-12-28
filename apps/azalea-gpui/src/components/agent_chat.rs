@@ -870,7 +870,7 @@ impl AgentChat {
         let at = window.mouse_position();
         let _ = self
             .app
-            .update(cx, |app, cx| app.open_menu(at, sections, cx));
+            .update(cx, |app, cx| app.open_compact_menu(at, sections, cx));
     }
 
     fn model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
