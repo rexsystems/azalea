@@ -2194,12 +2194,11 @@ mod tests {
         let result = json!({ "type": "result", "subtype": "success", "duration_ms": 2500,
             "usage": { "input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5 } });
         let out = claude.read(&result);
-        assert!(out.iter().any(|o| *o
-            == Out::Event(ChatEvent::Turn(TurnStats {
-                seconds: 2.5,
-                input_tokens: 100,
-                output_tokens: 5
-            }))));
+        assert!(out.contains(&Out::Event(ChatEvent::Turn(TurnStats {
+            seconds: 2.5,
+            input_tokens: 100,
+            output_tokens: 5
+        }))));
         let asked: Vec<Value> = out
             .into_iter()
             .filter_map(|o| match o {

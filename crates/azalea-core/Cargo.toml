@@ -21,7 +21,6 @@ keyring = { version = "3", features = [
     "apple-native",
     "windows-native",
     "sync-secret-service",
-    "crypto-rust",
 ] }
 uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
@@ -66,6 +65,11 @@ md-5 = "0.10"
 portable-pty = "0.9"
 discord-rich-presence = "1.1"
 
+# Picks the crypto of keyring's Secret Service client. keyring's own
+# "crypto-rust" feature does the same, but also puts its unused async client,
+# and the old zbus under it, into Cargo.lock.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+dbus-secret-service = { version = "4", features = ["crypto-rust"] }
 
 
 [dev-dependencies]
