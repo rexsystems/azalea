@@ -2,12 +2,12 @@
 
 use azalea_core::models::Host;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, ElementId, IntoElement, MouseButton, SharedString,
-    Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, IntoElement, MouseButton,
+    SharedString, Window,
 };
 
 use crate::app::AppState;
-use crate::components::context_menu::{item, MenuSection};
+use crate::components::context_menu::{item, MenuItem, MenuSection};
 use crate::components::host_status::{host_avatar, host_color_edge, host_tags_text};
 use crate::components::tour::{mark, Mark};
 use crate::pages::NavPage;
@@ -42,6 +42,38 @@ pub fn by_recency(hosts: &[Host]) -> Vec<Host> {
     sorted
 }
 
+/// Puts the hosts in `order` first, as they are there.
+fn keep_order(hosts: &mut [Host], order: &[String]) {
+    hosts.sort_by_key(|h| {
+        let place = order.iter().position(|id| *id == h.id);
+        place.unwrap_or(order.len())
+    });
+}
+
+/// Connects without leaving the page. A middle click does the same.
+pub fn new_tab_item(host: &Host) -> MenuItem {
+    let h = host.clone();
+    item(
+        "new-tab",
+        "Open in a new tab",
+        IconName::ExternalLink,
+        move |this, _, cx| this.connect_host_behind(h.clone(), cx),
+    )
+}
+
+/// For `on_aux_click` of whatever stands for a host.
+pub fn open_on_middle_click(
+    host: &Host,
+    cx: &Context<AppState>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let (state, host) = (cx.weak_entity(), host.clone());
+    move |ev, _, cx| {
+        if ev.is_middle_click() {
+            let _ = state.update(cx, |this, cx| this.connect_host_behind(host.clone(), cx));
+        }
+    }
+}
+
 pub fn host_menu(host: &Host, connecting: bool) -> Vec<MenuSection> {
     let mut first = Vec::new();
     let h = host.clone();
@@ -51,6 +83,7 @@ pub fn host_menu(host: &Host, connecting: bool) -> Vec<MenuSection> {
         })
         .disabled(connecting),
     );
+    first.push(new_tab_item(host));
     if host.mac_address.as_deref().is_some_and(|m| !m.is_empty()) {
         let h = host.clone();
         first.push(item(
@@ -212,6 +245,7 @@ pub fn host_row(
     div()
         .id(ElementId::Name(format!("home-host-{}", host.id).into()))
         .when(index > 0, |d| d.border_t_1().border_color(t.border_subtle))
+        .on_aux_click(open_on_middle_click(host, cx))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -452,7 +486,8 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
     let query = value(&search, cx);
     let trimmed = query.trim().to_lowercase();
     let searching = !trimmed.is_empty();
-    let sorted = by_recency(&state.hosts);
+    let mut sorted = by_recency(&state.hosts);
+    keep_order(&mut sorted, &state.pages.home_order);
     let shown: Vec<Host> = if searching {
         sorted
             .into_iter()
@@ -755,4 +790,35 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                 .size_full(),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(id: &str, connected: i64) -> Host {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "hostname": id, "port": 22, "username": "root",
+            "auth_type": "key", "key_id": null, "group_id": null,
+            "last_connected_at": connected, "created_at": 0, "updated_at": 0,
+        }))
+        .unwrap()
+    }
+
+    fn ids(hosts: &[Host]) -> Vec<&str> {
+        hosts.iter().map(|h| h.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_list_stays_while_hosts_open_behind_it() {
+        let order = ["a".to_string(), "b".to_string()];
+        let mut hosts = by_recency(&[host("a", 2), host("b", 9), host("new", 5)]);
+        assert_eq!(ids(&hosts), ["b", "new", "a"]);
+        keep_order(&mut hosts, &order);
+        assert_eq!(ids(&hosts), ["a", "b", "new"]);
+        // Nothing kept: the latest first.
+        let mut hosts = by_recency(&hosts);
+        keep_order(&mut hosts, &[]);
+        assert_eq!(ids(&hosts), ["b", "new", "a"]);
+    }
 }

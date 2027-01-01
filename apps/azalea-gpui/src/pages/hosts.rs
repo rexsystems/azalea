@@ -14,6 +14,7 @@ use gpui_component::input::InputState;
 use crate::app::AppState;
 use crate::components::context_menu::{item, MenuSection};
 use crate::components::host_status::{host_avatar, host_color, host_color_edge, host_tags_text};
+use crate::pages::home::{new_tab_item, open_on_middle_click};
 use crate::prefs;
 use crate::theme::{home_action_primary, ActiveAz};
 use crate::ui::button;
@@ -111,6 +112,7 @@ fn host_menu(host: &Host, selected: bool) -> Vec<MenuSection> {
         IconName::Play,
         move |this, _, cx| this.connect_host(h.clone(), cx),
     ));
+    first.push(new_tab_item(host));
     if host.mac_address.as_deref().is_some_and(|m| !m.is_empty()) {
         let h = host.clone();
         first.push(item(
@@ -1173,6 +1175,7 @@ fn host_tile(
         .group(group_name.clone())
         .relative()
         .h_full()
+        .on_aux_click(open_on_middle_click(host, cx))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -1308,6 +1311,7 @@ fn host_list_row(
         .flex()
         .items_center()
         .when(selected, |d| d.shadow(inset_ring(t.accent)))
+        .on_aux_click(open_on_middle_click(host, cx))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -1703,6 +1707,7 @@ fn host_row(
             this.pages.hosts.focused_id = Some(h_click.id.clone());
             cx.notify();
         }))
+        .on_aux_click(open_on_middle_click(host, cx))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {

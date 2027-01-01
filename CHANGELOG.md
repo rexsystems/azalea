@@ -32,6 +32,7 @@ What changed in each stable release. Nightly builds list their commits on the [r
   - Paste, drop or attach pictures and files. Once the conversation is half full, the box says how full it is.
   - Earlier conversations beside the same server open again from "…" at the top, with what was said, and go on there.
   - Esc stops it.
+- A middle click on a host opens it in a new tab and leaves you where you are, as in a browser. Right click → "Open in a new tab" does the same.
 - Things move when they open: menus and lists come in row by row, pages and server cards rise into place, panels slide in beside the terminal, a new tab grows into the bar, dialogs drop in and settle. Settings → Accessibility stops all of it.
 
 ### Changed

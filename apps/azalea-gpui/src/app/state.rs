@@ -565,6 +565,7 @@ impl AppState {
 
     /// Effects that run when the visible page or tab changes.
     pub fn after_view_change(&mut self, cx: &mut Context<Self>) {
+        self.pages.home_order.clear();
         // Whatever is on screen now has been seen.
         if self.viewing_terminal {
             let mut seen = self.active_split_members();

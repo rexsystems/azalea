@@ -81,6 +81,9 @@ pub struct Pages {
     pub auth_prompt_changed: bool,
     pub palette_opened: bool,
     pub keys: keys::KeysUi,
+    /// Ids of the recent hosts as they were when one opened behind the page.
+    /// Empty: the latest first.
+    pub home_order: Vec<String>,
     pub hosts: hosts::HostsUi,
     pub snippets: snippets::SnippetsUi,
     pub logs: logs::LogsUi,

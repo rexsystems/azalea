@@ -62,12 +62,27 @@ impl AppState {
         text: Option<String>,
         cx: &mut Context<Self>,
     ) -> gpui::Task<Option<String>> {
+        self.connect_in_tab(host, text, false, cx)
+    }
+
+    /// `behind` leaves on screen what is there: the tab only joins the bar.
+    fn connect_in_tab(
+        &mut self,
+        host: Host,
+        text: Option<String>,
+        behind: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<Option<String>> {
         let core = bridge::core(cx);
         cx.spawn(async move |this, cx| {
             let target = Self::with_sign_in(&this, &core, host, cx).await?;
 
             let _ = this.update(cx, |this, cx| {
-                this.connecting_host_id = Some(target.id.clone());
+                // It also keeps the host from being clicked meanwhile, and
+                // the next one to open behind may be the same.
+                if !behind {
+                    this.connecting_host_id = Some(target.id.clone());
+                }
                 this.set_status(format!("Connecting to {}...", target.name), cx);
             });
 
@@ -79,7 +94,9 @@ impl AppState {
                 Ok(id) => id,
                 Err(err) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.connecting_host_id = None;
+                        if !behind {
+                            this.connecting_host_id = None;
+                        }
                         this.set_status(format!("Connection failed: {err}"), cx);
                     });
                     return None;
@@ -91,9 +108,14 @@ impl AppState {
                 if let Some(text) = &text {
                     crate::terminal::keep::restore(&session_id, text);
                 }
-                this.active_tab_id = Some(session_id.clone());
-                this.viewing_terminal = true;
-                this.after_view_change(cx);
+                if !behind {
+                    this.active_tab_id = Some(session_id.clone());
+                    this.viewing_terminal = true;
+                    this.after_view_change(cx);
+                } else if this.active_tab().is_none() {
+                    // The one to show when the terminals come up.
+                    this.active_tab_id = Some(session_id.clone());
+                }
                 cx.notify();
             });
             let sid = session_id.clone();
@@ -106,7 +128,9 @@ impl AppState {
                 if let Err(err) = &started {
                     this.session_failed(&session_id, err.clone(), None, cx);
                 }
-                this.connecting_host_id = None;
+                if !behind {
+                    this.connecting_host_id = None;
+                }
                 cx.notify();
             });
             started.ok().map(|_| session_id)
@@ -183,6 +207,20 @@ impl AppState {
 
     pub fn connect_host(&mut self, host: Host, cx: &mut Context<Self>) {
         self.connect_to_host(host, cx).detach();
+    }
+
+    /// Connects in a new tab and stays on the page, as a browser does with a
+    /// middle click on a link.
+    pub fn connect_host_behind(&mut self, host: Host, cx: &mut Context<Self>) {
+        // Connecting makes it the most recent one. The list stays as it is
+        // until the page is left, or the next click meets another host.
+        if self.pages.home_order.is_empty() {
+            self.pages.home_order = crate::pages::home::by_recency(&self.hosts)
+                .into_iter()
+                .map(|h| h.id)
+                .collect();
+        }
+        self.connect_in_tab(host, None, true, cx).detach();
     }
 
     /// openLocalTerminal

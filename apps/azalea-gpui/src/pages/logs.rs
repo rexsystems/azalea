@@ -13,6 +13,7 @@ use crate::api::{self, ActivityEntry, ActivityQuery, Host};
 use crate::app::AppState;
 use crate::bridge;
 use crate::components::context_menu::{item, MenuSection};
+use crate::pages::home::{new_tab_item, open_on_middle_click};
 use crate::theme::ActiveAz;
 use crate::ui::field::{bare_input, input_slot, is_focused, set_value, value};
 use crate::ui::icon::{icon, IconName};
@@ -307,6 +308,7 @@ fn entry_menu(entry: &ActivityEntry, host: Option<Host>) -> Vec<MenuSection> {
             IconName::Play,
             move |this, _, cx| this.connect_host(h1.clone(), cx),
         ));
+        items.push(new_tab_item(&host));
         items.push(item(
             "filter-host",
             "Only this host",
@@ -440,6 +442,9 @@ pub fn render(state: &mut AppState, window: &mut Window, cx: &mut Context<AppSta
                         this.connect_host(h, cx);
                     }
                 }))
+                .when_some(host.as_ref(), |d, h| {
+                    d.on_aux_click(open_on_middle_click(h, cx))
+                })
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
