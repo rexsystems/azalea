@@ -65,6 +65,7 @@ ManifestVersion: ${schema}
 Publisher: RexSystems
 PublisherUrl: https://github.com/rexsystems
 PublisherSupportUrl: https://github.com/${app.repo}/issues
+PrivacyUrl: ${app.privacy}
 PackageName: ${app.name}
 PackageUrl: ${app.homepage}
 License: ${app.license}

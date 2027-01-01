@@ -5,6 +5,7 @@
   "identifier": "me.rexsystems.azalea.desktop",
   "wingetId": "RexSystems.Azalea",
   "homepage": "https://azalea.rexsystems.me",
+  "privacy": "https://azalea.rexsystems.me/legal/privacy",
   "license": "AGPL-3.0-or-later",
   "description": "SSH client with split terminals, file manager, containers and encrypted sync",
   "tags": ["ssh", "sftp", "terminal", "mosh", "serial"],
